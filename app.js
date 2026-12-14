@@ -6662,8 +6662,8 @@ function notePlayCloudSave(ctx, state, version, updatedAt) {
     renderPlaySaveIndicator();
 }
 function notePlaySaveFailure(ctx) {
-    if (typeof reportPlayIncident === 'function') reportPlayIncident('save','error');
     if (!isPlaySaveContextCurrent(ctx)) return;
+    if (typeof reportPlayIncident === 'function') reportPlayIncident('save','error');
     playSaveFailure = { ctx, signature: playAuctionSaveSignature(deals) };
     renderPlaySaveIndicator();
 }
@@ -16863,6 +16863,7 @@ function saveHostGameStateToStorage() {
         for (let i = 0; i < codes.length - MAX_SAVED_HOST_SESSIONS; i++) delete map[codes[i]];
     }
     const stored = writeAllHostGameStates(map);
+    if (!stored && typeof reportPlayIncident === 'function') reportPlayIncident('save','error');
     playLocalSaveProof = stored ? { room: String(currentRoomCode), signature: playAuctionSaveSignature(payload.deals) } : null;
     pushCloudGameState();
     renderPlaySaveIndicator();
