@@ -545,6 +545,7 @@ class BridgePeerConnection {
                             iceStuckTimer = null;
                             const stillStuck = pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed';
                             if (stillStuck && this.conns[guestIndex] === conn) {
+                                if (typeof reportPlayIncident === 'function') reportPlayIncident('webrtc','timeout');
                                 this._log(`[#${guestIndex}] ICE bloqué en '${pc.iceConnectionState}' depuis ${ICE_STUCK_TIMEOUT_MS / 1000}s — fermeture forcée de la connexion.`);
                                 conn.close(); // déclenche le conn.on('close', ...) déjà câblé plus haut
                             }
