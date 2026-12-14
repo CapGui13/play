@@ -102,6 +102,7 @@
         <p id="connectingOverlayStage" class="loading-stage" role="status" aria-live="polite"></p>
         <p id="connectingOverlayElapsed" class="loading-elapsed">Temps écoulé : 0 s</p>
         <p id="connectingOverlayHint" class="loading-hint"></p>
+        <button type="button" class="btn btn-secondary btn-small" data-ui-click="report-entry-bug" aria-label="Copier ou partager le diagnostic du chargement">🐞 Diagnostic du chargement</button>
         <button type="button" id="connectingOverlayCancel" class="btn btn-secondary btn-small" data-ui-click="cancel-loading" style="display:none;">Annuler</button>
     </div>
 
@@ -183,7 +184,8 @@
                 <button id="joinRoomBtn" class="btn btn-secondary" data-ui-touchstart="blur-active" data-ui-click="join-room">Rejoindre</button>
             </div>
         </div>
-        <div id="landingError" class="error-banner" style="display:none;"></div>
+        <div id="landingError" class="error-banner" role="alert" style="display:none;"></div>
+        <div style="text-align:center;margin:0.75rem 0"><button type="button" class="btn btn-secondary btn-small" data-ui-click="report-entry-bug" title="Partager les traces locales du dernier incident">🐞 Diagnostic / dernier incident</button></div>
 
         <!-- Affiché uniquement sur iOS (voir initIosLockScreenWarning dans app.js) : Safari
              suspend WebRTC quand l'app passe en arrière-plan ou que l'écran se verrouille —
