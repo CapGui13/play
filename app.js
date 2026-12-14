@@ -1596,7 +1596,111 @@ function canViewExactParDuringAuction(deal, fourHandsEarly) {
         (!deal.statisticalParMode || fourHandsEarly);
 }
 
+// Verrou d'écran natif, sans vidéo muette ni requête réseau. Préférence locale.
+function createPlayWakeLockController(requestLock, onChange) {
+    let desired=false, generation=0, pending=null, sentinel=null, state='off';
+    function notify(next) {
+        if(state===next)return;
+        state=next;
+        onChange(next);
+    }
+    function release(lock) {
+        if(!lock || lock.released)return;
+        try { Promise.resolve(lock.release()).catch(()=>{}); } catch(_) {}
+    }
+    function acquire() {
+        if(!desired || !requestLock || pending || (sentinel && !sentinel.released))return;
+        const token={generation};
+        pending=token;
+        notify('pending');
+        let request;
+        try { request=requestLock(); } catch(error) { request=Promise.reject(error); }
+        Promise.resolve(request).then(lock=>{
+            if(!desired || generation!==token.generation || !lock || lock.released) {
+                release(lock);
+                if(desired && generation===token.generation)notify('paused');
+                return;
+            }
+            sentinel=lock;
+            lock.addEventListener('release',()=>{
+                if(sentinel!==lock)return;
+                sentinel=null;
+                notify(desired?'paused':'off');
+                // Pas de boucle de requêtes si le système refuse (batterie, politique).
+            });
+            notify('active');
+        }).catch(()=>{
+            if(desired && generation===token.generation)notify('paused');
+        }).finally(()=>{
+            if(pending===token)pending=null;
+            // Une demande devenue obsolète peut avoir été suivie d'un retour au jeu.
+            if(desired && generation!==token.generation)acquire();
+        });
+    }
+    function sync(wanted,retry=false) {
+        wanted=!!wanted && !!requestLock;
+        const changed=desired!==wanted;
+        if(changed){desired=wanted;generation++;}
+        if(!desired) {
+            const old=sentinel; sentinel=null; release(old);
+            notify('off'); return;
+        }
+        if(sentinel && sentinel.released){sentinel=null;notify('paused');}
+        if(changed || retry)acquire();
+    }
+    return {sync,getState:()=>state};
+}
+const PLAY_WAKE_LOCK_PREF='bridgeBidKeepScreenAwake';
+let playWakeLockPreferred=loadBoolPref(PLAY_WAKE_LOCK_PREF,false);
+let playWakeLockController=null;
+let playWakeLockPageHidden=false;
+function playWakeLockSupported() {
+    return typeof navigator!=='undefined' && !!navigator.wakeLock && typeof navigator.wakeLock.request==='function';
+}
+function renderPlayWakeLockOption() {
+    const button=document.getElementById('playWakeLockBtn');
+    if(!button)return;
+    const supported=playWakeLockSupported();
+    const state=!supported?'unsupported':!playWakeLockPreferred?'off':(playWakeLockController && playWakeLockController.getState()!=='off'?playWakeLockController.getState():'paused');
+    const messages={
+        unsupported:'Maintien de l’écran indisponible sur ce navigateur.',
+        off:'Mise en veille normale.',
+        pending:'Demande de maintien de l’écran en cours.',
+        active:'Écran maintenu allumé pendant cette partie.',
+        paused:'Maintien de l’écran demandé mais non actif. Il sera retenté au retour dans PLAY ; vous pouvez aussi le désactiver puis le réactiver.'
+    };
+    button.disabled=!supported;
+    button.classList.toggle('is-active',state==='active');
+    button.setAttribute('aria-pressed',playWakeLockPreferred && supported?'true':'false');
+    button.dataset.wakeState=state;
+    button.title=messages[state];
+    const status=document.getElementById('playWakeLockStatus');
+    if(status && status.textContent!==messages[state])status.textContent=messages[state];
+}
+function syncPlayWakeLock(retry=false) {
+    if(!playWakeLockController && playWakeLockSupported()) {
+        playWakeLockController=createPlayWakeLockController(()=>navigator.wakeLock.request('screen'),renderPlayWakeLockOption);
+    }
+    const wanted=playWakeLockPreferred && !playWakeLockPageHidden && document.visibilityState==='visible' &&
+        document.body.classList.contains('on-game-screen') && !!deals;
+    if(playWakeLockController)playWakeLockController.sync(wanted,retry);
+    renderPlayWakeLockOption();
+}
+function uiTogglePlayWakeLock() {
+    if(!playWakeLockSupported())return;
+    playWakeLockPreferred=!playWakeLockPreferred;
+    saveBoolPref(PLAY_WAKE_LOCK_PREF,playWakeLockPreferred);
+    syncPlayWakeLock(true);
+}
+function initPlayWakeLock() {
+    document.addEventListener('visibilitychange',()=>syncPlayWakeLock(document.visibilityState==='visible'));
+    window.addEventListener('pagehide',()=>{playWakeLockPageHidden=true;syncPlayWakeLock();});
+    window.addEventListener('pageshow',()=>{playWakeLockPageHidden=false;syncPlayWakeLock(true);});
+    syncPlayWakeLock();
+}
+
 function renderHandDisplayOptionButtons() {
+    if (typeof renderPlayWakeLockOption === 'function') renderPlayWakeLockOption();
     const frBtn = document.getElementById('frenchRanksToggleBtn');
     if (frBtn) {
         frBtn.classList.toggle('is-active', useFrenchRanks);
@@ -6345,6 +6449,7 @@ function showScreen(id) {
     // propres à chaque vue (notamment l'écart supérieur mobile), sans toucher à l'accueil.
     document.body.classList.toggle('on-game-screen', id === 'screen-game');
     document.body.classList.toggle('on-lobby-screen', id === 'screen-lobby');
+    if (typeof syncPlayWakeLock === 'function') syncPlayWakeLock();
 
     // Une mise à jour PWA détectée reste volontairement en attente pendant toute la vie
     // de cet onglet. Elle sera utilisée lors d'une prochaine vraie ouverture/navigation,
@@ -18502,6 +18607,7 @@ window.addEventListener('DOMContentLoaded', () => {
     initOfflineHandling();
     initPlayForegroundRecovery();
     initPlayPartnerNavigation();
+    initPlayWakeLock();
     initChatVisibilityTracking();
 
     // Le bouton de reconnexion reste réévalué en continu plutôt que de compter sur CHAQUE

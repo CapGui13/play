@@ -557,9 +557,11 @@
             <div class="hand-display-options-right">
                 <button id="handStripToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-hand-strip" aria-pressed="false" title="Afficher votre main sur une seule ligne"><span class="btn-label-full">Affichage bandeau</span><span class="btn-label-short">Bandeau</span></button>
                 <button id="ledgerNamesToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-ledger-names" aria-pressed="false"><span class="btn-label-full">Noms des joueurs</span><span class="btn-label-short">Noms</span></button>
+                <button id="playWakeLockBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-wake-lock" aria-pressed="false" aria-describedby="playWakeLockStatus" title="Maintenir l’écran allumé pendant la partie"><span class="btn-label-full">Maintenir l’écran allumé</span><span class="btn-label-short">Écran allumé</span><span class="wake-lock-dot" aria-hidden="true"></span></button>
             </div>
         </div>
 
+        <span id="playWakeLockStatus" class="wake-lock-accessible" role="status" aria-live="polite"></span>
         <div class="game-content-row">
             <div class="game-body">
                 <div class="hands-panel">

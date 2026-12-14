@@ -61,6 +61,9 @@ jobs:
       - name: Gate — navigation partenaire
         run: node tests/partner-navigation-gate.js
 
+      - name: Gate — maintien de l’écran allumé
+        run: node tests/wake-lock-gate.js
+
       - name: Gate — non-régression PLAY (socle R133)
         run: node tests/regression-gate-r133.js
 
