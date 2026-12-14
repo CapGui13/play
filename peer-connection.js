@@ -64,9 +64,12 @@ const MAX_POST_OPEN_RECONNECT_ATTEMPTS = 5;
 // au premier Create/Join, depuis une version figée 1.5.4. Deux CDN indépendants sont
 // tentés : une panne/lenteur d'unpkg ne doit plus rendre PLAY inutilisable.
 const PEERJS_SCRIPT_URLS = [
+    './vendor/peerjs.min.js',
     'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js',
     'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js'
 ];
+const PEERJS_SOURCE_NAMES = ['local', 'unpkg', 'cdnjs'];
+const PEERJS_SOURCE_TIMEOUTS = [8000, 12000, 12000];
 let peerJsLoadPromise = null;
 
 function peerPerf(name, detail) {
@@ -84,7 +87,7 @@ function loadExternalPeerScript(url, attempt) {
         script.async = true;
         script.dataset.peerjsLoader = String(attempt);
         let settled = false;
-        const timer = setTimeout(() => finish(false, new Error('PeerJS CDN timeout')), 20000);
+        const timer = setTimeout(() => finish(false, new Error('PeerJS source timeout')), PEERJS_SOURCE_TIMEOUTS[attempt] || 12000);
         const finish = (ok, err) => {
             if (settled) return;
             settled = true;
@@ -110,12 +113,12 @@ async function ensurePeerJsReady() {
         for (let i = 0; i < PEERJS_SCRIPT_URLS.length; i++) {
             try {
                 const value = await loadExternalPeerScript(PEERJS_SCRIPT_URLS[i], i);
-                peerPerf('peerjs-load-ready', { source: i === 0 ? 'unpkg' : 'cdnjs' });
+                peerPerf('peerjs-load-ready', { source: PEERJS_SOURCE_NAMES[i] });
                 return value;
             } catch (err) {
                 lastError = err;
-                peerPerf('peerjs-load-source-failed', { source: i === 0 ? 'unpkg' : 'cdnjs' });
-                if (typeof recordPlayNetworkEvent === 'function') recordPlayNetworkEvent('peerjs.cdn.' + (i === 0 ? 'unpkg' : 'cdnjs'), /timeout/i.test(err?.message || '') ? 'timeout' : 'error');
+                peerPerf('peerjs-load-source-failed', { source: PEERJS_SOURCE_NAMES[i] });
+                if (typeof recordPlayNetworkEvent === 'function') recordPlayNetworkEvent('peerjs.cdn.' + (PEERJS_SOURCE_NAMES[i]), /timeout/i.test(err?.message || '') ? 'timeout' : 'error');
             }
         }
         throw lastError || new Error('PeerJS indisponible');
