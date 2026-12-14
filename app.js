@@ -6430,13 +6430,17 @@ function avatarInitial(name) {
     return trimmed ? trimmed[0].toUpperCase() : '?';
 }
 
+function isWolfAvatarName(name) {
+    return (name || '').trim().toLowerCase() === 'whitewolf';
+}
+
 // HTML de l'avatar pour un participant donné (par son id) ; chaîne vide si personne.
 function avatarHtml(participantId) {
     const p = participants.find(x => x.id === participantId);
     if (!p) return '';
+    if (isWolfAvatarName(p.name)) return '<span class="mini-avatar mini-avatar-wolf">🐺</span>';
     const bg = avatarColorForId(p.id);
-    const symbol = (p.name || '').trim().toLowerCase() === 'whitewolf' ? '🐺' : avatarInitial(p.name);
-    return `<span class="mini-avatar" style="background:${bg};color:${avatarTextColorFor(bg)}">${escapeHtml(symbol)}</span>`;
+    return `<span class="mini-avatar" style="background:${bg};color:${avatarTextColorFor(bg)}">${escapeHtml(avatarInitial(p.name))}</span>`;
 }
 
 function defaultParticipantName(pid) {
@@ -8636,7 +8640,7 @@ function uiRandomizeAvatarColor(event, participantId) {
     const canChange = myRole === 'host' || participantId === myParticipantId;
     if (!canChange) return;
     const p = participants.find(x => x.id === participantId);
-    if (!p) return;
+    if (!p || isWolfAvatarName(p.name)) return;
     const current = avatarColorForId(participantId);
     const choices = AVATAR_COLOR_PALETTE.filter(c => c !== current);
     p.avatarColor = choices[Math.floor(Math.random() * choices.length)];
@@ -8683,7 +8687,8 @@ function uiRandomizeAvatarColor(event, participantId) {
 // changer la couleur de N'IMPORTE QUI, et à chacun la sienne, y compris EN COURS DE
 // PARTIE (avant, ce n'était possible que dans le salon, avant le lancement).
 function interactiveAvatarHtml(participantId) {
-    const canChangeColor = myRole === 'host' || participantId === myParticipantId;
+    const p = participants.find(x => x.id === participantId);
+    const canChangeColor = !!p && !isWolfAvatarName(p.name) && (myRole === 'host' || participantId === myParticipantId);
     const html = avatarHtml(participantId);
     return canChangeColor
         ? `<span class="avatar-color-trigger" data-ui-click="randomize-avatar" data-participant-id="${escapeHtml(participantId)}" title="Changer de couleur">${html}</span>`
@@ -8722,10 +8727,7 @@ function renderParticipantsList() {
         // Clic sur l'avatar pour changer de couleur au hasard (voir échange avec
         // Guillaume, uiRandomizeAvatarColor) : l'hôte peut le faire pour n'importe qui,
         // les autres seulement pour eux-mêmes.
-        const canChangeColor = isHost || p.id === myParticipantId;
-        const avatarHtmlBlock = canChangeColor
-            ? `<span class="avatar-color-trigger" data-ui-click="randomize-avatar" data-participant-id="${escapeHtml(p.id)}" title="Changer de couleur">${avatarHtml(p.id)}</span>`
-            : avatarHtml(p.id);
+        const avatarHtmlBlock = interactiveAvatarHtml(p.id);
         return `
         <li class="participant-item ${p.id === myParticipantId ? 'is-me' : ''}"${dragAttrs}>
             ${avatarHtmlBlock}
