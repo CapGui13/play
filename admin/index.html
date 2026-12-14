@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://api-gen-beta.vercel.app; base-uri 'none'; form-action 'none'">
+  <title>Salles connectées · PLAY</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #f6f7f3; color: #193b31; font: 1rem/1.5 system-ui, sans-serif }
+    main { max-width: 48rem; margin: auto; padding: clamp(1.2rem,4vw,3rem) }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap }
+    h1 { font-size: clamp(1.65rem,5vw,2.4rem); line-height: 1.15; margin: .3rem 0 }
+    h2 { font-size: 1.2rem; margin: 0 }
+    article { padding: 1rem 1.2rem; background: white; border: 1px solid #c7d7cf; border-radius: .65rem; margin: .75rem 0; overflow-wrap: anywhere }
+    article p { margin: .35rem 0 .75rem }
+    button, a { display: inline-block; font: inherit; background: #205342; color: white; text-decoration: none; padding: .55rem 1rem; border: 0; border-radius: .4rem; cursor: pointer }
+    button:disabled { opacity: .65 }
+    .hands { display: grid; grid-template-columns: repeat(auto-fit,minmax(11rem,1fr)); gap: .6rem }
+    .hands section { border: 1px solid #c7d7cf; border-radius: .4rem; padding: .6rem }
+    h3 { margin: 0 0 .4rem; font-size: 1rem }
+    .red { color: #a22d36 }
+    .auction { width: 100%; border-collapse: collapse; text-align: center; margin: .75rem 0 }
+    .auction th, .auction td { width: 25%; padding: .25rem; border-bottom: 1px solid #dae2dd }
+    small { color: #405f53 }
+  </style>
+  <script defer src="./rooms.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div><small>PLAY · Administration</small><h1 id="page-title">Salles connectées</h1></div>
+      <button id="refresh" type="button">Actualiser</button>
+    </header>
+    <p id="status" role="status">Chargement des salles…</p>
+    <div id="rooms"></div>
+    <p id="back" hidden><a href="./">Retour aux salles</a></p>
+    <small>Une salle apparaît lorsqu’un appareil est connecté au relais temps réel. Les sièges et la donne proviennent de la dernière sauvegarde de la table.</small>
+  </main>
+</body>
+</html>
