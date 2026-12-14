@@ -2,22 +2,39 @@
 (function(root) {
 'use strict';
 const KEY='playNetworkTraceV1', MAX=160;
-let memory=[], seq=0;
-function read() {
-    try { const a=JSON.parse(root.localStorage.getItem(KEY)||'[]'); if(Array.isArray(a)) return a.slice(-MAX); } catch (_) {}
-    return memory.slice();
+let memory=[], seq=0, traceLoaded=false, traceTimer=null, traceDirty=false;
+function loadTrace() {
+    if(traceLoaded)return;
+    traceLoaded=true;
+    try{const a=JSON.parse(root.sessionStorage.getItem(KEY)||'[]');if(Array.isArray(a))memory=a.slice(-MAX)}catch(_){}
+}
+function read() { loadTrace();return memory.slice(); }
+function flushTrace() {
+    if(traceTimer!==null){root.clearTimeout(traceTimer);traceTimer=null}
+    if(!traceDirty)return;
+    try{root.sessionStorage.setItem(KEY,JSON.stringify(memory));traceDirty=false}catch(_){}
+}
+function scheduleTrace() {
+    if(traceTimer!==null)return;
+    try{if(!root.sessionStorage)return;traceTimer=root.setTimeout(()=>{traceTimer=null;flushTrace()},2000)}catch(_){}
 }
 function record(label,phase,detail={}) {
+    loadTrace();
     const e={at:Date.now(),label:String(label).slice(0,100),phase};
     if(Number.isFinite(detail.ms)) e.ms=Math.round(detail.ms);
     if(Number.isFinite(detail.status)) e.status=detail.status;
-    if(typeof detail.id==='string') e.id=detail.id;
-    memory=[...read(),e].slice(-MAX);
-    try { root.localStorage.setItem(KEY,JSON.stringify(memory)); } catch (_) {}
+    if(typeof detail.id==='string') e.id=detail.id.slice(0,80);
+    memory.push(e);if(memory.length>MAX)memory.splice(0,memory.length-MAX);
+    traceDirty=true;scheduleTrace();
     incidentFromNetwork(e.label,phase);
     return e;
 }
-function clear(){memory=[];try{root.localStorage.removeItem(KEY)}catch(_){}}
+function clear(){
+    memory=[];traceLoaded=true;traceDirty=false;
+    if(traceTimer!==null){root.clearTimeout(traceTimer);traceTimer=null}
+    try{root.sessionStorage.removeItem(KEY)}catch(_){}
+}
+if(typeof root.addEventListener==='function')root.addEventListener('pagehide',flushTrace);
 async function boundedFetch(label,url,options={},timeoutMs=12000){
     const started=Date.now(),id=started.toString(36)+'-'+Math.random().toString(36).slice(2,8)+'-'+(++seq);
     const controller=new AbortController(), upstream=options.signal;
