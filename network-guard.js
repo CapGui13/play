@@ -14,6 +14,7 @@ function record(label,phase,detail={}) {
     if(typeof detail.id==='string') e.id=detail.id;
     memory=[...read(),e].slice(-MAX);
     try { root.localStorage.setItem(KEY,JSON.stringify(memory)); } catch (_) {}
+    incidentFromNetwork(e.label,phase);
     return e;
 }
 function clear(){memory=[];try{root.localStorage.removeItem(KEY)}catch(_){}}
@@ -57,7 +58,10 @@ function persistEntry(){if(entry)putEntryStorage(ENTRY_ACTIVE,entrySnapshot())}
 function finishEntry(outcome){
     if(!entry)return;
     const snapshot={...entrySnapshot(),outcome,ended:Date.now()};
-    if(outcome!=='success'){lastIncident=snapshot;putEntryStorage(ENTRY_LAST,snapshot)}
+    if(outcome!=='success'){lastIncident=snapshot;putEntryStorage(ENTRY_LAST,snapshot);
+        const kind=outcome==='peer-library-load-failed'?'peerjs':outcome==='ice-config-failed'?'turn':outcome==='room-code-reservation-failed'?'cloud':outcome.includes('initialization')?'javascript':outcome==='superseded'?'interrupted':'signaling';
+        reportIncident(kind,outcome.includes('timeout')?'timeout':outcome==='superseded'?'interrupted':'error');
+    }
     entry=null;deleteEntryStorage(ENTRY_ACTIVE);
 }
 function recoverEntry(){
@@ -65,6 +69,7 @@ const interrupted=getEntryStorage(ENTRY_ACTIVE);
 if(interrupted&&Number.isFinite(interrupted.started)&&Date.now()-interrupted.started<7*86400000){
     lastIncident={...interrupted,outcome:'interrupted-or-reloaded',ended:Date.now()};
     putEntryStorage(ENTRY_LAST,lastIncident);
+    reportIncident('interrupted','interrupted');
 }
 deleteEntryStorage(ENTRY_ACTIVE);
 }
@@ -82,7 +87,7 @@ function entryTick(){
     const now=Date.now(),gap=now-entry.lastTick;
     if(gap>3500){
         entry.gaps.push({at:now,ms:gap,visibility:root.document?.visibilityState||'unknown'});
-        entry.gaps=entry.gaps.slice(-12);record('entry.timer-gap','milestone',{ms:gap});persistEntry();
+        entry.gaps=entry.gaps.slice(-12);if(root.document?.visibilityState==='visible')reportIncident('timer-gap','interrupted');record('entry.timer-gap','milestone',{ms:gap});persistEntry();
     }
     entry.lastTick=now;
     if(!entry.lastPersist||now-entry.lastPersist>=5000){entry.lastPersist=now;persistEntry()}
@@ -96,14 +101,59 @@ function getEntryDiagnostic(){
     return {current:entrySnapshot(),last:last&&Date.now()-last.started<7*86400000?last:null};
 }
 if(typeof root.addEventListener==='function'){
-    root.addEventListener('error',e=>entryError(e.target===root?'javascript-error':'resource-error'),true);
-    root.addEventListener('unhandledrejection',()=>entryError('unhandled-rejection'));
+    root.addEventListener('error',e=>{entryError(e.target===root?'javascript-error':'resource-error');if(e.target===root)reportIncident('javascript','error')},true);
+    root.addEventListener('unhandledrejection',()=>{entryError('unhandled-rejection');reportIncident('javascript','error')});
     root.addEventListener('pagehide',()=>{if(entry){entryError('pagehide');persistEntry()}});
     if(root.document)root.document.addEventListener('visibilitychange',()=>{if(entry){entryError('visibility-'+root.document.visibilityState);persistEntry()}});
 }
 root.recoverPlayEntryDiagnostic=recoverEntry;root.beginPlayEntryDiagnostic=beginEntry;root.stagePlayEntryDiagnostic=entryStage;
 root.tickPlayEntryDiagnostic=entryTick;root.finishPlayEntryDiagnostic=finishEntry;
 root.getPlayEntryDiagnostic=getEntryDiagnostic;
+
+
+// Only predefined categories are transmitted; raw traces never leave the device.
+const INCIDENT_KEY='playIncidentQueueV1';
+const INCIDENT_KINDS=['peerjs','signaling','webrtc','turn','pusher','save','cloud','loading','javascript','timer-gap','interrupted'];
+const INCIDENT_REASONS=['timeout','error','http-error','unavailable','interrupted','fallback'];
+let incidentEnabled=false,incidentQueue=[],incidentTimer=null,incidentSending=false;
+const recentIncident=new Map();
+function scheduleIncident(delay=30000){
+    if(!incidentEnabled||incidentTimer||!incidentQueue.length)return;
+    incidentTimer=root.setTimeout(()=>{incidentTimer=null;flushIncidents()},delay);
+}
+function storeIncidents(){try{root.localStorage.setItem(INCIDENT_KEY,JSON.stringify(incidentQueue))}catch(_){}}
+function reportIncident(kind,reason){
+    if(!incidentEnabled||!INCIDENT_KINDS.includes(kind)||!INCIDENT_REASONS.includes(reason))return;
+    const k=kind+':'+reason,now=Date.now();
+    if(now-(recentIncident.get(k)||0)<15000)return;
+    recentIncident.set(k,now);
+    incidentQueue.push({kind,reason});incidentQueue=incidentQueue.slice(-80);storeIncidents();scheduleIncident();
+}
+async function flushIncidents(){
+    if(!incidentEnabled||incidentSending||!incidentQueue.length)return;
+    if(root.navigator?.onLine===false){scheduleIncident(60000);return;}
+    incidentSending=true;const batch=incidentQueue.splice(0,20);storeIncidents();
+    let timer;
+    try{
+        const ctrl=new AbortController();timer=root.setTimeout(()=>ctrl.abort(),8000);
+        const r=await root.fetch('https://api-gen-beta.vercel.app/api/play-incidents',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(batch),credentials:'omit',cache:'no-store',signal:ctrl.signal});
+        if(!r.ok&&r.status!==429&&r.status!==400)throw Error('unavailable');
+    }catch(_){incidentQueue=[...batch,...incidentQueue].slice(-80);storeIncidents();}
+    finally{root.clearTimeout(timer);incidentSending=false;scheduleIncident(60000)}
+}
+function initIncidents(){
+    if(incidentEnabled)return;
+    incidentEnabled=true;
+    try{const a=JSON.parse(root.localStorage.getItem(INCIDENT_KEY)||'[]');if(Array.isArray(a))incidentQueue=a.filter(e=>e&&INCIDENT_KINDS.includes(e.kind)&&INCIDENT_REASONS.includes(e.reason)).slice(-80).map(e=>({kind:e.kind,reason:e.reason}));}catch(_){}
+    root.addEventListener('online',()=>scheduleIncident(1000));
+    scheduleIncident(1000);
+}
+function incidentFromNetwork(label,phase){
+    if(!['timeout','error','http-error'].includes(phase))return;
+    const kind=label.startsWith('peerjs.cdn.')?'peerjs':label.startsWith('cloud.')||label.startsWith('room.')?'cloud':label.startsWith('library.')||label.startsWith('pool.')?'loading':null;
+    if(kind)reportIncident(kind,phase);
+}
+root.initPlayIncidents=initIncidents;root.reportPlayIncident=reportIncident;
 
 root.playNetworkFetch=boundedFetch;root.recordPlayNetworkEvent=record;root.getPlayNetworkTrace=read;root.clearPlayNetworkTrace=clear;
 if(typeof module!=='undefined'&&module.exports)module.exports={boundedFetch,record,read,clear};
