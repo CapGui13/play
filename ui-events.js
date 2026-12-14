@@ -93,6 +93,7 @@
             case 'toggle-hand-strip': return call('uiToggleHandStrip');
             case 'toggle-ledger-names': return call('uiToggleLedgerNames');
             case 'toggle-wake-lock': return call('uiTogglePlayWakeLock');
+            case 'toggle-turn-clock': return call('uiTogglePlayTurnClock');
             case 'toggle-par': return call('uiToggleParBiddingView');
             case 'close-deal-preview-backdrop': return call('uiCloseDealPreviewOnBackdrop', e);
             case 'close-deal-preview': return call('uiCloseDealPreview');
