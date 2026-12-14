@@ -1,0 +1,12 @@
+'use strict';
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const peer=fs.readFileSync('peer-connection.js','utf8');
+assert(!/^\s*credential\s*:\s*['"]/m.test(peer));
+const a=peer.indexOf('const STATIC_STUN_SERVERS'),b=peer.indexOf('// Test isolé',a);
+const ctx={window:{location:{protocol:'https:'}},fetch:async()=>{throw Error('offline')},AbortController:class{constructor(){this.signal={}}abort(){}},setTimeout:()=>1,clearTimeout(){},peerPerf(){},console:{warn(){}}};
+const t=vm.runInNewContext(peer.slice(a,b)+'\n;({ensureFreshIceConfig,setCache:v=>temporaryIceCache=v})',ctx);
+const urls=r=>r.iceServers.flatMap(s=>s.urls);
+(async()=>{assert(!urls(await t.ensureFreshIceConfig('1234',true)).some(x=>/^turns?:/.test(x)));
+const fake={urls:'turn:fake.invalid',username:'temporary',credential:'temporary'};
+t.setCache({roomCode:'1234',expiresAt:Date.now()+120000,iceServers:[fake]});assert(urls(await t.ensureFreshIceConfig('1234',true)).includes(fake.urls));assert(!urls(await t.ensureFreshIceConfig('5678',true)).some(x=>/^turns?:/.test(x)));
+t.setCache({roomCode:'1234',expiresAt:Date.now()-1,iceServers:[fake]});assert(!urls(await t.ensureFreshIceConfig('1234',true)).some(x=>/^turns?:/.test(x)));console.log('A10 TURN: OK');})().catch(e=>{console.error(e);process.exitCode=1});
