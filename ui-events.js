@@ -60,6 +60,7 @@
             case 'report-bug': return call('uiReportBug');
             case 'connection-details': return call('uiOpenConnectionDetails');
             case 'retry-save': return call('uiRetryPlaySave');
+            case 'cancel-loading': return call('uiCancelLoading');
             case 'close-connection-details': return call('uiCloseConnectionDetails');
             case 'close-connection-details-backdrop': return call('uiCloseConnectionDetailsOnBackdrop', e);
             case 'copy-share-link': return call('uiCopyShareLink', el);

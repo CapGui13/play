@@ -99,6 +99,10 @@
     <div id="connectingOverlay" class="connecting-overlay" style="display:none;">
         <div class="connecting-spinner"></div>
         <p id="connectingOverlayText" role="status" aria-live="polite" aria-atomic="true">Connexion en cours…</p>
+        <p id="connectingOverlayStage" class="loading-stage" role="status" aria-live="polite"></p>
+        <p id="connectingOverlayElapsed" class="loading-elapsed">Temps écoulé : 0 s</p>
+        <p id="connectingOverlayHint" class="loading-hint"></p>
+        <button type="button" id="connectingOverlayCancel" class="btn btn-secondary btn-small" data-ui-click="cancel-loading" style="display:none;">Annuler</button>
     </div>
 
     <!-- Voir échange avec Guillaume : affiché juste avant de rejoindre une salle (bouton

@@ -60,6 +60,7 @@ function recordPlayPerfMilestone(name, detail) {
     const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     const entry = { name: String(name), t: Math.round(now * 10) / 10 };
     if (detail !== undefined) entry.detail = detail;
+    if (/^peer[.: -]|^peerjs-|^turn-credential-|^create-attempt-|^create-room-code-/.test(entry.name)) updatePlayLoadingFromPerf(entry.name, detail);
     playPerfTrace.push(entry);
     if (typeof recordPlayNetworkEvent === 'function') recordPlayNetworkEvent('perf.' + entry.name, 'milestone');
     if (playPerfTrace.length > 80) playPerfTrace.shift();
@@ -114,6 +115,7 @@ let ponsLastLoadError = null;
 
 function setPonsLoadStage(stage) {
     ponsLoadStage = stage;
+    updatePlayLoadingFromPerf('pons-stage', stage);
     recordPlayPerfMilestone('pons-stage', stage);
     if (typeof recordSyncTrace === 'function') recordSyncTrace('pons.stage', { stage });
 }
@@ -2459,10 +2461,27 @@ async function uiGenerateRandomDeals() {
 
     const requestGeneration = ++randomDealPoolRequestGeneration;
     setHostSetupMessage('Préparation des donnes…', true);
-    let generated = await fetchRandomDealsFromPool(count, constraints);
-    if (requestGeneration !== randomDealPoolRequestGeneration) return;
-    const generatedFromPool = !!generated;
-    if (!generated) generated = generateRandomDeals(count, seatAssignment, constraints);
+    const op = showConnectingOverlay('Génération des donnes…', {
+        kind: 'deals', stage: 'Recherche de donnes dans le réservoir',
+        cancel: () => { randomDealPoolRequestGeneration++; clearHostSetupMessage(); setHostSetupMessage('Génération annulée. Tu peux relancer la recherche.', true); }
+    });
+    let generated;
+    let generatedFromPool = false;
+    try {
+        generated = await fetchRandomDealsFromPool(count, constraints);
+        if (requestGeneration !== randomDealPoolRequestGeneration) return;
+        generatedFromPool = !!generated;
+        if (!generated) {
+            updatePlayLoadingStage('deals', 'Génération locale selon les contraintes');
+            // Laisser le navigateur peindre l’étape avant le calcul synchrone.
+            await new Promise(resolve => setTimeout(resolve, 0));
+            if (requestGeneration !== randomDealPoolRequestGeneration) return;
+            generated = generateRandomDeals(count, seatAssignment, constraints);
+        }
+    } catch (error) {
+        if (requestGeneration === randomDealPoolRequestGeneration) setHostSetupMessage('Génération impossible : ' + (error.message || error) + '. Réessaie.', false);
+        return;
+    } finally { hideConnectingOverlay(op); }
 
     pendingParsedSource = 'random';
     pendingParsedDeals = generated;
@@ -6900,20 +6919,96 @@ function tokenForGuestIndex(guestIndex) {
 // deux ne s'est produit — pour ne pas laisser le joueur bloqué indéfiniment derrière un
 // écran de chargement si la connexion traîne sans jamais aboutir ni échouer clairement.
 let connectingOverlayTimeout = null;
+let loadingClockTimer = null;
+let activePlayLoading = null;
+let playLoadingSequence = 0;
 
-function showConnectingOverlay(message) {
-    const overlay = document.getElementById('connectingOverlay');
-    if (!overlay) return;
-    document.getElementById('connectingOverlayText').textContent = message;
-    overlay.style.display = 'flex';
-    clearTimeout(connectingOverlayTimeout);
-    connectingOverlayTimeout = setTimeout(hideConnectingOverlay, 50000); // au-delà du timeout de connexion existant (45s, voir onTimeout), pur filet de sécurité
+function describePlayLoadingStage(name, detail) {
+    const labels = {
+        'peerjs-load-start': 'Chargement de PeerJS',
+        'peerjs-load-ready': 'PeerJS chargé',
+        'peerjs-load-source-failed': 'Nouvelle source PeerJS',
+        'turn-credential-fetch-start': 'Récupération des accès au relais WebRTC',
+        'turn-credential-ready': 'Accès au relais reçus',
+        'turn-credential-fallback-legacy': 'Relais WebRTC de secours',
+        'turn-credential-cache-hit': 'Accès au relais déjà disponibles',
+        'create-attempt-start': 'Réservation du code de salle',
+        'create-room-code-ready': 'Code de salle réservé',
+        'peer-signaling-start': 'Connexion au serveur de signalisation',
+        'peer-signaling-open': 'Signalisation établie, liaison en préparation'
+    };
+    if (name === 'pons-stage') {
+        const stage = String(detail || '');
+        if (stage.startsWith('canonical-rules')) return stage.includes('retry') ? 'Nouvelle tentative de chargement des règles' : 'Chargement des règles d’enchères';
+        if (stage.startsWith('script:')) {
+            const file = stage.slice(7).split('/').pop();
+            return file.includes('wasm') ? 'Chargement du moteur WebAssembly' : 'Chargement du composant ' + file;
+        }
+        if (stage === 'wasm-embedded-fallback') return 'Chargement WebAssembly de secours';
+        if (stage === 'engine-ready') return 'Initialisation du moteur';
+        if (stage === 'ready') return 'Moteur prêt';
+        return '';
+    }
+    return labels[String(name).replace(/^peer[.: -]/,'')] || labels[name] || '';
 }
-
-function hideConnectingOverlay() {
+function updatePlayLoadingStage(kind, text) {
+    if (!activePlayLoading || activePlayLoading.kind !== kind || !text) return;
+    activePlayLoading.stage = text;
+    renderPlayLoading();
+}
+function updatePlayLoadingFromPerf(name, detail) {
+    if (!activePlayLoading) return;
+    const label = describePlayLoadingStage(name, detail);
+    if (!label) return;
+    if (name === 'pons-stage') updatePlayLoadingStage('engine', label);
+    else if (activePlayLoading.kind === 'connection') updatePlayLoadingStage('connection', label);
+}
+function renderPlayLoading() {
+    if (!activePlayLoading) return;
+    const op = activePlayLoading;
+    const elapsed = Math.max(0, Math.floor((Date.now() - op.started)/1000));
+    const set = (id,text) => { const el = document.getElementById(id); if (el && el.textContent !== text) el.textContent = text; };
+    set('connectingOverlayText', op.message);
+    set('connectingOverlayStage', op.stage || '');
+    set('connectingOverlayElapsed', 'Temps écoulé : ' + elapsed + ' s');
+    set('connectingOverlayHint', elapsed >= 12 ? (op.cancel ? 'Cela prend plus de temps que prévu. Tu peux annuler.' : 'Cela prend plus de temps que prévu. L’opération est toujours en attente.') : '');
+    const cancel = document.getElementById('connectingOverlayCancel');
+    if (cancel) cancel.style.display = op.cancel ? '' : 'none';
+}
+function showConnectingOverlay(message, options = {}) {
+    const overlay = document.getElementById('connectingOverlay');
+    if (!overlay) return null;
     clearTimeout(connectingOverlayTimeout);
+    clearInterval(loadingClockTimer);
+    const kind = options.kind || (/Création|Connexion/.test(message) ? 'connection' : /moteur/.test(message) ? 'engine' : /Reprise/.test(message) ? 'resume' : 'setup');
+    const op = { id: ++playLoadingSequence, kind, message, stage: options.stage || '', started: Date.now(), cancel: options.cancel || null };
+    activePlayLoading = op;
+    overlay.style.display = 'flex';
+    renderPlayLoading();
+    loadingClockTimer = setInterval(renderPlayLoading, 1000);
+    // Le timeout de connexion reste un filet ; ne pas masquer les calculs PONS/robots
+    // avant leur vraie fin. Les requêtes réseau possèdent déjà leurs propres délais.
+    const timeout = options.timeoutMs !== undefined ? options.timeoutMs : kind === 'connection' ? 50000 : 0;
+    if (timeout > 0) connectingOverlayTimeout = setTimeout(() => {
+        if (activePlayLoading !== op) return;
+        hideConnectingOverlay(op);
+        if (document.body.classList.contains('on-landing-screen')) showLandingError('La connexion prend trop de temps. Réessaie si elle n’aboutit pas.');
+    }, timeout);
+    return op;
+}
+function hideConnectingOverlay(expected = null) {
+    if (expected && expected !== activePlayLoading) return;
+    clearTimeout(connectingOverlayTimeout);
+    clearInterval(loadingClockTimer);
+    activePlayLoading = null;
     const overlay = document.getElementById('connectingOverlay');
     if (overlay) overlay.style.display = 'none';
+}
+function uiCancelLoading() {
+    const op = activePlayLoading;
+    if (!op || !op.cancel) return;
+    hideConnectingOverlay(op);
+    op.cancel();
 }
 
 // Le lien partagé reste désormais court dans TOUS les modes. En différé, le code à
@@ -6972,7 +7067,7 @@ function uiCreateRoom() {
     hostReconnectInFlight = false;
     recordPlayPerfMilestone('create-click');
     document.getElementById('landingError').style.display = 'none';
-    showConnectingOverlay('Création de la partie…');
+    showConnectingOverlay('Création de la partie…', { kind: 'connection', stage: 'Réservation du code de salle' });
     if (peerConn) peerConn.destroy();
     // Une nouvelle salle est un nouvel espace de versions cloud. Sans ce reset, une
     // version apprise dans la salle précédente pouvait être réutilisée comme
@@ -7562,7 +7657,7 @@ function buildGuestHandlers() {
             // Masque l'overlay ici (voir échange avec Guillaume) : sinon le message
             // "ça prend plus de temps..." resterait caché derrière l'écran de chargement
             // plein écran, invisible pour le joueur.
-            hideConnectingOverlay();
+            updatePlayLoadingStage('connection', 'Liaison à l’hôte encore en attente');
             showLandingError("⏳ Ça prend plus de temps que d'habitude... Vérifie que le code est correct.");
         },
         onTimeout: () => {
@@ -7763,7 +7858,7 @@ function uiJoinRoom() {
         chatMessages = [];
         chatUnreadCount = 0;
         updateChatUnreadBadge();
-        showConnectingOverlay('Connexion en cours…');
+        showConnectingOverlay('Connexion en cours…', { kind: 'connection', stage: 'Recherche de la salle et connexion à l’hôte' });
         connectAsGuest(code, getReconnectToken(), savedNickname);
         return;
     }
@@ -7771,7 +7866,7 @@ function uiJoinRoom() {
         chatMessages = [];
         chatUnreadCount = 0;
         updateChatUnreadBadge();
-        showConnectingOverlay('Connexion en cours…');
+        showConnectingOverlay('Connexion en cours…', { kind: 'connection', stage: 'Recherche de la salle et connexion à l’hôte' });
         connectAsGuest(code, getReconnectToken(), savedNickname);
     });
 }
@@ -9614,8 +9709,10 @@ function validateAndUseDealText(text, filename, onDone) {
 // Lit un fichier local (upload) puis délègue à validateAndUseDealText.
 function readAndValidateDealFile(file, onDone) {
     const reader = new FileReader();
-    reader.onload = () => validateAndUseDealText(reader.result, file.name, onDone);
+    const generation = randomDealPoolRequestGeneration;
+    reader.onload = () => { if (generation === randomDealPoolRequestGeneration) validateAndUseDealText(reader.result, file.name, onDone); };
     reader.onerror = () => {
+        if (generation !== randomDealPoolRequestGeneration) return;
         clearHostSetupMessage();
         setDealStatusEmpty();
         setHostSetupMessage('Impossible de lire ce fichier.', false);
@@ -9628,13 +9725,15 @@ function readAndValidateDealFile(file, onDone) {
 // à validateAndUseDealText — même circuit de validation que l'upload, seule la façon
 // d'obtenir le texte change.
 function readAndValidateDealFromLibrary(filename, onDone) {
+    const generation = randomDealPoolRequestGeneration;
     playNetworkFetch('library.deal', `donnes/${encodeURIComponent(filename)}`)
         .then(resp => {
             if (!resp.ok) throw new Error(`Fichier introuvable dans la bibliothèque (HTTP ${resp.status}).`);
             return resp.text();
         })
-        .then(text => validateAndUseDealText(text, filename, onDone))
+        .then(text => { if (generation === randomDealPoolRequestGeneration) validateAndUseDealText(text, filename, onDone); })
         .catch(err => {
+            if (generation !== randomDealPoolRequestGeneration) return;
             clearHostSetupMessage();
             setDealStatusEmpty();
             setHostSetupMessage(err.message || 'Impossible de charger cette donne depuis la bibliothèque.', false);
@@ -9682,7 +9781,12 @@ function uiHandleDealFileChosen() {
     if (librarySelect) librarySelect.value = '';
 
     const file = fileInput.files[0];
+    const generation = randomDealPoolRequestGeneration;
+    const op = showConnectingOverlay('Chargement du fichier…', { kind: 'deals', stage: 'Lecture et validation des donnes',
+        cancel: () => { randomDealPoolRequestGeneration++; fileInput.value = ''; updateDealFileNameDisplay(); setDealStatusEmpty(); setHostSetupMessage('Chargement annulé.', true); } });
     readAndValidateDealFile(file, (parsedDeals) => {
+        if (generation !== randomDealPoolRequestGeneration) return;
+        hideConnectingOverlay(op);
         pendingParsedSource = file;
         pendingParsedDeals = parsedDeals;
         refreshPendingOrderedDeals();
@@ -9714,7 +9818,12 @@ function uiHandleDealLibraryChosen() {
     if (fileInput) fileInput.value = '';
     updateDealFileNameDisplay();
 
+    const generation = randomDealPoolRequestGeneration;
+    const op = showConnectingOverlay('Chargement des donnes…', { kind: 'deals', stage: 'Récupération du fichier de la bibliothèque',
+        cancel: () => { randomDealPoolRequestGeneration++; select.value = ''; setDealStatusEmpty(); setHostSetupMessage('Chargement annulé.', true); } });
     readAndValidateDealFromLibrary(filename, (parsedDeals) => {
+        if (generation !== randomDealPoolRequestGeneration) return;
+        hideConnectingOverlay(op);
         pendingParsedSource = `library:${filename}`;
         pendingParsedDeals = parsedDeals;
         refreshPendingOrderedDeals();
@@ -10045,16 +10154,21 @@ async function uiStartGameAsHost() {
     const needsRobotEngineAtLaunch = robotBiddingMode !== 'passOnly' && hasRobotSeatsAtLaunch;
     if (needsRobotEngineAtLaunch) {
         const engineLabel = robotEngineLabel();
-        showConnectingOverlay(`Préparation du moteur ${engineLabel}…`);
+        let launchCancelled = false;
+        const op = showConnectingOverlay(`Préparation du moteur ${engineLabel}…`, {
+            kind: 'engine', stage: robotEngine === 'pons' ? (describePlayLoadingStage('pons-stage', ponsLoadStage) || 'Chargement du moteur') : 'Initialisation du moteur',
+            cancel: () => { launchCancelled = true; setHostSetupMessage('Lancement annulé. Tu peux réessayer.', true); }
+        });
         try {
             if (robotEngine === 'pons') {
                 await withPonsTimeout(ensureConfiguredRobotEngineReady(), 110000, 'Préparation complète du moteur PONS');
-                hidePonsFailureDiagnostic();
+                if (!launchCancelled) hidePonsFailureDiagnostic();
             } else {
                 await ensureConfiguredRobotEngineReady();
             }
         } catch (err) {
-            hideConnectingOverlay();
+            if (launchCancelled) return;
+            hideConnectingOverlay(op);
             if (robotEngine === 'pons') {
                 ponsLastLoadError = err;
                 setHostSetupMessage('Le moteur PONS n’a pas pu être chargé. Le diagnostic ci-dessous indique maintenant l’étape exacte.', false);
@@ -10065,7 +10179,8 @@ async function uiStartGameAsHost() {
             console.error(`[PLAY/${engineLabel}] lancement bloqué : moteur indisponible`, err);
             return;
         }
-        hideConnectingOverlay();
+        if (launchCancelled) return;
+        hideConnectingOverlay(op);
     }
 
     // En mode différé, le code à 4 chiffres doit suffire même si l'hôte ferme sa
@@ -10074,7 +10189,7 @@ async function uiStartGameAsHost() {
     // plan, mais cette garde rend le comportement déterministe même si l'utilisateur est
     // très rapide.
     if (launchingDeferred && currentRoomCode) {
-        showConnectingOverlay('Préparation du mode différé…');
+        showConnectingOverlay('Préparation du mode différé…', { kind: 'setup', stage: 'Enregistrement de la reprise par code' });
         const ready = await ensureDeferredInviteCredentialRegistered(currentRoomCode);
         if (!ready) {
             hideConnectingOverlay();
@@ -10086,6 +10201,7 @@ async function uiStartGameAsHost() {
         // enregistrée AVANT de recevoir start-game. R9 lançait cet enregistrement en
         // fire-and-forget après le premier paint : sur un backend froid, un invité pouvait
         // enchérir pendant cette fenêtre puis prendre un 403 et perdre son action.
+        updatePlayLoadingStage('setup', 'Vérification des accès des joueurs');
         const accessGrants = await grantSessionAccessToSeatedParticipants();
         hideConnectingOverlay();
         if (!sessionAccessGrantResultsReady(accessGrants)) {
@@ -10148,7 +10264,7 @@ async function uiStartGameAsHost() {
         // d'Est existe déjà lorsque la partie apparaît — ouvrir la donne 6 ou cliquer sur
         // fast-forward ne doit jamais être ce qui déclenche cette première annonce.
         if (autoPassSeats.length > 0) {
-            showConnectingOverlay('Préparation des enchères robots…');
+            showConnectingOverlay('Préparation des enchères robots…', { kind: 'robots', stage: 'Calcul des enchères avant lancement' });
             try {
                 await resolveAllOtherRobotBoards(boardIndex, { quiet: true });
             } finally {
@@ -11353,6 +11469,7 @@ async function resolveAllOtherRobotBoards(excludeIdx, options = {}) {
     for (let idx = 0; idx < deals.length; idx++) {
         if (generation !== robotBackgroundGeneration || !deals) return;
         if (idx === excludeIdx || isAuctionOver(deals[idx].auctionHistory || [])) continue;
+        updatePlayLoadingStage('robots', 'Calcul de la donne ' + (idx + 1) + ' / ' + deals.length);
         await resolveRobotBoardInBackground(idx, generation, options);
     }
 }
@@ -16485,6 +16602,7 @@ async function uiResumeHostSession(roomCode) {
     // journalise pendant cette reprise (y compris la ligne de diagnostic juste en
     // dessous) restait local uniquement, invisible pour quiconque irait relire le
     // journal combiné depuis un autre appareil.
+    showConnectingOverlay('Reprise de la partie…', { kind: 'resume', stage: 'Recherche de la dernière sauvegarde cloud' });
     currentRoomCode = saved.roomCode;
     ensureCloudSyncContext(saved.roomCode);
     loadHostGuestReconnectSecrets(saved.roomCode);
@@ -16515,6 +16633,7 @@ async function uiResumeHostSession(roomCode) {
         }
     }
 
+    updatePlayLoadingStage('resume', 'Restauration de la sauvegarde locale');
     deals = saved.deals;
     const localResumeFallbackBoardIndex = Number.isInteger(saved.boardIndex) && saved.boardIndex >= 0 && saved.boardIndex < deals.length
         ? saved.boardIndex
@@ -16527,6 +16646,7 @@ async function uiResumeHostSession(roomCode) {
     if (!resumedParticipants || !resumedSeatAssignment) {
         pushDebugLog('Reprise locale refusée : identité participant/sièges invalides.');
         clearHostGameStateStorage(saved.roomCode);
+        hideConnectingOverlay();
         showScreen('screen-landing');
         showLandingError('Cette sauvegarde locale contient des identifiants invalides et a été refusée par sécurité.');
         return;
@@ -17859,6 +17979,7 @@ async function offerCloudResume(code) {
     let normalPullError = null;
 
     // 1) Chemin normal : capacité déjà mémorisée sur cet appareil (live ou différé).
+    updatePlayLoadingStage('connection', 'Recherche d’une sauvegarde cloud en parallèle');
     try {
         result = await pullSessionState(code);
         if (!isCloudSyncContextActive(cloudCtx)) return false;
@@ -17894,7 +18015,7 @@ async function offerCloudResume(code) {
     if (!result) return false;
 
     cloudResumeCandidate = result;
-    showConnectingOverlay('Reprise de la partie…');
+    showConnectingOverlay('Reprise de la partie…', { kind: 'resume', stage: 'Restauration des donnes et des sièges' });
     uiResumeFromCloud();
     return true;
 }

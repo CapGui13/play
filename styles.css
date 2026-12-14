@@ -4724,3 +4724,12 @@ table.dd-table td.dd-secondary-contract {
     .recent-room-info { flex: 1 1 100%; }
     .recent-room-actions { margin-left: auto; }
 }
+
+/* Chargement : pas de pourcentage fictif, uniquement étape et temps réellement écoulé. */
+#connectingOverlay { padding: 20px; text-align: center; gap: 10px; }
+#connectingOverlayText { font-weight: 600; font-size: 1.05rem; margin: 4px 0 0; }
+#connectingOverlay .loading-stage { color: var(--brass-bright); font-size: .9rem; max-width: 430px; margin: 0; overflow-wrap: anywhere; }
+#connectingOverlay .loading-elapsed { color: var(--text-muted); font-size: .82rem; font-variant-numeric: tabular-nums; margin: 0; }
+#connectingOverlay .loading-hint { color: var(--text-muted); font-size: .8rem; max-width: 390px; margin: 0; }
+#connectingOverlayCancel { margin-top: 6px; min-height: 36px; }
+@media (prefers-reduced-motion: reduce) { .connecting-spinner { animation-duration: 2s; } }

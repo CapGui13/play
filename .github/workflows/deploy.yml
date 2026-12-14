@@ -49,6 +49,9 @@ jobs:
       - name: Gate — historique des salles
         run: node tests/recent-rooms-gate.js
 
+      - name: Gate — étapes de chargement
+        run: node tests/loading-indicator-gate.js
+
       - name: Gate — non-régression PLAY (socle R133)
         run: node tests/regression-gate-r133.js
 
