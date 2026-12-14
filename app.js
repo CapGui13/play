@@ -2434,6 +2434,14 @@ function pollRandomDealPriorityPrecompute(candidates, requestGeneration) {
 }
 
 async function uiGenerateRandomDeals() {
+    if (playActionBusy('start') || activePlayLoading) return;
+    const token=acquirePlayAction('generate');
+    if (!token) return;
+    refreshPlayActionButtons();
+    try { await generateRandomDealsOnce(token); }
+    finally { releaseAndRefreshPlayAction(token,350); }
+}
+async function generateRandomDealsOnce(actionToken) {
     const countInput = document.getElementById('randomDealCount');
     const count = countInput ? parseInt(countInput.value, 10) : NaN;
     if (!Number.isFinite(count) || count < 1 || count > 40) {
@@ -2463,7 +2471,7 @@ async function uiGenerateRandomDeals() {
     setHostSetupMessage('Préparation des donnes…', true);
     const op = showConnectingOverlay('Génération des donnes…', {
         kind: 'deals', stage: 'Recherche de donnes dans le réservoir',
-        cancel: () => { randomDealPoolRequestGeneration++; clearHostSetupMessage(); setHostSetupMessage('Génération annulée. Tu peux relancer la recherche.', true); }
+        cancel: () => { randomDealPoolRequestGeneration++; clearHostSetupMessage(); setHostSetupMessage('Génération annulée. Tu peux relancer la recherche.', true); releaseAndRefreshPlayAction(actionToken); }
     });
     let generated;
     let generatedFromPool = false;
@@ -6918,6 +6926,43 @@ function tokenForGuestIndex(guestIndex) {
 // de sécurité (connectingOverlayTimeout) le masque de toute façon après 50s si aucun des
 // deux ne s'est produit — pour ne pas laisser le joueur bloqué indéfiniment derrière un
 // écran de chargement si la connexion traîne sans jamais aboutir ni échouer clairement.
+// Verrou par opération, avec reçu unique : un finally ancien ne libère pas un nouvel essai.
+const playActionLocks = new Map(), playActionCooldowns = new Map();
+function acquirePlayAction(key) {
+    if (playActionLocks.has(key) || (playActionCooldowns.get(key) || 0) > Date.now()) return null;
+    const token = { key }; playActionLocks.set(key,token); return token;
+}
+function releasePlayAction(token, cooldown = 0) {
+    if (!token || playActionLocks.get(token.key) !== token) return false;
+    playActionLocks.delete(token.key);
+    if (cooldown > 0) playActionCooldowns.set(token.key,Date.now()+cooldown);
+    return true;
+}
+function playActionBusy(key) { return playActionLocks.has(key); }
+function setPlayActionButton(id,busy,eligible=true) {
+    const button=document.getElementById(id);
+    if (!button) return;
+    if (busy) { button.dataset.playBusy='true'; button.setAttribute('aria-busy','true'); button.disabled=true; }
+    else { delete button.dataset.playBusy; button.removeAttribute('aria-busy'); button.disabled=!eligible; }
+}
+function playEntryBusy() {
+    return !!(activePlayLoading || pendingJoinAfterNickname || playRecentResumeInFlight);
+}
+function refreshPlayActionButtons() {
+    const entry=!!(activePlayLoading && ['connection','resume'].includes(activePlayLoading.kind)) || !!pendingJoinAfterNickname || playRecentResumeInFlight;
+    setPlayActionButton('createRoomBtn',entry,navigator.onLine!==false);
+    setPlayActionButton('joinRoomBtn',entry,navigator.onLine!==false);
+    const preparing=playActionBusy('start') || playActionBusy('generate') || !!(activePlayLoading && ['deals','setup','engine','robots'].includes(activePlayLoading.kind));
+    const info=document.getElementById('dealFileInfo');
+    setPlayActionButton('startGameBtn',preparing,!!(info && !info.classList.contains('is-empty')));
+    setPlayActionButton('generateRandomDealsBtn',preparing);
+    setPlayActionButton('dealExportBtn',playActionBusy('export'));
+    setPlayActionButton('exportSessionBtn',playActionBusy('export'));
+}
+function releaseAndRefreshPlayAction(token,cooldown=0) {
+    if (releasePlayAction(token,cooldown)) refreshPlayActionButtons();
+}
+
 let connectingOverlayTimeout = null;
 let loadingClockTimer = null;
 let activePlayLoading = null;
@@ -6984,6 +7029,7 @@ function showConnectingOverlay(message, options = {}) {
     const op = { id: ++playLoadingSequence, kind, message, stage: options.stage || '', started: Date.now(), cancel: options.cancel || null };
     activePlayLoading = op;
     overlay.style.display = 'flex';
+    if (typeof refreshPlayActionButtons === 'function') refreshPlayActionButtons();
     renderPlayLoading();
     loadingClockTimer = setInterval(renderPlayLoading, 1000);
     // Le timeout de connexion reste un filet ; ne pas masquer les calculs PONS/robots
@@ -7003,6 +7049,7 @@ function hideConnectingOverlay(expected = null) {
     activePlayLoading = null;
     const overlay = document.getElementById('connectingOverlay');
     if (overlay) overlay.style.display = 'none';
+    if (typeof refreshPlayActionButtons === 'function') refreshPlayActionButtons();
 }
 function uiCancelLoading() {
     const op = activePlayLoading;
@@ -7063,6 +7110,7 @@ function rememberRoomAccessFromUrl(params) {
 }
 
 function uiCreateRoom() {
+    if (playEntryBusy() || navigator.onLine === false) return;
     deferredRoomMode = false;
     hostReconnectInFlight = false;
     recordPlayPerfMilestone('create-click');
@@ -7839,6 +7887,7 @@ function isGuestActiveRoom(roomCode) {
 }
 
 function uiJoinRoom() {
+    if (playEntryBusy() || navigator.onLine === false) return;
     document.getElementById('landingError').style.display = 'none';
     const code = document.getElementById('joinCodeInput').value.trim();
     if (!/^\d{4}$/.test(code)) {
@@ -7880,6 +7929,7 @@ function uiJoinRoom() {
 let pendingJoinAfterNickname = null;
 function ensureNicknameThenProceed(action) {
     pendingJoinAfterNickname = action;
+    refreshPlayActionButtons();
     const input = document.getElementById('nicknamePromptInput');
     if (input) {
         input.value = '';
@@ -7904,6 +7954,7 @@ function uiConfirmNicknamePrompt() {
     if (overlay) overlay.style.display = 'none';
     const action = pendingJoinAfterNickname;
     pendingJoinAfterNickname = null;
+    refreshPlayActionButtons();
     if (action) action();
 }
 
@@ -9662,7 +9713,7 @@ function setDealStatusReady(text, showPreview = true) {
     infoEl.classList.remove('is-empty');
     textEl.textContent = text;
     if (previewBtn) previewBtn.style.display = showPreview ? '' : 'none';
-    if (startBtn) startBtn.disabled = false;
+    if (startBtn) startBtn.disabled = typeof playActionBusy === 'function' && (playActionBusy('start') || playActionBusy('generate'));
 }
 
 // Parse et valide un texte de donnes déjà en main (peu importe sa provenance — fichier
@@ -10113,6 +10164,19 @@ function renderDealPreview(dealsToPreview) {
 }
 
 async function uiStartGameAsHost() {
+    if (myRole !== 'host' || !document.body.classList.contains('on-lobby-screen') || activePlayLoading || playActionBusy('generate')) return;
+    const token=acquirePlayAction('start');
+    if (!token) return;
+    refreshPlayActionButtons();
+    try { await startGameAsHostOnce(token); }
+    catch (err) {
+        if (playActionLocks.get('start') === token) {
+            hideConnectingOverlay();
+            setHostSetupMessage('Impossible de lancer la partie : '+((err && err.message)||err),false);
+        }
+    } finally { releaseAndRefreshPlayAction(token,350); }
+}
+async function startGameAsHostOnce(actionToken) {
     const fileInput = document.getElementById('dealFileInput');
     const librarySelect = document.getElementById('dealLibrarySelect');
     const file = (fileInput.files && fileInput.files[0]) || null;
@@ -10152,7 +10216,7 @@ async function uiStartGameAsHost() {
         let launchCancelled = false;
         const op = showConnectingOverlay(`Préparation du moteur ${engineLabel}…`, {
             kind: 'engine', stage: robotEngine === 'pons' ? (describePlayLoadingStage('pons-stage', ponsLoadStage) || 'Chargement du moteur') : 'Initialisation du moteur',
-            cancel: () => { launchCancelled = true; setHostSetupMessage('Lancement annulé. Tu peux réessayer.', true); }
+            cancel: () => { launchCancelled = true; setHostSetupMessage('Lancement annulé. Tu peux réessayer.', true); releaseAndRefreshPlayAction(actionToken); }
         });
         try {
             if (robotEngine === 'pons') {
@@ -10341,21 +10405,20 @@ async function uiStartGameAsHost() {
     // "random" (déjà entièrement en mémoire dès sa génération, jamais besoin d'une
     // relecture asynchrone) : rien à faire ici dans ce cas, la branche ci-dessus l'aura
     // déjà traité.
-    const onReloaded = (parsedDeals) => {
-        pendingParsedSource = activeSource;
-        pendingParsedDeals = parsedDeals;
-        refreshPendingOrderedDeals();
-        proceedWithDeals(pendingOrderedDeals).catch(err => {
-            hideConnectingOverlay();
-            console.error('[PLAY/R13] lancement interrompu pendant le pré-calcul robot', err);
-            setHostSetupMessage('Impossible de préparer les enchères robots avant le lancement.', false);
-        });
-    };
-    if (file) {
-        readAndValidateDealFile(file, onReloaded);
-    } else {
-        readAndValidateDealFromLibrary(libraryFilename, onReloaded);
-    }
+    const op=showConnectingOverlay('Chargement des donnes…',{kind:'deals',stage:'Lecture de la source avant lancement'});
+    const parsedDeals=await new Promise(resolve=>{
+        let settled=false;
+        const finish=value=>{if(!settled){settled=true;clearTimeout(timer);resolve(value);}};
+        const timer=setTimeout(()=>{
+            if(playActionLocks.get('start')===actionToken){randomDealPoolRequestGeneration++;setHostSetupMessage('La lecture des donnes a dépassé son délai. Réessaie.',false);}
+            finish(null);
+        },20000);
+        if(file) readAndValidateDealFile(file,finish); else readAndValidateDealFromLibrary(libraryFilename,finish);
+    });
+    hideConnectingOverlay(op);
+    if(!parsedDeals || playActionLocks.get('start')!==actionToken) return;
+    pendingParsedSource=activeSource; pendingParsedDeals=parsedDeals; refreshPendingOrderedDeals();
+    await proceedWithDeals(pendingOrderedDeals);
 }
 
 // ===== Réception des messages des autres joueurs =====
@@ -10970,7 +11033,7 @@ function handlePeerData(msg, guestIndex) {
             if (!chatPanelOpen) {
                 uiToggleChat(false);
             }
-            confirmPlayWakeResync();
+            if (typeof confirmPlayWakeResync === 'function') confirmPlayWakeResync();
             break;
         }
 
@@ -14345,6 +14408,7 @@ async function exportPbnToGitHub(filename, content) {
 let pendingPbnExportKind = null; // 'deal' | 'session'
 
 function openPbnExportChoice(kind) {
+    if (playActionBusy('export') || pendingPbnExportKind) return;
     const modal = document.getElementById('exportChoiceModal');
     const title = document.getElementById('exportChoiceTitle');
     if (!modal || !title) return;
@@ -14366,18 +14430,18 @@ function uiCloseExportChoiceOnBackdrop(evt) {
     if (evt.target.id === 'exportChoiceModal') uiCloseExportChoice();
 }
 
-function uiChooseExportLocal() {
-    const kind = pendingPbnExportKind;
-    uiCloseExportChoice();
-    if (kind === 'deal') exportCurrentDealPbnLocal();
-    else if (kind === 'session') exportSessionPbnLocal();
-}
-
-function uiChooseExportGitHub() {
-    const kind = pendingPbnExportKind;
-    uiCloseExportChoice();
-    if (kind === 'deal') exportCurrentDealPbnGitHub();
-    else if (kind === 'session') exportSessionPbnGitHub();
+function uiChooseExportLocal() { return runPlayPbnExport(false); }
+function uiChooseExportGitHub() { return runPlayPbnExport(true); }
+async function runPlayPbnExport(remote) {
+    const kind=pendingPbnExportKind;
+    if (!kind) return;
+    const token=acquirePlayAction('export');
+    if (!token) return;
+    uiCloseExportChoice(); refreshPlayActionButtons();
+    try {
+        if (kind==='deal') await (remote ? exportCurrentDealPbnGitHub() : exportCurrentDealPbnLocal());
+        else if (kind==='session') await (remote ? exportSessionPbnGitHub() : exportSessionPbnLocal());
+    } finally { releaseAndRefreshPlayAction(token,500); }
 }
 
 // Le bouton de la donne ouvre seulement le choix de destination. Il reste disponible pour
@@ -14410,7 +14474,7 @@ function exportCurrentDealPbnGitHub() {
     const content = buildPlayedDealPBN(deal, auctionHistory);
     const filename = `donne-${deal.board}-${exportTimestamp(true)}.pbn`;
 
-    exportPbnToGitHub(filename, content)
+    return exportPbnToGitHub(filename, content)
         .then(() => {
             // Ne jamais afficher data.path / filename dans la confirmation.
             setDealExportStatus('✅ Export GitHub réussi.', false);
@@ -14468,7 +14532,7 @@ function exportSessionPbnGitHub() {
     // Même endpoint que l'export d'une donne : côté serveur, il écrit dans donnes_export/.
     const filename = `session-${exportTimestamp(true)}.pbn`;
 
-    exportPbnToGitHub(filename, content)
+    return exportPbnToGitHub(filename, content)
         .then(() => {
             // Confirmation volontairement sans chemin ni nom de fichier.
             flashSessionExportToast(`✅ Session exportée sur GitHub (${playedDeals.length} donne(s)).`);
@@ -14800,7 +14864,7 @@ function checkAuctionEnd(renderOptions = {}) {
     // double mort disponible.
     const exportBtnHtml = (canControlBoard() && ddTableHtml) ? `
         <span class="dd-export-row">
-            <button type="button" class="btn btn-secondary btn-small" id="dealExportBtn" data-ui-click="export-deal-pbn">📤 Export PBN</button>
+            <button type="button" class="btn btn-secondary btn-small" id="dealExportBtn" data-ui-click="export-deal-pbn" ${typeof playActionBusy === 'function' && playActionBusy('export') ? 'disabled aria-busy="true" data-play-busy="true"' : ''}>📤 Export PBN</button>
             <span id="dealExportStatus" class="dd-export-status"></span>
         </span>
     ` : '';
@@ -16254,8 +16318,8 @@ function updateOfflineUI() {
     if (banner) banner.style.display = offline ? 'block' : 'none';
     const createBtn = document.getElementById('createRoomBtn');
     const joinBtn = document.getElementById('joinRoomBtn');
-    if (createBtn) createBtn.disabled = offline;
-    if (joinBtn) joinBtn.disabled = offline;
+    if (createBtn) createBtn.disabled = offline || playEntryBusy();
+    if (joinBtn) joinBtn.disabled = offline || playEntryBusy();
 }
 
 function initOfflineHandling() {
@@ -16612,12 +16676,13 @@ function uiRemoveRecentRoom(code) {
     checkForResumableHostSession();
 }
 async function uiOpenRecentRoom(code) {
-    if (!/^\d{4}$/.test(code) || playRecentResumeInFlight || pendingJoinAfterNickname) return;
+    if (!/^\d{4}$/.test(code) || playEntryBusy()) return;
     const overlay = document.getElementById('connectingOverlay');
     if (overlay && overlay.style.display !== 'none' && overlay.style.display !== '') return;
     // Reprendre uniquement via le chemin hôte existant, avec son vrai snapshot.
     if (readAllResumableHostStates().some(s => String(s.roomCode) === code)) {
         playRecentResumeInFlight = true;
+        refreshPlayActionButtons();
         try {
             showConnectingOverlay('Reprise de la partie…');
             await uiResumeHostSession(code);
@@ -16626,6 +16691,7 @@ async function uiOpenRecentRoom(code) {
         } finally {
             playRecentResumeInFlight = false;
             hideConnectingOverlay();
+            refreshPlayActionButtons();
         }
         return;
     }

@@ -4736,3 +4736,6 @@ table.dd-table td.dd-secondary-contract {
 
 #reconnectionBanner { position:fixed; top:calc(12px + var(--safe-top,0px)); left:50%; transform:translateX(-50%); z-index:85; width:max-content; max-width:calc(100vw - 32px); margin:0; pointer-events:none; background:#423c22; border:1px solid #a68c49; color:#f0d28b; box-shadow:0 3px 12px rgba(0,0,0,.24); font-size:.83rem; }
 #reconnectionBanner.is-ready { background:#24543b; border-color:#65a57a; color:#d3f0dc; }
+
+button[data-play-busy="true"] { cursor:wait; opacity:.72; }
+button[data-play-busy="true"]::after { content:" …"; }

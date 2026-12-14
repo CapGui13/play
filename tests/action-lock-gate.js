@@ -1,0 +1,12 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const app=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8');
+const start=app.indexOf('const playActionLocks ='),end=app.indexOf('function setPlayActionButton',start);
+assert(start>=0&&end>start);
+const s={Date};vm.createContext(s);vm.runInContext(app.slice(start,end),s);
+const a=s.acquirePlayAction('start');assert(a);assert.equal(s.acquirePlayAction('start'),null);
+const b=s.acquirePlayAction('export');assert(b);assert(s.releasePlayAction(a));
+const c=s.acquirePlayAction('start');assert(c);assert(!s.releasePlayAction(a));assert(s.playActionBusy('start'));
+assert(s.releasePlayAction(c,500));assert.equal(s.acquirePlayAction('start'),null);assert(s.releasePlayAction(b));
+assert(app.includes("await startGameAsHostOnce(token)"));assert(app.includes("await generateRandomDealsOnce(token)"));
+console.log('Action locks: duplicate, independent action, late completion and cooldown OK');
