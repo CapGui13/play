@@ -2476,7 +2476,7 @@ async function uiGenerateRandomDeals() {
             // Laisser le navigateur peindre l’étape avant le calcul synchrone.
             await new Promise(resolve => setTimeout(resolve, 0));
             if (requestGeneration !== randomDealPoolRequestGeneration) return;
-            generated = generateRandomDeals(count, seatAssignment, constraints);
+            if (!generated) generated = generateRandomDeals(count, seatAssignment, constraints);
         }
     } catch (error) {
         if (requestGeneration === randomDealPoolRequestGeneration) setHostSetupMessage('Génération impossible : ' + (error.message || error) + '. Réessaie.', false);
