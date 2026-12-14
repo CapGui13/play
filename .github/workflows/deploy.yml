@@ -34,6 +34,9 @@ jobs:
             node --check "$file"
           done < <(find . -type f -name '*.js' -not -path './.git/*' -print0 | sort -z)
 
+      - name: Gate — délais réseau PLAY
+        run: node tests/network-guard-gate.js
+
       - name: Gate — non-régression PLAY (socle R133)
         run: node tests/regression-gate-r133.js
 

@@ -90,7 +90,7 @@ async function loadRooms() {
     if (refresh.disabled) return;
     refresh.disabled = true;
     try {
-        const response = await fetch(api, { cache: 'no-store', credentials: 'omit' });
+        const response = await playNetworkFetch('admin.rooms', api, { cache: 'no-store', credentials: 'omit' });
         if (table !== null && response.status === 404) {
             roomList.replaceChildren();
             statusLine.textContent = 'Cette salle n’est plus connectée.';

@@ -61,6 +61,7 @@ function recordPlayPerfMilestone(name, detail) {
     const entry = { name: String(name), t: Math.round(now * 10) / 10 };
     if (detail !== undefined) entry.detail = detail;
     playPerfTrace.push(entry);
+    if (typeof recordPlayNetworkEvent === 'function') recordPlayNetworkEvent('perf.' + entry.name, 'milestone');
     if (playPerfTrace.length > 80) playPerfTrace.shift();
     if (typeof console !== 'undefined' && console.info) console.info('[PLAY perf]', entry.name, entry.t, entry.detail || '');
     return entry;
@@ -2301,7 +2302,7 @@ function triggerRandomDealPoolReplenish() {
     // soit reconstruit. Le verrou côté API empêche plusieurs salons de lancer le même
     // remplissage simultanément.
     try {
-        fetch(RANDOM_DEAL_POOL_URL, {
+        playNetworkFetch('pool.enqueue', RANDOM_DEAL_POOL_URL, {
             method: 'POST',
             cache: 'no-store',
             keepalive: true,
@@ -2382,7 +2383,7 @@ function pollRandomDealPriorityPrecompute(candidates, requestGeneration) {
         for (const id of ids) if (known.has(id)) knownPayload[id] = known.get(id);
 
         try {
-            const response = await fetch(RANDOM_DEAL_POOL_URL, {
+            const response = await playNetworkFetch('pool.status', RANDOM_DEAL_POOL_URL, {
                 method: 'POST',
                 cache: 'no-store',
                 headers: { 'Content-Type': 'application/json' },
@@ -5992,7 +5993,7 @@ let dealLibraryInitPromise = null;
 function initDealLibrary() {
     if (dealLibraryInitPromise) return dealLibraryInitPromise;
     recordPlayPerfMilestone('deal-library-load-start');
-    dealLibraryInitPromise = fetch('donnes/catalogue.json')
+    dealLibraryInitPromise = playNetworkFetch('library.catalogue', 'donnes/catalogue.json')
         .then(resp => {
             if (!resp.ok) throw new Error('catalogue absent ou illisible');
             return resp.json();
@@ -6018,7 +6019,8 @@ function initDealLibrary() {
         .catch(() => {
             // Pas de bibliothèque déployée (ou catalogue.json absent/vide) : ce n'est pas
             // une erreur pour l'utilisateur, juste une fonctionnalité qui ne s'active pas.
-            // Le groupe reste masqué (voir style initial dans index.html), pas de message.
+            // Autoriser une nouvelle tentative au prochain accès à la bibliothèque.
+            dealLibraryInitPromise = null;
         });
     return dealLibraryInitPromise;
 }
@@ -9370,7 +9372,7 @@ function readAndValidateDealFile(file, onDone) {
 // à validateAndUseDealText — même circuit de validation que l'upload, seule la façon
 // d'obtenir le texte change.
 function readAndValidateDealFromLibrary(filename, onDone) {
-    fetch(`donnes/${encodeURIComponent(filename)}`)
+    playNetworkFetch('library.deal', `donnes/${encodeURIComponent(filename)}`)
         .then(resp => {
             if (!resp.ok) throw new Error(`Fichier introuvable dans la bibliothèque (HTTP ${resp.status}).`);
             return resp.text();
@@ -13869,7 +13871,7 @@ function cloudPbnExportCredentials() {
 async function exportPbnToGitHub(filename, content) {
     const headers = cloudPbnExportCredentials();
     if (!headers) throw new Error('accès sécurisé à la salle indisponible');
-    const response = await fetch(DEAL_EXPORT_SERVER_URL, {
+    const response = await playNetworkFetch('export.pbn', DEAL_EXPORT_SERVER_URL, {
         method: 'POST',
         headers,
         body: JSON.stringify({ roomCode: currentRoomCode, filename, content })
@@ -17118,6 +17120,7 @@ function stopDeferredPolling() {
     document.removeEventListener('visibilitychange', onVisibilityChangeForDeferredPolling);
 }
 
+let cloudPollActiveContext = null;
 async function pollCloudForUpdates() {
     if (!shouldConsumeCloudUpdates()) return;
     // Voir ARCHITECTURE-P2P-SERVEUR.md (étape 3) : sonde toujours en mode différé pur
@@ -17135,6 +17138,8 @@ async function pollCloudForUpdates() {
     if (typeof pullSessionState !== 'function') return;
 
     const cloudCtx = captureCloudSyncContext(currentRoomCode);
+    if (cloudPollActiveContext && isCloudSyncContextActive(cloudPollActiveContext)) return;
+    cloudPollActiveContext = cloudCtx;
     try {
         let result = await pullSessionState(cloudCtx.roomCode);
         if (!isCloudSyncContextActive(cloudCtx)) return;
@@ -17146,6 +17151,8 @@ async function pollCloudForUpdates() {
     } catch (e) {
         recordSyncTrace('cloud.poll.error', { message: (e && e.message) || String(e) });
         // Panne réseau passagère : tant pis, on retentera au prochain sondage.
+    } finally {
+        if (cloudPollActiveContext === cloudCtx) cloudPollActiveContext = null;
     }
 }
 

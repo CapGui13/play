@@ -7,6 +7,8 @@
 // 4 chiffres suffit aussi pour la reprise cloud à froid. La capacité d'écriture complète
 // du host reste toujours distincte, aléatoire et locale à son appareil.
 
+const sessionNetworkFetch = typeof playNetworkFetch === 'function' ? playNetworkFetch :
+    (typeof require === 'function' ? require('./network-guard.js').boundedFetch : null);
 const SESSION_API_BASE = 'https://api-gen-beta.vercel.app';
 const SESSION_PUSH_RETRIES = 2;
 const SESSION_PUSH_RETRY_DELAY_MS = 1000;
@@ -103,7 +105,7 @@ async function enableDeferredCodeOnlyRoomAccess(roomCode) {
         const newHostWriteKey = generateSessionCapabilityKey();
         if (!newHostWriteKey) return false;
         try {
-            const resp = await fetch(`${SESSION_API_BASE}/api/session`, {
+            const resp = await sessionNetworkFetch('cloud.rotate-deferred', `${SESSION_API_BASE}/api/session`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -117,13 +119,18 @@ async function enableDeferredCodeOnlyRoomAccess(roomCode) {
                 }),
                 cache: 'no-store'
             });
-            if (!resp.ok) return false;
+            if (!resp.ok && !(resp.status >= 500 && await probeSessionCapabilities(code, desiredAccessKey, newHostWriteKey))) return false;
             rememberSessionAccessKey(code, desiredAccessKey);
             rememberSessionHostWriteKey(code, newHostWriteKey);
             sessionTrace('deferred.enable.success', { roomCode: code });
             return true;
         } catch (e) {
             sessionTrace('deferred.enable.error', { roomCode: code, message: (e && e.message) || String(e) });
+            if (await probeSessionCapabilities(code, desiredAccessKey, newHostWriteKey)) {
+                rememberSessionAccessKey(code, desiredAccessKey);
+                rememberSessionHostWriteKey(code, newHostWriteKey);
+                return true;
+            }
             return false;
         }
     })().finally(() => {
@@ -144,7 +151,7 @@ async function pullDeferredSessionStateByCode(roomCode) {
     const accessKey = deferredCodeOnlyAccessKey(code);
     if (!code || !accessKey) return null;
     try {
-        const resp = await fetch(sessionApiUrl(code), {
+        const resp = await sessionNetworkFetch('cloud.cold-pull', sessionApiUrl(code), {
             method: 'GET',
             cache: 'no-store',
             headers: { 'X-Bridge-Session-Key': accessKey }
@@ -277,7 +284,7 @@ async function claimLegacySessionAccess() {
 async function fetchWithSessionCapability(roomCode, url, options = {}) {
     const code = normalizeSessionRoomCode(roomCode);
     const opts = { ...options, headers: { ...(options.headers || {}), ...sessionAuthHeaders(code, false) } };
-    return fetch(url, opts);
+    return sessionNetworkFetch('cloud.' + String(opts.method || 'GET').toLowerCase() + (url.includes('/api/session-log?') ? '-log' : '-session'), url, opts);
 }
 
 // Réserve un code 4 chiffres. Le backend courant renvoie deux capacités distinctes :
@@ -299,8 +306,8 @@ async function reserveFreshRoomCode() {
     // IMPORTANT PERF : le nouvel endpoint n'a besoin d'aucun body. Un POST sans header
     // Content-Type non-safelisted est une requête CORS "simple" : pas d'OPTIONS préalable.
     // L'ancien JSON déclenchait un aller-retour preflight avant chaque création de salle.
-    const requestLight = (url) => fetch(url, { method: 'POST', cache: 'no-store' });
-    const requestLegacy = (url, body) => fetch(url, {
+    const requestLight = (url) => sessionNetworkFetch('room.reserve', url, { method: 'POST', cache: 'no-store' });
+    const requestLegacy = (url, body) => sessionNetworkFetch('room.reserve-legacy', url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -345,7 +352,7 @@ async function activateRoomAccess(roomCode) {
     const hostWriteKey = getSessionHostWriteKey(code);
     if (!code || !accessKey || !hostWriteKey) return false;
     try {
-        const resp = await fetch(`${SESSION_API_BASE}/api/session`, {
+        const resp = await sessionNetworkFetch('room.activate', `${SESSION_API_BASE}/api/session`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -376,7 +383,7 @@ function generateSessionCapabilityKey() {
 
 async function probeSessionCapabilities(roomCode, accessKey, hostWriteKey) {
     try {
-        const resp = await fetch(`${SESSION_API_BASE}/api/session`, {
+        const resp = await sessionNetworkFetch('room.probe', `${SESSION_API_BASE}/api/session`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -410,7 +417,7 @@ async function rotateSessionCapabilities(roomCode) {
     let confirmed = false;
     let ambiguous = false;
     try {
-        const resp = await fetch(`${SESSION_API_BASE}/api/session`, {
+        const resp = await sessionNetworkFetch('cloud.rotate', `${SESSION_API_BASE}/api/session`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -447,7 +454,7 @@ async function registerSessionParticipantCredential(roomCode, participantId, rec
     const hostWriteKey = getSessionHostWriteKey(code);
     if (!code || !accessKey || !hostWriteKey || !participantId || !reconnectSecret) return false;
     try {
-        const resp = await fetch(`${SESSION_API_BASE}/api/session`, {
+        const resp = await sessionNetworkFetch('cloud.register', `${SESSION_API_BASE}/api/session`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',

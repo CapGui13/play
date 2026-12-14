@@ -30,6 +30,7 @@ const CORE_ASSETS = [
     // la réservation du code de salle.
     './deal-parser.js',
     './peer-connection.js',
+    './network-guard.js',
     './session-storage.js',
     './realtime-updates.js',
     './manifest.json',
@@ -110,7 +111,7 @@ self.addEventListener('activate', (event) => {
             await Promise.all(windows.map(async (client) => {
                 try {
                     const url = new URL(client.url);
-                    if (!url.searchParams.has('room')) await client.navigate(client.url);
+                    if (!url.searchParams.has('room') && /\/play\/(?:index\.html)?$/.test(url.pathname)) await client.navigate(client.url);
                 } catch (e) { /* client disparu entre-temps */ }
             }));
         })()
