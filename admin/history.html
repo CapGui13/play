@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://api-gen-beta.vercel.app; base-uri 'none'; form-action 'none'">
+<title>Historique · PLAY</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7f3;color:#193b31;font:1rem/1.5 system-ui,sans-serif}main{max-width:76rem;margin:auto;padding:clamp(1rem,3vw,2.5rem)}h1{font-size:clamp(1.7rem,4vw,2.4rem);margin:.25rem 0}h2{font-size:1.2rem;margin:.5rem 0}a,button{display:inline-block;font:inherit;background:#205342;color:white;text-decoration:none;padding:.55rem .9rem;border:0;border-radius:.4rem;cursor:pointer}button:disabled{opacity:.55}nav{display:flex;gap:.5rem;flex-wrap:wrap;margin:1rem 0}nav a:first-child{background:white;color:#205342;border:1px solid #c7d7cf}small,.note{color:#405f53}.panel,.metric{background:white;border:1px solid #c7d7cf;border-radius:.65rem;padding:1rem;margin:.75rem 0}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.6rem}.metric{margin:0}.metric strong{display:block;font-size:1.7rem;font-variant-numeric:tabular-nums}.controls{display:flex;gap:.7rem;align-items:end;flex-wrap:wrap}label{display:flex;flex-direction:column;gap:.2rem;font-size:.9rem}input,select{font:inherit;padding:.45rem;border:1px solid #aebfb7;border-radius:.35rem;background:white;color:#193b31;max-width:100%}.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;padding:.55rem .65rem;border-bottom:1px solid #dae2dd;vertical-align:top}th{white-space:nowrap}td.num{text-align:right;font-variant-numeric:tabular-nums}tr:last-child td{border-bottom:0}.sub{display:block;color:#526b60;font-size:.77rem}.chart{display:grid;gap:.3rem}.barrow{display:grid;grid-template-columns:5rem minmax(0,1fr) 2.5rem;align-items:center;gap:.5rem;font-size:.8rem}.bar{height:.75rem;background:#dce7e1;border-radius:4px;overflow:hidden}.bar span{display:block;background:#205342;height:100%}.notice{padding:.75rem;background:#edf3ef;border-radius:.5rem}.error{color:#a22d36}.actions{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}[hidden]{display:none!important}
+</style>
+<script defer src="./history.js"></script>
+</head>
+<body><main>
+<header><small>PLAY · Administration</small><h1>Historique d’utilisation</h1></header>
+<nav aria-label="Administration"><a href="./">Salles connectées</a><a href="./history.html" aria-current="page">Historique</a></nav>
+<p id="migration" class="notice" role="status">Vérification de la reprise des anciennes salles…</p>
+<section class="panel" id="login"><h2>Accès aux statistiques nominatives</h2><form id="history-login"><div class="controls"><label>Clé administrateur<input id="history-key" type="password" autocomplete="off" required></label><button id="unlock" type="submit">Ouvrir l’historique</button></div></form><p id="login-status" role="status" class="note">La clé n’est conservée que pendant l’ouverture de cette page.</p></section>
+<section id="dashboard" hidden>
+<div class="actions"><button id="refresh-history" type="button">Actualiser</button><button id="logout" type="button">Verrouiller</button><button id="export" type="button">Export CSV</button><small id="loaded-status" role="status"></small></div>
+<div class="panel controls">
+<label>Du (dernière sauvegarde)<input type="date" id="from"></label><label>Au<input type="date" id="to"></label>
+<label>Salle ou pseudo<input id="search" type="search" placeholder="Rechercher"></label>
+<label>Mode<select id="mode"><option value="">Tous</option><option value="live">Direct</option><option value="deferred">Différé</option></select></label>
+<label>Source<select id="source"><option value="">Toutes</option><option value="historical">Reconstituée</option><option value="new">Suivie depuis le début</option></select></label>
+</div>
+<div id="metrics" class="metrics"></div>
+<section class="panel"><h2>Activité constatée — 14 derniers jours (UTC)</h2><div id="chart" class="chart"></div><small>Donnes commencées pour la première fois depuis la mise en place du suivi. Les anciennes donnes importées ne sont pas attribuées artificiellement à un jour.</small></section>
+<section class="panel"><h2>Historique des salles</h2><p class="note">Heures affichées à Paris. Première sauvegarde inconnue pour une salle reconstituée ; dernière sauvegarde ≠ heure de départ des joueurs. Une donne est commencée si elle contient au moins une annonce (robots inclus).</p><div class="scroll"><table><thead><tr><th>Salle / source</th><th>Première sauvegarde</th><th>Dernière sauvegarde / activité</th><th>Pseudos</th><th>Donnes commencées / terminées</th><th>Annonces conservées</th><th>Durée estimée</th></tr></thead><tbody id="history-rows"></tbody></table></div></section>
+<section class="panel"><h2>Activité par pseudo assis</h2><p class="note">Les donnes sont celles des salles partagées, pas des annonces personnellement attribuées ; elles peuvent donc être comptées pour plusieurs pseudos.</p><div class="scroll"><table><thead><tr><th>Pseudo</th><th>Salles</th><th>Donnes commencées dans ces salles</th></tr></thead><tbody id="player-rows"></tbody></table></div></section>
+<p class="note">Conservation : 365 jours après la dernière sauvegarde. La durée estimée additionne uniquement les intervalles de 15 minutes maximum entre deux modifications d’enchères observées ; elle n’est pas une durée de connexion.</p>
+</section>
+</main></body></html>
