@@ -582,7 +582,7 @@ async function pushSessionState(roomCode, state, expectedVersion, { onConflict, 
             method: 'PUT',
             headers,
             body: JSON.stringify({ state, expectedVersion }),
-            keepalive: true
+            keepalive: false
         });
         if (resp.status === 409) {
             const body = await resp.json().catch(() => null);
