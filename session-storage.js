@@ -166,11 +166,26 @@ async function enableDeferredCodeOnlyRoomAccess(roomCode) {
 // Tentative de reprise à froid avec le SEUL code à 4 chiffres. Elle ne réussit que pour
 // une salle que l'hôte a explicitement convertie au mode différé ci-dessus ; une salle live
 // garde une clé aléatoire et répondra donc 401/403, sans révéler son état.
+function sessionSaveContext(roomCode) {
+    try { return typeof capturePlaySaveContext === 'function' ? capturePlaySaveContext(roomCode) : null; }
+    catch (_) { return null; }
+}
+function sessionSaveProof(ctx, body, acknowledgedHostState = null) {
+    try {
+        if (ctx && body && typeof notePlayCloudSave === 'function') notePlayCloudSave(ctx, body.state || acknowledgedHostState, body.version, body.updatedAt);
+    } catch (_) { /* diagnostic uniquement */ }
+}
+function sessionSaveFailed(ctx) {
+    try { if (ctx && typeof notePlaySaveFailure === 'function') notePlaySaveFailure(ctx); }
+    catch (_) { /* diagnostic uniquement */ }
+}
+
 async function pullDeferredSessionStateByCode(roomCode) {
     if (isLocalFileSessionMode()) return null;
     sessionTrace('cloud.cold-pull.begin', { roomCode: normalizeSessionRoomCode(roomCode) });
     const code = normalizeSessionRoomCode(roomCode);
     const accessKey = deferredCodeOnlyAccessKey(code);
+    const saveCtx = sessionSaveContext(code);
     if (!code || !accessKey) return null;
     try {
         const resp = await sessionNetworkFetch('cloud.cold-pull', sessionApiUrl(code), {
@@ -183,6 +198,7 @@ async function pullDeferredSessionStateByCode(roomCode) {
         rememberSessionAccessKey(code, accessKey);
         const body = await resp.json();
         sessionTrace('cloud.cold-pull.success', { roomCode: code, version: body && body.version });
+        sessionSaveProof(saveCtx, body);
         return body;
     } catch (e) {
         sessionTrace('cloud.cold-pull.error', { roomCode: code, message: (e && e.message) || String(e) });
@@ -506,6 +522,7 @@ async function registerSessionParticipantCredential(roomCode, participantId, rec
 async function pullSessionState(roomCode) {
     if (isLocalFileSessionMode()) return null;
     const code = normalizeSessionRoomCode(roomCode);
+    const saveCtx = sessionSaveContext(code);
     const resp = await fetchWithSessionCapability(code, sessionApiUrl(code), { method: 'GET', cache: 'no-store' });
     if (resp.status === 404) return null;
     if (!resp.ok) {
@@ -514,10 +531,11 @@ async function pullSessionState(roomCode) {
     }
     const body = await resp.json();
     sessionTrace('cloud.pull.success', { roomCode: code, version: body && body.version });
+    sessionSaveProof(saveCtx, body);
     return body;
 }
 
-async function pushSessionState(roomCode, state, expectedVersion, { onConflict, retriesLeft = SESSION_PUSH_RETRIES, participantCredential = null } = {}) {
+async function pushSessionState(roomCode, state, expectedVersion, { onConflict, retriesLeft = SESSION_PUSH_RETRIES, participantCredential = null, saveCtx = sessionSaveContext(roomCode) } = {}) {
     if (isLocalFileSessionMode()) return null;
     try {
         const code = normalizeSessionRoomCode(roomCode);
@@ -552,14 +570,17 @@ async function pushSessionState(roomCode, state, expectedVersion, { onConflict, 
         if (!resp.ok) throw new Error(`pushSessionState: HTTP ${resp.status}`);
         const body = await resp.json();
         sessionTrace('cloud.push.success', { roomCode: code, version: body && body.version, participantWrite: !!participantCredential });
+        // Seul le PUT hôte complet peut acquitter le payload si la réponse ne contient pas de snapshot.
+        sessionSaveProof(saveCtx, body, !hasExplicitParticipantCredential && hostWriteKey ? state : null);
         return body;
     } catch (err) {
         if (retriesLeft > 0) {
             sessionTrace('cloud.push.retry', { roomCode: normalizeSessionRoomCode(roomCode), retriesLeft, message: (err && err.message) || String(err) });
             await new Promise(r => setTimeout(r, SESSION_PUSH_RETRY_DELAY_MS));
-            return pushSessionState(roomCode, state, expectedVersion, { onConflict, retriesLeft: retriesLeft - 1, participantCredential });
+            return pushSessionState(roomCode, state, expectedVersion, { onConflict, retriesLeft: retriesLeft - 1, participantCredential, saveCtx });
         }
         sessionTrace('cloud.push.failed', { roomCode: normalizeSessionRoomCode(roomCode), message: (err && err.message) || String(err) });
+        sessionSaveFailed(saveCtx);
         console.warn('[session-storage] push cloud échoué (partie continue localement) :', err);
         return null;
     }

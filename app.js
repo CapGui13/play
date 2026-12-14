@@ -6324,7 +6324,7 @@ function showScreen(id) {
     // jamais en rechargeant automatiquement l'écran courant (voir initServiceWorker).
     tryAutoApplyUpdate();
     if (id === 'screen-landing') uiCloseConnectionDetails();
-    else renderPlayConnectionIndicator();
+    else { renderPlayConnectionIndicator(); renderPlaySaveIndicator(); }
 }
 
 function setConnectionStatus(connected) {
@@ -6429,6 +6429,114 @@ function uiCloseConnectionDetails() {
 }
 function uiCloseConnectionDetailsOnBackdrop(event) {
     if (event.target.id === 'connectionDetailsModal') uiCloseConnectionDetails();
+}
+
+// ===== Confirmation de sauvegarde des enchères =====
+// Une confirmation concerne un snapshot exact, jamais seulement une réponse HTTP ou
+// un numéro de version. On ne compare pas boardIndex (navigation privée en différé).
+let playSaveProof = null;
+let playLocalSaveProof = null;
+let playSaveVerification = null;
+let playSaveFailure = null;
+
+function playAuctionSaveSignature(list) {
+    if (!Array.isArray(list) || !list.length) return null;
+    try {
+        return JSON.stringify(list.map(d => {
+            if (!d || typeof d !== 'object') throw Error('donne absente');
+            const history = d.auctionHistory == null ? [] : d.auctionHistory;
+            if (!Array.isArray(history)) throw Error('historique invalide');
+            return [d.board, d.dealer, history.map(c => {
+                if (!c || !['N','E','S','W'].includes(c.seat) || typeof c.call !== 'string') throw Error('annonce invalide');
+                return [c.seat, c.call, c.explanation || ''];
+            })];
+        }));
+    } catch (_) { return null; }
+}
+
+function capturePlaySaveContext(roomCode) {
+    if (!roomCode || String(roomCode) !== String(currentRoomCode)) return null;
+    return { room: String(roomCode), generation: cloudSyncGeneration };
+}
+function isPlaySaveContextCurrent(ctx) {
+    return !!ctx && ctx.room === String(currentRoomCode) && ctx.generation === cloudSyncGeneration;
+}
+function notePlayCloudSave(ctx, state, version, updatedAt) {
+    if (!isPlaySaveContextCurrent(ctx) || !state || !Number.isInteger(version) || version < 0) return;
+    if (state.roomCode != null && String(state.roomCode) !== ctx.room) return;
+    const signature = playAuctionSaveSignature(state.deals);
+    if (!signature) return;
+    if (playSaveProof && isPlaySaveContextCurrent(playSaveProof.ctx) && version < playSaveProof.version) return;
+    const serverTime = typeof updatedAt === 'string' || typeof updatedAt === 'number' ? new Date(updatedAt).getTime() : NaN;
+    playSaveProof = { ctx, signature, version, at: Number.isFinite(serverTime) && serverTime > 0 ? serverTime : Date.now() };
+    playSaveFailure = null;
+    renderPlaySaveIndicator();
+}
+function notePlaySaveFailure(ctx) {
+    if (!isPlaySaveContextCurrent(ctx)) return;
+    playSaveFailure = { ctx, signature: playAuctionSaveSignature(deals) };
+    renderPlaySaveIndicator();
+}
+function resetPlaySaveIndicator() {
+    playSaveProof = null;
+    playSaveVerification = null;
+    playSaveFailure = null;
+    // Le premier push d'une nouvelle salle peut initialiser le contexte juste après
+    // son écriture locale ; conserver ce reçu uniquement pour le code correspondant.
+    if (!playLocalSaveProof || playLocalSaveProof.room !== String(currentRoomCode)) playLocalSaveProof = null;
+}
+function classifyPlaySave({ signature, confirmed, local, pending, failed }) {
+    if (pending) return 'pending';
+    if (signature && signature === confirmed) return 'saved';
+    if (signature && signature === local) return 'local';
+    return failed ? 'failed' : 'unknown';
+}
+function renderPlaySaveIndicator() {
+    const el = document.getElementById('playSaveIndicator');
+    if (!el || !deals || !currentRoomCode) return;
+    const signature = playAuctionSaveSignature(deals);
+    const proof = playSaveProof && isPlaySaveContextCurrent(playSaveProof.ctx) ? playSaveProof : null;
+    const local = myRole === 'host' && playLocalSaveProof && playLocalSaveProof.room === String(currentRoomCode) ? playLocalSaveProof.signature : null;
+    const pending = !!(cloudPushInFlight || cloudPushQueued || participantServerCallInFlight ||
+        (playSaveVerification && isPlaySaveContextCurrent(playSaveVerification)));
+    const failed = !!(playSaveFailure && isPlaySaveContextCurrent(playSaveFailure.ctx) && playSaveFailure.signature === signature);
+    const state = classifyPlaySave({ signature, confirmed: proof && proof.signature, local, pending, failed });
+    const text = state === 'saved' ? '✓ Enchères sauvegardées à ' + new Date(proof.at).toLocaleTimeString('fr-FR') :
+        state === 'pending' ? 'Sauvegarde / vérification en cours…' :
+        state === 'local' ? 'Sauvegarde locale uniquement · Réessayer' :
+        state === 'failed' ? (myRole === 'host' ? 'Échec de confirmation · Réessayer' : 'Non confirmé · Vérifier') :
+        myRole === 'host' ? 'Sauvegarde non confirmée · Réessayer' : 'Sauvegarde non vérifiée · Vérifier';
+    if (el.textContent !== text) el.textContent = text;
+    el.dataset.saveState = state;
+    el.disabled = state === 'saved' || pending;
+    el.title = state === 'saved' ? 'Les enchères affichées sur toutes les donnes correspondent au dernier snapshot cloud confirmé.' :
+        myRole === 'host' ? 'Relancer la sauvegarde normale (locale et cloud).' : 'Vérifier le snapshot cloud sans modifier ni rejouer les enchères.';
+}
+async function uiRetryPlaySave() {
+    if (!currentRoomCode || !deals || cloudPushInFlight || cloudPushQueued || participantServerCallInFlight || playSaveVerification) return;
+    if (myRole === 'host' && currentClientHasHostCloudWriteAuthority()) {
+        saveHostGameStateToStorage();
+        renderPlaySaveIndicator();
+        return;
+    }
+    // Un invité ne doit jamais renvoyer un snapshot complet potentiellement périmé.
+    // La vérification est une lecture seule, sans application de l'état ni nouvel appel.
+    if (typeof pullSessionState !== 'function') return;
+    const syncCtx = captureCloudSyncContext(currentRoomCode);
+    const ctx = capturePlaySaveContext(syncCtx.roomCode);
+    playSaveVerification = ctx;
+    renderPlaySaveIndicator();
+    try {
+        const result = await pullSessionState(ctx.room);
+        if (!isPlaySaveContextCurrent(ctx)) return;
+        const validated = validateCloudSnapshot(result, ctx.room);
+        if (validated) notePlayCloudSave(ctx, validated.state, validated.version, validated.updatedAt);
+        if (!validated || playAuctionSaveSignature(validated.state.deals) !== playAuctionSaveSignature(deals)) notePlaySaveFailure(ctx);
+    } catch (_) { notePlaySaveFailure(ctx); }
+    finally {
+        if (playSaveVerification === ctx) playSaveVerification = null;
+        if (isPlaySaveContextCurrent(ctx)) renderPlaySaveIndicator();
+    }
 }
 
 function showLandingError(msg) {
@@ -11712,6 +11820,7 @@ function renderGameHeader() {
     // réservé à l'hôte.
     const headerCopyLinkBtn = document.getElementById('gameHeaderCopyLinkBtn');
     if (headerCopyLinkBtn) headerCopyLinkBtn.style.display = '';
+    renderPlaySaveIndicator();
 }
 
 // ===== Chat =====
@@ -13563,6 +13672,7 @@ function applyCall(seat, call, explanation) {
     // sans effet si on n'est pas hôte ou si la partie n'est pas lancée (voir la garde à
     // l'intérieur de la fonction elle-même).
     saveHostGameStateToStorage();
+    renderPlaySaveIndicator();
     // R17 — redondance volontaire en différé : après CHAQUE annonce appliquée par l'hôte
     // (humaine ou robot), pousser aussi l'historique complet de cette donne. Le message
     // `call` reste le chemin ultra-court ; `precalc-board` garantit qu'un guest ne dépend
@@ -16037,9 +16147,11 @@ function writeAllHostGameStates(map) {
     try {
         localStorage.setItem(HOST_GAME_STATE_KEY, JSON.stringify(map));
         localStorage.setItem(HOST_GAME_STATE_INDEX_KEY, JSON.stringify(buildHostGameStateIndex(map)));
+        return true;
     } catch (e) {
         // Quota localStorage dépassé, ou navigation privée stricte qui bloque l'écriture :
         // tant pis, la reprise ne sera simplement pas possible — rien d'autre n'est cassé.
+        return false;
     }
 }
 
@@ -16106,8 +16218,10 @@ function saveHostGameStateToStorage() {
         codes.sort((a, b) => (map[a].savedAt || 0) - (map[b].savedAt || 0));
         for (let i = 0; i < codes.length - MAX_SAVED_HOST_SESSIONS; i++) delete map[codes[i]];
     }
-    writeAllHostGameStates(map);
+    const stored = writeAllHostGameStates(map);
+    playLocalSaveProof = stored ? { room: String(currentRoomCode), signature: playAuctionSaveSignature(payload.deals) } : null;
     pushCloudGameState();
+    renderPlaySaveIndicator();
 }
 
 // Efface UNE salle précise de la carte des sessions reprenables (celle en cours par
@@ -16476,6 +16590,8 @@ function currentBoardNonAuctionRenderSignature() {
 
 function resetCloudSyncContext(roomCode, version = 0, serverState = null) {
     cloudSyncGeneration++;
+    if (!roomCode) playLocalSaveProof = null;
+    resetPlaySaveIndicator();
     cloudSyncRoomCode = roomCode || null;
     lastKnownCloudVersion = Number.isInteger(version) && version >= 0 ? version : 0;
     cloudLastSyncedState = serverState ? cloneCloudData(serverState) : null;
@@ -16804,9 +16920,11 @@ function pushCloudGameState() {
     const hasHostWriteAuthority = currentClientHasHostCloudWriteAuthority();
     if (!hasHostWriteAuthority && !participantCredential) {
         pushDebugLog('Push cloud refusé localement : aucune autorité d’écriture host ni preuve participant disponible.');
+        notePlaySaveFailure(capturePlaySaveContext(ctx.roomCode));
         return;
     }
     cloudPushInFlight = true;
+    renderPlaySaveIndicator();
 
     pushSessionState(ctx.roomCode, payload, expectedVersion, {
         participantCredential,
@@ -16886,9 +17004,14 @@ function pushCloudGameState() {
                 if (!sameCloudData(buildCloudStatePayload(), payload)) cloudPushQueued = true;
             }
             clearCloudExitRecovery(ctx.roomCode);
+        } else {
+            notePlaySaveFailure(capturePlaySaveContext(ctx.roomCode));
         }
     }).catch(err => {
-        if (isCloudSyncContextActive(ctx)) pushDebugLog('Push cloud échoué : ' + ((err && err.message) || err));
+        if (isCloudSyncContextActive(ctx)) {
+            pushDebugLog('Push cloud échoué : ' + ((err && err.message) || err));
+            notePlaySaveFailure(capturePlaySaveContext(ctx.roomCode));
+        }
     }).finally(() => {
         if (!isCloudSyncContextActive(ctx)) return;
         cloudPushInFlight = false;
@@ -16896,6 +17019,7 @@ function pushCloudGameState() {
             cloudPushQueued = false;
             pushCloudGameState();
         }
+        renderPlaySaveIndicator();
     });
 }
 
@@ -17387,6 +17511,7 @@ function applyCloudUpdate(result, options = {}) {
     mySeats = SEATS.filter(seat => seatAssignment[seat] === myParticipantId);
     lastKnownCloudVersion = validated.version;
     cloudLastSyncedState = exactServerState;
+    notePlayCloudSave(capturePlaySaveContext(expectedRoomCode), exactServerState, validated.version, validated.updatedAt);
 
     // Ne touche jamais boardIndex ici : on ne fait pas sauter A d'une donne à l'autre
     // sous ses pieds pendant qu'il regarde — seul un geste explicite de sa part (flèches,
@@ -17755,6 +17880,7 @@ function uiResumeFromCloud() {
     lastKnownCloudVersion = candidate.version;
     cloudLastSyncedState = cloneCloudData(candidate._serverState || candidate.state);
     cloudSyncRoomCode = String(codeToReclaim);
+    notePlayCloudSave(capturePlaySaveContext(codeToReclaim), cloudLastSyncedState, candidate.version, candidate.updatedAt);
     cloudResumeCandidate = null;
 
     guestIndexByToken = {};
@@ -17838,7 +17964,7 @@ window.addEventListener('DOMContentLoaded', () => {
     // bon moment (une reconnexion ICE peut notamment se rétablir sans passer par tous nos
     // gestionnaires). L'ancienne bannière persistante est désormais un no-op et n'a plus
     // besoin de son propre timer périodique.
-    setInterval(() => { renderReconnectButton(); renderPlayConnectionIndicator(); }, 1000);
+    setInterval(() => { renderReconnectButton(); renderPlayConnectionIndicator(); if (document.body.classList.contains('on-game-screen')) renderPlaySaveIndicator(); }, 1000);
 
     const params = new URLSearchParams(window.location.search);
     // Compatibilité avec les liens sécurisés des builds précédents : si un ancien

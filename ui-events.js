@@ -59,6 +59,7 @@
             case 'dismiss-ios-lock': return call('uiDismissIosLockScreenWarning');
             case 'report-bug': return call('uiReportBug');
             case 'connection-details': return call('uiOpenConnectionDetails');
+            case 'retry-save': return call('uiRetryPlaySave');
             case 'close-connection-details': return call('uiCloseConnectionDetails');
             case 'close-connection-details-backdrop': return call('uiCloseConnectionDetailsOnBackdrop', e);
             case 'copy-share-link': return call('uiCopyShareLink', el);
