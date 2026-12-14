@@ -4,17 +4,9 @@ const byId=id=>document.getElementById(id);
 const fmt=new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',dateStyle:'short',timeStyle:'short'});
 const dayFmt=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit'});
 const number=new Intl.NumberFormat('fr-FR');
-let rows=[],key='',generation=0,importDone=false,loading=false;
-const REMEMBER_KEY='play.history.adminKey.v1';
-function readRememberedKey() {
-    try { return localStorage.getItem(REMEMBER_KEY)||''; } catch { return ''; }
-}
-function forgetHistoryKey() {
-    try { localStorage.removeItem(REMEMBER_KEY); } catch { /* storage unavailable */ }
-}
-function rememberHistoryKey(value) {
-    try { localStorage.setItem(REMEMBER_KEY,value); return true; } catch { return false; }
-}
+let rows=[],loading=false,loaded=false,refreshAfterImport=false;
+// Remove any locally remembered credential from the previous private version.
+try { localStorage.removeItem('play.history.adminKey.v1'); } catch { /* storage unavailable */ }
 function node(tag,text,cls) {
     const e=document.createElement(tag); if (text!==undefined) e.textContent=String(text); if(cls)e.className=cls; return e;
 }
@@ -40,6 +32,7 @@ function cell(tr,text,sub,cls) {
     if(sub)td.append(node('span',sub,'sub'));tr.append(td);return td;
 }
 function render() {
+    if(!loaded)return;
     const list=filtered();
     const names=new Set(list.flatMap(r=>r.humanNames));
     const sum=k=>list.reduce((a,r)=>a+count(r,k),0);
@@ -83,36 +76,30 @@ function render() {
     byId('loaded-status').textContent=number.format(list.length)+' salle(s) affichée(s) sur '+number.format(rows.length)+' chargée(s).';
 }
 async function loadHistory() {
-    if(!key||loading)return;
-    const run=++generation;loading=true;byId('refresh-history').disabled=true;byId('unlock').disabled=true;
-    byId('login-status').textContent='Chargement…';
+    if(loading)return;
+    loading=true;byId('refresh-history').disabled=true;byId('export').disabled=true;
+    byId('loaded-status').textContent='Chargement de l’historique…';
     try {
         const found=new Map();let offset=0;
         do {
-            const response=await fetch(endpoint+'?offset='+offset,{cache:'no-store',credentials:'omit',headers:{'X-Play-History-Key':key}});
-            if(run!==generation)return;
-            if(response.status===401){forgetHistoryKey();byId('remember-history').checked=false;throw new Error('Clé administrateur incorrecte.');}
-            if(response.status===503){const body=await response.json().catch(()=>({}));throw new Error(body.error==='history-key-not-configured'?'La clé PLAY_HISTORY_ADMIN_KEY doit être configurée côté serveur.':'Historique temporairement indisponible.');}
+            const response=await fetch(endpoint+'?offset='+offset,{cache:'no-store',credentials:'omit'});
+            if(response.status===401)throw new Error('La mise à jour sans mot de passe du serveur n’est pas encore active.');
+            if(response.status===503){
+                const body=await response.json().catch(()=>({}));
+                throw new Error(body.error==='history-key-not-configured'?'La mise à jour sans mot de passe du serveur n’est pas encore active.':'Historique temporairement indisponible.');
+            }
             if(!response.ok)throw new Error('Impossible de charger l’historique.');
             const data=await response.json();
             for(const r of data.rooms||[])found.set(r.id,r);
             offset=data.nextOffset;
             if(offset!==null&&(!Number.isSafeInteger(offset)||offset>100000))throw new Error('Historique trop volumineux.');
         }while(offset!==null);
-        if(run!==generation)return;
-        rows=[...found.values()];byId('login').hidden=true;byId('dashboard').hidden=false;byId('history-key').value='';render();
-        if(byId('remember-history').checked) {
-            if(!rememberHistoryKey(key)) {
-                byId('remember-history').checked=false;
-                byId('loaded-status').textContent+=' · Mémorisation indisponible sur ce navigateur.';
-            }
-        } else forgetHistoryKey();
+        rows=[...found.values()];loaded=true;render();
     }catch(error){
-        if(run!==generation)return;
-        key='';rows=[];byId('dashboard').hidden=true;byId('login').hidden=false;byId('history-key').value='';byId('login-status').textContent=error.message;
-        for(const id of ['history-rows','player-rows','metrics','chart'])byId(id).replaceChildren();
+        byId('loaded-status').textContent=error.message;
     }finally{
-        if(run===generation){loading=false;byId('refresh-history').disabled=false;byId('unlock').disabled=false;}
+        loading=false;byId('refresh-history').disabled=false;byId('export').disabled=!loaded;
+        if(refreshAfterImport){refreshAfterImport=false;loadHistory();}
     }
 }
 async function bootstrap() {
@@ -122,8 +109,8 @@ async function bootstrap() {
             if(!response.ok)throw new Error('import unavailable');
             const result=await response.json();
             if(result.done){
-                importDone=true;byId('migration').textContent='Reprise des anciennes salles encore présentes dans Redis terminée.';
-                if(key&&!loading)await loadHistory();
+                byId('migration').textContent='Reprise des anciennes salles encore présentes dans Redis terminée.';
+                if(loading)refreshAfterImport=true;else await loadHistory();
                 return;
             }
             byId('migration').textContent='Reprise des anciennes salles en cours…';
@@ -134,16 +121,7 @@ async function bootstrap() {
         byId('migration').textContent='Import non vérifié (serveur indisponible ou mise à jour en cours). Rouvre cette page pour réessayer.';
     }
 }
-byId('history-login').addEventListener('submit',e=>{e.preventDefault();key=byId('history-key').value;loadHistory();});
 byId('refresh-history').addEventListener('click',loadHistory);
-byId('remember-history').addEventListener('change',()=>{if(!byId('remember-history').checked)forgetHistoryKey();});
-byId('logout').addEventListener('click',()=>{
-    forgetHistoryKey();byId('remember-history').checked=false;
-    generation++;loading=false;key='';rows=[];byId('dashboard').hidden=true;byId('login').hidden=false;
-    byId('history-key').value='';byId('login-status').textContent='Historique verrouillé.';
-    byId('unlock').disabled=false;byId('refresh-history').disabled=false;
-    for(const id of ['history-rows','player-rows','metrics','chart'])byId(id).replaceChildren();
-});
 for(const id of ['from','to','search','mode','source'])byId(id).addEventListener('input',render);
 function csv(value) {
     let v=String(value??'');
@@ -151,16 +129,12 @@ function csv(value) {
     return '"'+v.replace(/"/g,'""')+'"';
 }
 byId('export').addEventListener('click',()=>{
-    if(!key)return;
+    if(!loaded)return;
     const header=['Salle','Source','Mode','Première sauvegarde (Paris)','Dernière sauvegarde (Paris)','Dernière activité (Paris)','Pseudos assis','Autres pseudos','Donnes chargées','Donnes commencées','Donnes terminées','Annonces conservées','Durée estimée (min)'];
     const values=filtered().map(r=>[r.code,r.historical?'Reconstituée':'Suivie',r.mode,date(r.firstSavedAt),date(r.lastSavedAt),date(r.lastActivityAt),r.humanNames.join(', '),r.names.filter(n=>!r.humanNames.includes(n)).join(', '),r.loaded,r.everStarted,r.everCompleted,r.calls,r.durationSegments?Math.round(r.durationMs/60000):'']);
     const blob=new Blob(['\ufeff'+[header,...values].map(line=>line.map(csv).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'});
     const url=URL.createObjectURL(blob),a=node('a');a.href=url;a.download='PLAY-historique-'+day(Date.now())+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
-const rememberedKey=readRememberedKey();
-if(rememberedKey) {
-    byId('remember-history').checked=true;
-    key=rememberedKey;
-    loadHistory();
-}
+byId('export').disabled=true;
+loadHistory();
 bootstrap();
