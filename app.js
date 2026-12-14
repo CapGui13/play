@@ -13559,6 +13559,7 @@ function ledgerSeatLabel(seat) {
     if (!pid) return `${SEAT_FULL_NAME[seat]} 🤖`; // siège non assigné : joué par le robot (voir maybeRobotBid)
     const p = participants.find(x => x.id === pid);
     const name = p && p.name ? p.name.trim() : '';
+    if (isWolfAvatarName(name)) return `${name} 🐺`; // même suffixe visuel que le robot, sans modifier le statut humain
     return name || SEAT_FULL_NAME[seat]; // quelqu'un est bien assigné ici, pas un bot : jamais "Bot" dans ce cas
 }
 
