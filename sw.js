@@ -154,6 +154,12 @@ self.addEventListener('fetch', (event) => {
     if (request.method !== 'GET') return;
     if (!request.url.startsWith('http')) return;
     if (shouldNeverCache(request.url)) return; // laisse passer sans intercepter (voir ci-dessus)
+    // La page d'administration et ses scripts ne doivent jamais être servis depuis le cache PWA.
+    const requestUrl = new URL(request.url);
+    if (requestUrl.origin === self.location.origin && /\/play\/admin(?:\/|$)/.test(requestUrl.pathname)) {
+        event.respondWith(fetch(request, { cache: 'no-store' }));
+        return;
+    }
 
     // Voir échange avec Guillaume : `ignoreSearch: true` ci-dessous ignore délibérément
     // tout ce qui suit le "?" dans l'URL pour retrouver une entrée en cache — pratique

@@ -5,6 +5,9 @@ const statusLine = document.getElementById('status');
 const roomList = document.getElementById('rooms');
 const table = new URLSearchParams(location.search).get('table');
 const api = new URL('https://api-gen-beta.vercel.app/api/play-rooms');
+const REFRESH_INTERVAL_MS = 10000;
+let lastRenderedRooms = null;
+let requestSequence = 0;
 
 if (table !== null) {
     document.getElementById('page-title').textContent = 'Table en spectateur';
@@ -90,9 +93,13 @@ async function loadRooms() {
     if (refresh.disabled) return;
     refresh.disabled = true;
     try {
-        const response = await playNetworkFetch('admin.rooms', api, { cache: 'no-store', credentials: 'omit' });
+        // URL unique : contourne également le cache CDN, pas seulement le cache HTTP local.
+        const freshApi = new URL(api);
+        freshApi.searchParams.set('_', Date.now() + '-' + (++requestSequence));
+        const response = await playNetworkFetch('admin.rooms', freshApi, { cache: 'no-store', credentials: 'omit' });
         if (table !== null && response.status === 404) {
             roomList.replaceChildren();
+            lastRenderedRooms = null;
             statusLine.textContent = 'Cette salle n’est plus connectée.';
             return;
         }
@@ -101,11 +108,17 @@ async function loadRooms() {
         const time = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', timeStyle: 'medium' }).format(new Date(observedAt));
         const count = rooms.length === 0 ? 'Aucune salle connectée détectée.' :
             rooms.length === 1 ? '1 salle connectée.' : rooms.length + ' salles connectées.';
-        roomList.replaceChildren(...rooms.map(table === null ? roomCard : boardCard));
+        const signature = JSON.stringify(rooms);
+        // Ne pas reconstruire les boutons au milieu d'un clic si rien n'a changé.
+        if (signature !== lastRenderedRooms) {
+            roomList.replaceChildren(...rooms.map(table === null ? roomCard : boardCard));
+            lastRenderedRooms = signature;
+        }
         statusLine.textContent = (table === null ? count + ' ' : '') + 'Relevé à ' + time + ' (Paris).';
     } catch {
         roomList.replaceChildren();
-        statusLine.textContent = 'Données indisponibles. Tu peux réessayer avec Actualiser.';
+        lastRenderedRooms = null;
+        statusLine.textContent = 'Données indisponibles. Nouvelle tentative automatique, ou clique sur Actualiser.';
     } finally {
         refresh.disabled = false;
     }
@@ -113,6 +126,7 @@ async function loadRooms() {
 
 refresh.addEventListener('click', loadRooms);
 loadRooms();
-if (table !== null) {
-    setInterval(() => { if (!document.hidden) loadRooms(); }, 15000);
-}
+// La liste et le mode spectateur doivent tous deux rester à jour.
+setInterval(() => { if (!document.hidden) loadRooms(); }, REFRESH_INTERVAL_MS);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadRooms(); });
+window.addEventListener('pageshow', event => { if (event.persisted) loadRooms(); });
