@@ -6840,19 +6840,24 @@ function debugLogFromLabel() {
     return `${name} (${roleLabel}${seatsLabel})`;
 }
 
+const DEBUG_LOG_MAX_LINES=800,DEBUG_LOG_MAX_LINE_CHARS=2000;
+function renderPlayDebugLog(force=false) {
+    const panel=document.getElementById('debugPanel');
+    const content=document.getElementById('debugLogContent');
+    if(content && (force || (panel && panel.style.display!=='none'))) {
+        content.textContent=debugLogLines.join('\n');
+        content.scrollTop=content.scrollHeight;
+    }
+}
 function pushDebugLog(line) {
     const timestamp = new Date().toLocaleTimeString('fr-FR');
-    debugLogLines.push(`[${timestamp}] ${line}`);
-    const content = document.getElementById('debugLogContent');
-    if (content) {
-        content.textContent = debugLogLines.join('\n');
-        content.scrollTop = content.scrollHeight;
-    }
-    // Pas la peine tant qu'on n'a pas encore rejoint de salle (currentRoomCode) : les
-    // tout premiers logs, avant même de rejoindre, ne peuvent de toute façon aller nulle
-    // part de partagé.
+    const text=String(line).slice(0,DEBUG_LOG_MAX_LINE_CHARS);
+    debugLogLines.push(`[${timestamp}] ${text}`);
+    if(debugLogLines.length>DEBUG_LOG_MAX_LINES)debugLogLines.splice(0,debugLogLines.length-DEBUG_LOG_MAX_LINES);
+    renderPlayDebugLog();
     if (currentRoomCode) {
-        pendingRemoteLogEntries.push({ from: debugLogFromLabel(), text: line, ts: Date.now() });
+        pendingRemoteLogEntries.push({ from: debugLogFromLabel(), text, ts: Date.now() });
+        if(pendingRemoteLogEntries.length>DEBUG_LOG_MAX_LINES)pendingRemoteLogEntries.splice(0,pendingRemoteLogEntries.length-DEBUG_LOG_MAX_LINES);
         scheduleRemoteLogFlush();
     }
 }
@@ -6860,6 +6865,7 @@ function pushDebugLog(line) {
 function uiToggleDebugPanel() {
     const panel = document.getElementById('debugPanel');
     panel.style.display = panel.style.display === 'none' ? 'flex' : 'none';
+    if(panel.style.display!=='none')renderPlayDebugLog(true);
 }
 
 function uiCopyDebugLog() {
@@ -6872,6 +6878,7 @@ function uiCopyDebugLog() {
 }
 
 function fallbackCopyDebugLog(text) {
+    renderPlayDebugLog(true);
     const content = document.getElementById('debugLogContent');
     const range = document.createRange();
     range.selectNodeContents(content);
