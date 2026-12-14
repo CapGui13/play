@@ -115,6 +115,7 @@ async function ensurePeerJsReady() {
             } catch (err) {
                 lastError = err;
                 peerPerf('peerjs-load-source-failed', { source: i === 0 ? 'unpkg' : 'cdnjs' });
+                if (typeof recordPlayNetworkEvent === 'function') recordPlayNetworkEvent('peerjs.cdn.' + (i === 0 ? 'unpkg' : 'cdnjs'), /timeout/i.test(err?.message || '') ? 'timeout' : 'error');
             }
         }
         throw lastError || new Error('PeerJS indisponible');
@@ -620,7 +621,7 @@ class BridgePeerConnection {
         // lance en parallèle pour que le clic « Créer » paie le MAX des deux délais, pas
         // leur somme. Sur une reprise forcée, seul PeerJS est nécessaire.
         peerPerf('create-attempt-start', { retry: this._connectRetries });
-        const peerReadyPromise = ensurePeerJsReady();
+        const peerReadyPromise = ensurePeerJsReady().catch(cause => { throw {type:'peer-library-load-failed',cause}; });
         const roomCodePromise = this._forcedRoomCode
             ? Promise.resolve(this._forcedRoomCode)
             : (typeof reserveFreshRoomCode === 'function'
@@ -629,22 +630,16 @@ class BridgePeerConnection {
         let nextRoomCode;
         let iceConfig;
         try {
-            [nextRoomCode] = await Promise.all([roomCodePromise, peerReadyPromise]);
+            [nextRoomCode] = await Promise.all([roomCodePromise.catch(cause => { throw {type:'room-code-reservation-failed',cause}; }), peerReadyPromise]);
             if (generation !== this._roomCreateGeneration) return;
-            iceConfig = await ensureFreshIceConfig(nextRoomCode);
+            iceConfig = await ensureFreshIceConfig(nextRoomCode).catch(cause => { throw {type:'ice-config-failed',cause}; });
         } catch (err) {
             if (generation !== this._roomCreateGeneration) return;
-            const peerFailed = typeof Peer === 'undefined';
-            this._log(peerFailed ? 'Chargement PeerJS impossible :' : 'Réservation du code de salle impossible :', err);
-            if (this.handlers.onError) {
-                this.handlers.onError({
-                    type: peerFailed ? 'peer-library-load-failed' : 'room-code-reservation-failed',
-                    message: peerFailed
-                        ? 'Impossible de charger le module de connexion. Vérifiez le réseau puis réessayez.'
-                        : 'Impossible de réserver un code de salle libre. Réessayez dans un instant.',
-                    cause: err
-                });
-            }
+            const type = err?.type || 'room-code-reservation-failed';
+            const message = type === 'peer-library-load-failed' ? 'Impossible de charger PeerJS.' : type === 'ice-config-failed' ? 'Impossible de préparer le relais WebRTC.' : 'Impossible de réserver un code de salle libre.';
+            this._clearHostOpenTimeout();
+            this._log(message);
+            if (this.handlers.onError) this.handlers.onError({type,message,cause:err?.cause});
             return;
         }
         if (generation !== this._roomCreateGeneration) return;
@@ -653,7 +648,12 @@ class BridgePeerConnection {
         const id = PEER_ID_PREFIX + this.roomCode;
         this._log('Création de la partie, id =', id, this._connectRetries ? `(tentative ${this._connectRetries + 1})` : '');
         peerPerf('peer-signaling-start', { role: 'host' });
-        this.peer = new Peer(id, { config: iceConfig, debug: 1 });
+        try { this.peer = new Peer(id, { config: iceConfig, debug: 1 }); }
+        catch (cause) {
+            this._clearHostOpenTimeout();
+            if (this.handlers.onError) this.handlers.onError({type:'peer-initialization-failed',message:'Initialisation de PeerJS impossible.',cause});
+            return;
+        }
 
         this.peer.on('open', () => {
             if (generation !== this._roomCreateGeneration) return;
