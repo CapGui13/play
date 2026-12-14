@@ -7959,8 +7959,8 @@ function buildGuestHandlers() {
             showLandingError("⏳ Ça prend plus de temps que d'habitude... Vérifie que le code est correct.");
         },
         onTimeout: () => {
-            hideConnectingOverlay();
             if (myAttemptToken !== guestJoinAttemptToken) return; // un nouvel essai a pris le relais entre-temps
+            hideConnectingOverlay();
             if (deals) {
                 // Reconnexion en cours de partie : conserver intégralement l'état local et
                 // le relais cloud, mais ABANDONNER réellement cet essai P2P arrivé à son
@@ -8008,8 +8008,8 @@ function buildGuestHandlers() {
         },
         onData: handlePeerData,
         onError: (err) => {
-            hideConnectingOverlay();
             if (myAttemptToken !== guestJoinAttemptToken) return; // un nouvel essai a pris le relais entre-temps
+            hideConnectingOverlay();
             // Voir échange avec Guillaume ("je suis ressorti du salon, puis 'Lost connection
             // to server' en retapant un code") : une erreur peut désormais survenir bien
             // après un premier join réussi — notamment quand la tentative de reconnexion
