@@ -1,0 +1,7 @@
+'use strict';
+const fs=require('node:fs'),assert=require('node:assert/strict'),vm=require('node:vm');
+const guard=fs.readFileSync('network-guard.js','utf8'),app=fs.readFileSync('app.js','utf8');
+let reads=0,writes=0;const m=new Map(),timers=[],handlers={};
+const window={sessionStorage:{getItem:k=>{reads++;return m.get(k)||null},setItem:(k,v)=>{writes++;m.set(k,v)},removeItem:k=>m.delete(k)},setTimeout:f=>{timers.push(f);return timers.length},clearTimeout(){},addEventListener:(k,f)=>{(handlers[k]??=[]).push(f)},document:{addEventListener(){}}};
+vm.runInNewContext(guard,{window});for(let i=0;i<200;i++)window.recordPlayNetworkEvent('perf.test','milestone');assert.equal(writes,0);assert.equal(window.getPlayNetworkTrace().length,160);timers.shift()();assert.equal(writes,1);assert.equal(reads,1);window.recordPlayNetworkEvent('test','ok');handlers.pagehide.forEach(f=>f());assert.equal(writes,2);
+let domWrites=0;const panel={style:{display:'none'}},content={set textContent(v){domWrites++;this.value=v},scrollHeight:0};const piece=app.slice(app.indexOf('const DEBUG_LOG_MAX_LINES'),app.indexOf('function uiCopyDebugLog()'));const t=vm.runInNewContext('const debugLogLines=[];let currentRoomCode=null;'+piece+'\n;({pushDebugLog,uiToggleDebugPanel,debugLogLines})',{document:{getElementById:id=>id==='debugPanel'?panel:content}});for(let i=0;i<1000;i++)t.pushDebugLog('sample');assert.equal(domWrites,0);assert.equal(t.debugLogLines.length,800);t.uiToggleDebugPanel();assert.equal(domWrites,1);console.log('Audit lot 3: OK');
