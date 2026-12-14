@@ -15887,9 +15887,10 @@ function uiResetAuction() {
 // bouton "Donne suivante →" (réservé à l'hôte, voir échange avec Guillaume — session du 23
 // juillet, uniquement une fois l'enchère terminée, voir checkAuctionEnd) et par les
 // flèches ◀▶ de navigation libre, également réservées à l'hôte.
-function gotoBoard(newIndex, options = {}) {
-    if (typeof playNavFollow !== 'undefined' && !options.following) playNavFollow = null;
+function gotoBoard(newIndex) {
     showParDuringAuction = false;
+    const navigationOptions = arguments[1] || {};
+    if (typeof playNavFollow !== 'undefined' && !navigationOptions.following) playNavFollow = null;
 
     // Cas rare mais important : l'hôte saute vers une donne future avant que le scheduler
     // de lancement legacy ne l'ait préparée. On ne change pas la sémantique historique :
