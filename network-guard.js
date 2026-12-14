@@ -50,9 +50,9 @@ async function boundedFetch(label,url,options={},timeoutMs=12000){
 // error messages, URLs, credentials, pseudonyms, or game contents.
 const ENTRY_ACTIVE='playEntryActiveV1',ENTRY_LAST='playEntryLastIncidentV1';
 let entry=null,lastIncident=null;
-function getEntryStorage(key){try{return JSON.parse(root.localStorage.getItem(key)||'null')}catch(_){return null}}
-function putEntryStorage(key,value){try{root.localStorage.setItem(key,JSON.stringify(value))}catch(_){}}
-function deleteEntryStorage(key){try{root.localStorage.removeItem(key)}catch(_){}}
+function getEntryStorage(key){try{return JSON.parse(root.sessionStorage.getItem(key)||'null')}catch(_){return null}}
+function putEntryStorage(key,value){try{root.sessionStorage.setItem(key,JSON.stringify(value))}catch(_){}}
+function deleteEntryStorage(key){try{root.sessionStorage.removeItem(key)}catch(_){}}
 function entrySnapshot(){return entry?{...entry,trace:read().filter(e=>e.at>=entry.started).slice(-80)}:null}
 function persistEntry(){if(entry)putEntryStorage(ENTRY_ACTIVE,entrySnapshot())}
 function finishEntry(outcome){
@@ -66,7 +66,7 @@ function finishEntry(outcome){
 }
 function recoverEntry(){
 const interrupted=getEntryStorage(ENTRY_ACTIVE);
-if(interrupted&&Number.isFinite(interrupted.started)&&Date.now()-interrupted.started<7*86400000){
+if(root.performance?.getEntriesByType?.('navigation')?.[0]?.type!=='navigate'&&interrupted&&Number.isFinite(interrupted.started)&&Date.now()-interrupted.started<7*86400000){
     lastIncident={...interrupted,outcome:'interrupted-or-reloaded',ended:Date.now()};
     putEntryStorage(ENTRY_LAST,lastIncident);
     reportIncident('interrupted','interrupted');
@@ -121,7 +121,7 @@ function scheduleIncident(delay=30000){
     if(!incidentEnabled||incidentTimer||!incidentQueue.length)return;
     incidentTimer=root.setTimeout(()=>{incidentTimer=null;flushIncidents()},delay);
 }
-function storeIncidents(){try{root.localStorage.setItem(INCIDENT_KEY,JSON.stringify(incidentQueue))}catch(_){}}
+function storeIncidents(){try{root.sessionStorage.setItem(INCIDENT_KEY,JSON.stringify(incidentQueue))}catch(_){}}
 function reportIncident(kind,reason){
     if(!incidentEnabled||!INCIDENT_KINDS.includes(kind)||!INCIDENT_REASONS.includes(reason))return;
     const k=kind+':'+reason,now=Date.now();
@@ -144,7 +144,7 @@ async function flushIncidents(){
 function initIncidents(){
     if(incidentEnabled)return;
     incidentEnabled=true;
-    try{const a=JSON.parse(root.localStorage.getItem(INCIDENT_KEY)||'[]');if(Array.isArray(a))incidentQueue=a.filter(e=>e&&INCIDENT_KINDS.includes(e.kind)&&INCIDENT_REASONS.includes(e.reason)).slice(-80).map(e=>({kind:e.kind,reason:e.reason}));}catch(_){}
+    try{const a=JSON.parse(root.sessionStorage.getItem(INCIDENT_KEY)||'[]');if(Array.isArray(a))incidentQueue=a.filter(e=>e&&INCIDENT_KINDS.includes(e.kind)&&INCIDENT_REASONS.includes(e.reason)).slice(-80).map(e=>({kind:e.kind,reason:e.reason}));}catch(_){}
     root.addEventListener('online',()=>scheduleIncident(1000));
     scheduleIncident(1000);
 }
