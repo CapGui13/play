@@ -58,6 +58,9 @@ jobs:
       - name: Gate — protection des doubles clics
         run: node tests/action-lock-gate.js
 
+      - name: Gate — navigation partenaire
+        run: node tests/partner-navigation-gate.js
+
       - name: Gate — non-régression PLAY (socle R133)
         run: node tests/regression-gate-r133.js
 

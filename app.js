@@ -12040,8 +12040,129 @@ function fadeBoardNavigationTargets() {
     replayQuickFadeGroup(targets.filter(Boolean));
 }
 
+// Navigation personnelle en différé. Aucune mutation du snapshot d'enchères.
+const PLAY_NAV_FRESH_MS=45000;
+const PLAY_NAV_NORMAL_MS=12000;
+const PLAY_NAV_FOLLOW_MS=4000;
+let playNavPositions=[], playNavFollow=null, playNavCtx=null, playNavInFlight=null;
+let playNavTimer=null, playNavLastRequest=0, playNavLastSignature='', playNavRetryAt=0, playNavRenderSignature='';
+function normalizePlayNavPositions(rows, ownId, seatedIds, total, now) {
+    if (!Array.isArray(rows)) return [];
+    const seen=new Set(), out=[];
+    for (const row of rows) {
+        if (!row || typeof row.id!=='string' || row.id===ownId || !seatedIds.includes(row.id) || seen.has(row.id) ||
+            !Number.isInteger(row.boardIndex) || row.boardIndex<0 || row.boardIndex>=total ||
+            !Number.isFinite(row.ageMs) || row.ageMs<0 || row.ageMs>=PLAY_NAV_FRESH_MS) continue;
+        seen.add(row.id);
+        out.push({id:row.id,boardIndex:row.boardIndex,following:typeof row.following==='string'?row.following:null,at:now-row.ageMs});
+    }
+    return out;
+}
+function playNavActive() {
+    return !!(deferredRoomMode && currentRoomCode && Array.isArray(deals) && deals.length &&
+        document.body.classList.contains('on-game-screen') && canNavigateBoards() && mySeats && mySeats.length);
+}
+function playNavSeatedIds() { return [...new Set(SEATS.map(seat=>seatAssignment[seat]).filter(id=>id && id!==SEAT_PENDING))]; }
+function freshPlayNavPosition(id) {
+    return playNavPositions.find(row=>row.id===id && Date.now()-row.at<PLAY_NAV_FRESH_MS && deals && deals[row.boardIndex] && playNavSeatedIds().includes(id));
+}
+function resetPlayPartnerNavigation() {
+    clearTimeout(playNavTimer); playNavTimer=null; playNavPositions=[]; playNavFollow=null; playNavCtx=null;
+    playNavInFlight=null; playNavLastRequest=0; playNavLastSignature=''; playNavRetryAt=0; playNavRenderSignature='';
+    const el=document.getElementById('playPartnerNavigation');
+    if(el){el.style.display='none';el.textContent='';}
+}
+function renderPlayPartnerNavigation() {
+    const el=document.getElementById('playPartnerNavigation');
+    if(!el)return;
+    if(!playNavActive()){el.style.display='none';return;}
+    const others=participants.filter(p=>p && p.id!==myParticipantId && playNavSeatedIds().includes(p.id));
+    if(!others.length){el.style.display='none';return;}
+    const rows=others.map(p=>{
+        const pos=freshPlayNavPosition(p.id), following=playNavFollow===p.id;
+        const id=escapeHtml(p.id);
+        const label=pos?'Donne '+escapeHtml(String(deals[pos.boardIndex].board))+' ('+(pos.boardIndex+1)+'/'+deals.length+')':'Position inconnue';
+        const jump=pos && pos.boardIndex!==boardIndex ? '<button type="button" class="btn btn-secondary btn-small" data-ui-click="jump-partner-board" data-participant-id="'+id+'">Rejoindre</button>' : '';
+        const follow=following || (pos && !pos.following) ? '<button type="button" class="btn btn-secondary btn-small'+(following?' is-following':'')+'" data-ui-click="follow-partner-board" data-participant-id="'+id+'" aria-pressed="'+following+'">'+(following?'Arrêter le suivi':'Suivre')+'</button>' : '';
+        return '<div class="partner-navigation-row"><span class="partner-navigation-name">'+escapeHtml(p.name)+' · '+label+'</span>'+jump+follow+'</div>';
+    }).join('');
+    const html=rows+(playNavFollow && !freshPlayNavPosition(playNavFollow)?'<div class="partner-navigation-hint">Suivi en pause : position indisponible</div>':'');
+    if(playNavRenderSignature!==html){el.innerHTML=html;playNavRenderSignature=html;}
+    el.style.display='flex';
+}
+function schedulePlayPartnerNavigation(delay=400) {
+    if(!playNavActive() || document.visibilityState==='hidden')return;
+    if(playNavTimer)return;
+    playNavTimer=setTimeout(()=>{playNavTimer=null;syncPlayPartnerNavigation().catch(()=>{});},delay);
+}
+function notePlayPartnerNavigation() {
+    if(!playNavActive()){renderPlayPartnerNavigation();return;}
+    const signature=String(currentRoomCode)+'|'+String(boardIndex)+'|'+String(playNavFollow||'');
+    if(signature!==playNavLastSignature) schedulePlayPartnerNavigation();
+    renderPlayPartnerNavigation();
+}
+async function syncPlayPartnerNavigation() {
+    if(!playNavActive() || document.visibilityState==='hidden' || navigator.onLine===false ||
+        typeof exchangePlayNavigationPresence!=='function' || Date.now()<playNavRetryAt) return;
+    if(playNavInFlight)return;
+    const ctx=captureCloudSyncContext(currentRoomCode);
+    if(!playNavCtx || playNavCtx.generation!==ctx.generation || playNavCtx.roomCode!==ctx.roomCode){resetPlayPartnerNavigation();playNavCtx=ctx;}
+    const request={ctx,board:boardIndex,following:playNavFollow,own:myParticipantId};
+    playNavInFlight=request;
+    playNavLastRequest=Date.now();
+    const signature=String(currentRoomCode)+'|'+String(boardIndex)+'|'+String(playNavFollow||'');
+    playNavLastSignature=signature;
+    try {
+        const hostAuthority=currentClientHasHostCloudWriteAuthority();
+        const credential=hostAuthority?null:currentClientParticipantCredentialForCloudWrite();
+        const result=await exchangePlayNavigationPresence(ctx.roomCode,request.board,request.following,credential,hostAuthority);
+        if(playNavInFlight!==request || !isCloudSyncContextActive(ctx) || !playNavActive() || myParticipantId!==request.own)return;
+        if(!result){playNavRetryAt=Date.now()+15000;return;}
+        playNavPositions=normalizePlayNavPositions(result.positions,myParticipantId,playNavSeatedIds(),deals.length,Date.now());
+        // Suivre uniquement une source indépendante : pas de boucle A -> B -> A.
+        const target=playNavFollow && freshPlayNavPosition(playNavFollow);
+        if(target && !target.following && target.boardIndex!==boardIndex && !hostPendingUndo && !participantServerCallInFlight &&
+            !document.querySelector('.modal-overlay[style*="display: flex"]')) {
+            gotoBoard(target.boardIndex,{following:true});
+        }
+    } catch(_) {
+        if(playNavInFlight===request)playNavRetryAt=Date.now()+15000;
+    } finally {
+        if(playNavInFlight===request){
+            playNavInFlight=null;renderPlayPartnerNavigation();
+            const latest=String(currentRoomCode)+'|'+String(boardIndex)+'|'+String(playNavFollow||'');
+            if(latest!==signature)schedulePlayPartnerNavigation();
+        }
+    }
+}
+function uiJumpToPartnerBoard(id) {
+    if(!playNavActive())return;
+    const pos=freshPlayNavPosition(id);
+    if(pos){playNavFollow=null;gotoBoard(pos.boardIndex);notePlayPartnerNavigation();}
+}
+function uiToggleFollowPartnerBoard(id) {
+    if(!playNavActive())return;
+    if(playNavFollow===id){playNavFollow=null;notePlayPartnerNavigation();return;}
+    const pos=freshPlayNavPosition(id);
+    if(!pos || pos.following)return;
+    playNavFollow=id;
+    if(pos.boardIndex!==boardIndex && !hostPendingUndo && !participantServerCallInFlight)gotoBoard(pos.boardIndex,{following:true});
+    notePlayPartnerNavigation();
+}
+function tickPlayPartnerNavigation() {
+    if(!playNavActive()){if(playNavCtx)resetPlayPartnerNavigation();return;}
+    renderPlayPartnerNavigation();
+    if(Date.now()-playNavLastRequest >= (playNavFollow?PLAY_NAV_FOLLOW_MS:PLAY_NAV_NORMAL_MS))schedulePlayPartnerNavigation(0);
+}
+function initPlayPartnerNavigation() {
+    setInterval(tickPlayPartnerNavigation,1000);
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')schedulePlayPartnerNavigation(0);});
+    window.addEventListener('online',()=>{playNavRetryAt=0;schedulePlayPartnerNavigation(0);});
+}
+
 function renderGameHeader() {
     rememberPlayRecentRoom();
+    if (typeof notePlayPartnerNavigation === 'function') notePlayPartnerNavigation();
     const deal = currentDeal();
     document.getElementById('boardNumberLabel').textContent = `Donne #${deal.board} (${boardIndex + 1}/${deals.length})`;
     const mySeatsLabel = mySeats && mySeats.length > 0 ? mySeats.map(seatFullName).join(' + ') : 'kibbitz';
@@ -15766,7 +15887,8 @@ function uiResetAuction() {
 // bouton "Donne suivante →" (réservé à l'hôte, voir échange avec Guillaume — session du 23
 // juillet, uniquement une fois l'enchère terminée, voir checkAuctionEnd) et par les
 // flèches ◀▶ de navigation libre, également réservées à l'hôte.
-function gotoBoard(newIndex) {
+function gotoBoard(newIndex, options = {}) {
+    if (typeof playNavFollow !== 'undefined' && !options.following) playNavFollow = null;
     showParDuringAuction = false;
 
     // Cas rare mais important : l'hôte saute vers une donne future avant que le scheduler
@@ -17007,6 +17129,7 @@ function currentBoardNonAuctionRenderSignature() {
 
 function resetCloudSyncContext(roomCode, version = 0, serverState = null) {
     cloudSyncGeneration++;
+    if (typeof resetPlayPartnerNavigation === 'function') resetPlayPartnerNavigation();
     resetPlayWake();
     if (!roomCode) playLocalSaveProof = null;
     resetPlaySaveIndicator();
@@ -18377,6 +18500,7 @@ window.addEventListener('DOMContentLoaded', () => {
     initMobileRoomCodeKeypad();
     initOfflineHandling();
     initPlayForegroundRecovery();
+    initPlayPartnerNavigation();
     initChatVisibilityTracking();
 
     // Le bouton de reconnexion reste réévalué en continu plutôt que de compter sur CHAQUE

@@ -124,6 +124,8 @@
             case 'next-board': return call('uiNextBoard');
             case 'answer-undo': return call('uiAnswerUndo', el.dataset.approved === 'true');
             case 'jump-board': return call('uiJumpToBoardFromOverview', Number(el.dataset.boardIndex));
+            case 'jump-partner-board': return call('uiJumpToPartnerBoard', el.dataset.participantId || '');
+            case 'follow-partner-board': return call('uiToggleFollowPartnerBoard', el.dataset.participantId || '');
             case 'resume-host-session': return call('uiResumeHostSession', el.dataset.roomCode || '');
             case 'open-recent-room': return call('uiOpenRecentRoom', el.dataset.roomCode || '');
             case 'remove-recent-room': return call('uiRemoveRecentRoom', el.dataset.roomCode || '');

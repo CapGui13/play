@@ -1,0 +1,13 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const app=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8');
+const start=app.indexOf('const PLAY_NAV_FRESH_MS='),end=app.indexOf('function playNavActive()',start);
+assert(start>=0&&end>start);
+const s={};vm.createContext(s);vm.runInContext(app.slice(start,end),s);
+const rows=[{id:'p1',boardIndex:3,ageMs:100},{id:'p2',boardIndex:2,ageMs:0,following:'p1'},{id:'p3',boardIndex:40,ageMs:0},{id:'p4',boardIndex:1,ageMs:45000},{id:'stranger',boardIndex:0,ageMs:0},{id:'me',boardIndex:0,ageMs:0}];
+const result=s.normalizePlayNavPositions(rows,'me',['p1','p2','p3','p4','me'],24,100000);
+assert.equal(result.length,2);assert.equal(result[0].at,99900);assert.equal(result[1].following,'p1');
+assert(app.includes("gotoBoard(target.boardIndex,{following:true})"));assert(app.includes("!target.following"));assert(app.includes("!options.following"));
+const storage=fs.readFileSync(path.join(__dirname,'../session-storage.js'),'utf8');
+assert(storage.includes("action:'navigation-presence'"));assert(storage.includes("sessionNetworkFetch('navigation.presence'"));
+console.log('Navigation: scoped, fresh positions, independent follow and isolated transport OK');

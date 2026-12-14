@@ -519,6 +519,29 @@ async function registerSessionParticipantCredential(roomCode, participantId, rec
     }
 }
 
+// Petit échange indépendant de l'état de jeu : ne modifie ni version ni preuve de sauvegarde.
+async function exchangePlayNavigationPresence(roomCode, boardIndex, following, participantCredential, hostAuthority) {
+    if (isLocalFileSessionMode()) return null;
+    const code = normalizeSessionRoomCode(roomCode);
+    const headers = sessionAuthHeaders(code,true);
+    if (!headers['X-Bridge-Session-Key']) return null;
+    if (hostAuthority) {
+        const key = getSessionHostWriteKey(code);
+        if (!key) return null;
+        headers['X-Bridge-Host-Write-Key'] = key;
+    } else {
+        if (!participantCredential || !participantCredential.participantId || !participantCredential.reconnectSecret) return null;
+        headers['X-Bridge-Participant-Id'] = participantCredential.participantId;
+        headers['X-Bridge-Reconnect-Secret'] = participantCredential.reconnectSecret;
+    }
+    const resp = await sessionNetworkFetch('navigation.presence', sessionApiUrl(code), {
+        method:'POST', headers, cache:'no-store',
+        body:JSON.stringify({action:'navigation-presence',code,boardIndex,following})
+    }, 8000);
+    if (!resp.ok) throw new Error('navigation HTTP '+resp.status);
+    return resp.json();
+}
+
 async function pullSessionState(roomCode) {
     if (isLocalFileSessionMode()) return null;
     const code = normalizeSessionRoomCode(roomCode);
