@@ -629,4 +629,20 @@ assert(r142Schedule.includes('refreshContractChanceDisplayForDeal(deal)'), 'R142
 assert(r139Fast.includes('scheduleContractChanceDisplayRefresh(deal, milestone)'), 'R142: primaire ne passe pas par le scheduler');
 assert(r140Cell.includes('scheduleContractChanceDisplayRefresh(deal, milestone)'), 'R142: secondaires ne passent pas par le scheduler');
 
+
+// Avatar spécial : correspondance exacte du pseudo, insensible à la casse.
+const wolfAvatarContext = {
+    participants: [{id:'wolf',name:'whitewolf'},{id:'mixed',name:' WhiteWolf '},{id:'other',name:'whitewolf2'},{id:'normal',name:'Alice'},{id:'empty',name:''}],
+    avatarColorForId: () => '#123456',
+    avatarTextColorFor: () => '#ffffff',
+    escapeHtml: s => s
+};
+const wolfAvatar = vm.runInNewContext(extractFunction(app, 'avatarInitial') + '\n' + extractFunction(app, 'avatarHtml') + '\navatarHtml', wolfAvatarContext);
+for (const [id, symbol] of [['wolf','🐺'],['mixed','🐺'],['other','W'],['normal','A'],['empty','?']]) {
+    assert(wolfAvatar(id).endsWith('>' + symbol + '</span>'), 'Avatar inattendu : ' + id);
+}
+assert(wolfAvatar('unknown') === '', 'Avatar absent : régression');
+wolfAvatarContext.participants[0].name='Bob';
+assert(wolfAvatar('wolf').endsWith('>B</span>'), 'Avatar loup conservé après renommage');
+
 console.log('PLAY regression gate PASS');
