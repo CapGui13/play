@@ -124,6 +124,8 @@
             case 'answer-undo': return call('uiAnswerUndo', el.dataset.approved === 'true');
             case 'jump-board': return call('uiJumpToBoardFromOverview', Number(el.dataset.boardIndex));
             case 'resume-host-session': return call('uiResumeHostSession', el.dataset.roomCode || '');
+            case 'open-recent-room': return call('uiOpenRecentRoom', el.dataset.roomCode || '');
+            case 'remove-recent-room': return call('uiRemoveRecentRoom', el.dataset.roomCode || '');
             case 'dismiss-resume-session': return call('uiDismissResumeSession', el.dataset.roomCode || '');
             default:
                 console.warn('[ui-events] data-ui-click inconnu:', el.dataset.uiClick);

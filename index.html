@@ -136,9 +136,11 @@
              app.js) — masquée par défaut, avant les cartes Créer/Rejoindre puisque c'est le
              choix le plus probable dans ce cas. Le contenu de #resumeSessionList est généré
              entièrement en JS (une ligne par salle), rien de statique ici. -->
-        <div id="resumeSessionBanner" class="resume-session-banner" style="display:none;">
+        <details id="resumeSessionBanner" class="resume-session-banner recent-rooms" style="display:none;">
+            <summary><span>Mes parties récentes</span> <span id="recentRoomCount" class="recent-room-count"></span></summary>
             <div id="resumeSessionList"></div>
-        </div>
+            <p class="recent-rooms-note">Historique de cet appareil. La reprise dépend de la disponibilité de la salle.</p>
+        </details>
 
         <div class="landing-choices">
             <div class="landing-card">

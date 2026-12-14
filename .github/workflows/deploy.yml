@@ -46,6 +46,9 @@ jobs:
       - name: Gate — indicateur de sauvegarde
         run: node tests/save-indicator-gate.js
 
+      - name: Gate — historique des salles
+        run: node tests/recent-rooms-gate.js
+
       - name: Gate — non-régression PLAY (socle R133)
         run: node tests/regression-gate-r133.js
 

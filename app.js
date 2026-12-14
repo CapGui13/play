@@ -6323,7 +6323,7 @@ function showScreen(id) {
     // de cet onglet. Elle sera utilisée lors d'une prochaine vraie ouverture/navigation,
     // jamais en rechargeant automatiquement l'écran courant (voir initServiceWorker).
     tryAutoApplyUpdate();
-    if (id === 'screen-landing') uiCloseConnectionDetails();
+    if (id === 'screen-landing') { uiCloseConnectionDetails(); checkForResumableHostSession(); }
     else { renderPlayConnectionIndicator(); renderPlaySaveIndicator(); }
 }
 
@@ -8206,6 +8206,7 @@ function enterLobbyScreen() {
 }
 
 function renderLobby() {
+    rememberPlayRecentRoom();
     renderParticipantsList();
     renderSeatAssignmentGrid();
     renderHostTransferWidget();
@@ -11777,6 +11778,7 @@ function fadeBoardNavigationTargets() {
 }
 
 function renderGameHeader() {
+    rememberPlayRecentRoom();
     const deal = currentDeal();
     document.getElementById('boardNumberLabel').textContent = `Donne #${deal.board} (${boardIndex + 1}/${deals.length})`;
     const mySeatsLabel = mySeats && mySeats.length > 0 ? mySeats.map(seatFullName).join(' + ') : 'kibbitz';
@@ -13673,6 +13675,7 @@ function applyCall(seat, call, explanation) {
     // l'intérieur de la fonction elle-même).
     saveHostGameStateToStorage();
     renderPlaySaveIndicator();
+    rememberPlayRecentRoom();
     // R17 — redondance volontaire en différé : après CHAQUE annonce appliquée par l'hôte
     // (humaine ou robot), pousser aussi l'historique complet de cette donne. Le message
     // `call` reste le chemin ultra-court ; `precalc-board` garantit qu'un guest ne dépend
@@ -16139,7 +16142,10 @@ function buildHostGameStateIndex(map) {
     return Object.values(map || {}).filter(Boolean).map(entry => ({
         roomCode: entry.roomCode,
         savedAt: entry.savedAt,
-        dealsCount: Array.isArray(entry.deals) ? entry.deals.length : 0
+        dealsCount: Array.isArray(entry.deals) ? entry.deals.length : 0,
+        names: (entry.participants || []).map(p => p && p.name).filter(n => typeof n === 'string').slice(0,8),
+        board: Number.isInteger(entry.boardIndex) ? entry.boardIndex + 1 : null,
+        finished: Array.isArray(entry.deals) ? entry.deals.filter(d => d && isAuctionOver(d.auctionHistory || [])).length : null
     })).filter(entry => entry.roomCode && entry.savedAt);
 }
 
@@ -16259,31 +16265,173 @@ function readAllResumableHostStates() {
 // une seule salle possible, la plus récemment sauvegardée écrasait systématiquement les
 // précédentes). Appelée une fois au chargement de la page (voir DOMContentLoaded plus
 // bas), et à chaque fermeture/reprise pour rester à jour.
+// Métadonnées légères, sans mains, jetons, clés ni snapshot de jeu.
+const PLAY_RECENT_ROOMS_KEY = 'bridgeBidRecentRoomsV1';
+const PLAY_RECENT_ROOMS_OPEN_KEY = 'bridgeBidRecentRoomsOpenV1';
+const PLAY_RECENT_LIMIT = 10;
+const PLAY_RECENT_DISMISS_LIMIT = 100;
+let playRecentLastWrite = null;
+let playRecentResumeInFlight = false;
+
+function cleanPlayRecentEntry(entry) {
+    if (!entry || !/^\d{4}$/.test(String(entry.code)) || !Number.isFinite(entry.at) || entry.at <= 0 ||
+        !['host','guest'].includes(entry.role)) return null;
+    const total = Number.isInteger(entry.total) && entry.total > 0 ? entry.total : null;
+    const board = total && Number.isInteger(entry.board) && entry.board > 0 && entry.board <= total ? entry.board : null;
+    const finished = total && Number.isInteger(entry.finished) && entry.finished >= 0 && entry.finished <= total ? entry.finished : null;
+    const names = Array.isArray(entry.names) ? entry.names.filter(n => typeof n === 'string').map(n => n.trim().slice(0,80)).filter(Boolean).slice(0,8) : [];
+    return { code: String(entry.code), at: entry.at, role: entry.role, names, total, board, finished };
+}
+function normalizePlayRecentData(raw) {
+    const byCode = new Map();
+    for (const item of (raw && Array.isArray(raw.entries) ? raw.entries : [])) {
+        const e = cleanPlayRecentEntry(item);
+        if (e && (!byCode.has(e.code) || byCode.get(e.code).at < e.at)) byCode.set(e.code, e);
+    }
+    const dismissed = Object.fromEntries(Object.entries(raw && raw.dismissed || {}).filter(([code,at]) => /^\d{4}$/.test(code) && Number.isFinite(at))
+        .sort((a,b) => b[1]-a[1]).slice(0,PLAY_RECENT_DISMISS_LIMIT));
+    return { entries: Array.from(byCode.values()).filter(e => !(dismissed[e.code] >= e.at)).sort((a,b) => b.at-a.at).slice(0,PLAY_RECENT_LIMIT), dismissed };
+}
+function readPlayRecentData() {
+    try { return normalizePlayRecentData(JSON.parse(localStorage.getItem(PLAY_RECENT_ROOMS_KEY) || '{}')); }
+    catch (_) { return normalizePlayRecentData({}); }
+}
+function writePlayRecentData(data) {
+    try {
+        const value = JSON.stringify(normalizePlayRecentData(data));
+        if (localStorage.getItem(PLAY_RECENT_ROOMS_KEY) !== value) localStorage.setItem(PLAY_RECENT_ROOMS_KEY, value);
+        return true;
+    }
+    catch (_) { return false; }
+}
+function mergePlayRecentEntry(data, entry, actualVisit = false) {
+    const e = cleanPlayRecentEntry(entry);
+    if (!e) return;
+    if (actualVisit) delete data.dismissed[e.code];
+    else if (data.dismissed[e.code] >= e.at) return;
+    const old = data.entries.find(x => x.code === e.code);
+    if (!actualVisit && old && old.at >= e.at) return;
+    // Une ancienne métadonnée de reprise sans noms/progression ne doit pas les effacer.
+    if (!actualVisit && old) {
+        if (!e.names.length) e.names = old.names;
+        if (!e.total) { e.total = old.total; e.board = old.board; e.finished = old.finished; }
+    }
+    data.entries = data.entries.filter(x => x.code !== e.code);
+    data.entries.push(e);
+}
+function rememberPlayRecentRoom(force = false) {
+    if (!/^\d{4}$/.test(String(currentRoomCode || '')) || !['host','guest'].includes(myRole)) return;
+    // Appelé seulement depuis un salon/plateau effectivement reçu, pas depuis une tentative de join.
+    const total = Array.isArray(deals) && deals.length ? deals.length : null;
+    const entry = {
+        code: String(currentRoomCode), role: myRole, at: Date.now(),
+        names: (participants || []).map(p => p && p.name).filter(n => typeof n === 'string'),
+        total, board: total && Number.isInteger(boardIndex) ? boardIndex + 1 : null,
+        finished: total ? deals.filter(d => d && isAuctionOver(d.auctionHistory || [])).length : null
+    };
+    const signature = JSON.stringify({ ...entry, at: 0 });
+    if (!force && playRecentLastWrite && signature === playRecentLastWrite.signature && Date.now() - playRecentLastWrite.at < 30000) return;
+    const data = readPlayRecentData();
+    mergePlayRecentEntry(data, entry, true);
+    if (writePlayRecentData(data)) playRecentLastWrite = { signature, at: entry.at };
+}
+function getPlayRecentRooms(sessions) {
+    const data = readPlayRecentData();
+    // Importer les anciennes reprises via leur index léger, sans ouvrir les gros snapshots.
+    for (const saved of sessions) {
+        const existing = data.entries.find(e => e.code === String(saved.roomCode));
+        if (existing && existing.at >= saved.savedAt) continue;
+        mergePlayRecentEntry(data, { code: saved.roomCode, at: saved.savedAt, role: 'host',
+            total: saved.dealsCount, names: saved.names, board: saved.board, finished: saved.finished });
+    }
+    try {
+        const guests = JSON.parse(localStorage.getItem(GUEST_ACTIVE_ROOMS_KEY) || '{}');
+        for (const [code, at] of Object.entries(guests || {})) {
+            if (sessions.some(s => String(s.roomCode) === code)) continue;
+            mergePlayRecentEntry(data, { code, at, role: 'guest' });
+        }
+    } catch (_) {}
+    const clean = normalizePlayRecentData(data);
+    writePlayRecentData(clean);
+    return clean.entries;
+}
+function recentRoomDate(at) {
+    const d = new Date(at), now = new Date(), yesterday = new Date();
+    yesterday.setDate(now.getDate() - 1);
+    const time = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    if (d.toDateString() === now.toDateString()) return "Aujourd’hui à " + time;
+    if (d.toDateString() === yesterday.toDateString()) return 'Hier à ' + time;
+    return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) + ' à ' + time;
+}
 function checkForResumableHostSession() {
-    const banner = document.getElementById('resumeSessionBanner');
-    if (!banner) return [];
+    // Conserver le retour des véritables sessions hôte pour le traitement des liens directs.
     const sessions = readAllResumableHostStates();
-    if (sessions.length === 0) {
-        banner.style.display = 'none';
-        return [];
+    const banner = document.getElementById('resumeSessionBanner');
+    if (!banner) return sessions;
+    const entries = getPlayRecentRooms(sessions);
+    if (!banner.dataset.recentInitialized) {
+        banner.dataset.recentInitialized = 'true';
+        try {
+            const pref = localStorage.getItem(PLAY_RECENT_ROOMS_OPEN_KEY);
+            banner.open = pref === null ? sessions.length > 0 : pref === '1';
+        } catch (_) { banner.open = sessions.length > 0; }
+        banner.addEventListener('toggle', () => {
+            try { localStorage.setItem(PLAY_RECENT_ROOMS_OPEN_KEY, banner.open ? '1' : '0'); } catch (_) {}
+        });
     }
+    banner.style.display = entries.length ? 'block' : 'none';
+    const count = document.getElementById('recentRoomCount');
+    if (count) count.textContent = '(' + entries.length + ')';
     const list = document.getElementById('resumeSessionList');
-    if (list) {
-        list.innerHTML = sessions.map(saved => {
-            const minutesAgo = Math.max(0, Math.round((Date.now() - saved.savedAt) / 60000));
-            const timeLabel = minutesAgo === 0 ? "à l'instant" : `il y a ${minutesAgo} min`;
-            const code = escapeHtml(saved.roomCode);
-            return `<div class="resume-session-row">
-                <div class="resume-session-text">🔄 Salle ${code} <span class="resume-session-details">(${saved.dealsCount != null ? saved.dealsCount : (saved.deals ? saved.deals.length : 0)} donnes, ${timeLabel})</span></div>
-                <div class="resume-session-actions">
-                    <button type="button" class="btn btn-primary btn-small" data-ui-click="resume-host-session" data-room-code="${escapeHtml(code)}">Reprendre</button>
-                    <button type="button" class="btn btn-secondary btn-small" data-ui-click="dismiss-resume-session" data-room-code="${escapeHtml(code)}">Non merci</button>
-                </div>
-            </div>`;
-        }).join('');
-    }
-    banner.style.display = 'block';
+    if (list) list.innerHTML = entries.map(e => {
+        const resumable = sessions.some(s => String(s.roomCode) === e.code);
+        const progress = e.finished != null && e.finished === e.total ? e.total + '/' + e.total + ' donnes terminées' :
+            e.board && e.total ? 'Donne ' + e.board + '/' + e.total :
+            e.total ? e.total + ' donnes' : '';
+        const metadata = [recentRoomDate(e.at), progress].filter(Boolean).map(escapeHtml).join(' · ');
+        return `<div class="recent-room-row">
+            <div class="recent-room-info"><div class="recent-room-title">Salle ${escapeHtml(e.code)} · ${e.role === 'host' ? 'Hôte' : 'Invité'}</div>
+            ${e.names.length ? '<div class="recent-room-meta">' + e.names.map(escapeHtml).join(' · ') + '</div>' : ''}
+            <div class="recent-room-meta">${metadata}</div></div>
+            <div class="recent-room-actions">
+                <button type="button" class="btn btn-primary btn-small" data-ui-click="open-recent-room" data-room-code="${e.code}">${resumable ? 'Reprendre' : 'Rejoindre'}</button>
+                <button type="button" class="btn btn-secondary btn-small" data-ui-click="remove-recent-room" data-room-code="${e.code}" aria-label="Retirer la salle ${e.code} de l’historique" title="Retirer de l’historique (conserve la sauvegarde)">Retirer</button>
+            </div></div>`;
+    }).join('');
     return sessions;
+}
+function uiRemoveRecentRoom(code) {
+    if (!/^\d{4}$/.test(code)) return;
+    const data = readPlayRecentData();
+    data.entries = data.entries.filter(e => e.code !== code);
+    data.dismissed[code] = Date.now();
+    if (!writePlayRecentData(data)) {
+        showLandingError("Impossible de modifier l’historique sur cet appareil.");
+        return;
+    }
+    checkForResumableHostSession();
+}
+async function uiOpenRecentRoom(code) {
+    if (!/^\d{4}$/.test(code) || playRecentResumeInFlight || pendingJoinAfterNickname) return;
+    const overlay = document.getElementById('connectingOverlay');
+    if (overlay && overlay.style.display !== 'none' && overlay.style.display !== '') return;
+    // Reprendre uniquement via le chemin hôte existant, avec son vrai snapshot.
+    if (readAllResumableHostStates().some(s => String(s.roomCode) === code)) {
+        playRecentResumeInFlight = true;
+        try {
+            showConnectingOverlay('Reprise de la partie…');
+            await uiResumeHostSession(code);
+        } catch (_) {
+            showLandingError("Impossible de reprendre cette partie. Réessaie.");
+        } finally {
+            playRecentResumeInFlight = false;
+            hideConnectingOverlay();
+        }
+        return;
+    }
+    if (navigator.onLine === false) { showLandingError("Connexion Internet nécessaire pour rejoindre cette salle."); return; }
+    const input = document.getElementById('joinCodeInput');
+    if (input) { input.value = code; uiJoinRoom(); }
 }
 
 function uiDismissResumeSession(roomCode) {
@@ -17675,6 +17823,7 @@ function notifyHostGuestLeavingBeforePageHide(event) {
 // donne au PUT sérialisé une chance de finir pendant que le document existe encore.
 document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
+        if (document.body.classList.contains('on-game-screen') || document.body.classList.contains('on-lobby-screen')) rememberPlayRecentRoom(true);
         preserveLatestCloudStateBeforeSuspend(false);
         if (!cloudPushInFlight) pushCloudGameState();
         else cloudPushQueued = true;
@@ -17981,6 +18130,9 @@ window.addEventListener('DOMContentLoaded', () => {
     // traitement normal du paramètre reste inchangé — la bannière de reprise s'affiche
     // simplement EN PLUS, comme une option indépendante.
     const resumableSessions = checkForResumableHostSession();
+    window.addEventListener('storage', event => {
+        if (document.body.classList.contains('on-landing-screen') && [PLAY_RECENT_ROOMS_KEY, HOST_GAME_STATE_INDEX_KEY].includes(event.key)) checkForResumableHostSession();
+    });
     let matchingResumable = room && resumableSessions.find(s => s.roomCode === room.toUpperCase());
     // Migration d'une installation antérieure : pour un lien direct vers UNE salle précise,
     // on accepte exceptionnellement le gros parse afin de ne jamais rater une reprise hôte.

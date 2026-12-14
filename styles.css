@@ -4707,3 +4707,20 @@ table.dd-table td.dd-secondary-contract {
 .play-save-indicator:not(:disabled):hover { text-decoration: underline; }
 .play-save-indicator:focus-visible { outline: 1px solid currentColor; outline-offset: 3px; }
 @media (max-width: 760px) { .play-save-row { text-align: center; } .play-save-indicator { text-align: center; } }
+
+/* Historique compact et indépendant des véritables sauvegardes. */
+.recent-rooms > summary { cursor: pointer; font-weight: 600; color: var(--brass-bright); padding: 3px 0; }
+.recent-room-count { font-size: .78rem; font-weight: 400; color: var(--text-muted); margin-left: 5px; }
+.recent-rooms[open] > summary { margin-bottom: 8px; }
+.recent-room-row { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.recent-room-info { min-width: 0; flex: 1; }
+.recent-room-title { font-weight: 600; }
+.recent-room-meta { font-size: .79rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.recent-room-actions { display: flex; align-items: center; flex-shrink: 0; gap: 6px; }
+.recent-room-actions .btn { white-space: nowrap; }
+.recent-rooms-note { margin: 8px 0 0; font-size: .75rem; color: var(--text-muted); }
+@media (max-width: 560px) {
+    .recent-room-row { flex-wrap: wrap; }
+    .recent-room-info { flex: 1 1 100%; }
+    .recent-room-actions { margin-left: auto; }
+}
