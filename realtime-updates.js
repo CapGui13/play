@@ -60,6 +60,7 @@ async function ensurePusherLibraryReady() {
                 return value;
             } catch (err) {
                 lastError = err;
+                if (typeof reportPlayIncident === 'function') reportPlayIncident('pusher',/timeout/i.test(err?.message||'')?'timeout':'error');
                 realtimePerf('pusher-load-source-failed', { source: i === 0 ? 'pusher-cdn' : 'cdnjs' });
             }
         }
@@ -120,6 +121,7 @@ function subscribeToSessionUpdates(roomCode, onUpdate) {
             const channel = pusher.subscribe(channelName);
             channel.bind('update', (data) => onUpdate(data));
             channel.bind('pusher:subscription_error', (status) => {
+                if (typeof reportPlayIncident === 'function') reportPlayIncident('pusher','error');
                 console.warn('[realtime-updates] autorisation/abonnement privé impossible, polling de secours :', status);
             });
             currentSubscribedChannel = channelName;
