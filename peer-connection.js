@@ -157,45 +157,7 @@ const STATIC_STUN_SERVERS = Object.freeze([
     Object.freeze({ urls: 'stun:stun.relay.metered.ca:80' })
 ]);
 
-// Fallback de compatibilité R128 : mêmes deux fournisseurs TURN qu'avant R127.
-// Ces credentials ne sont utilisés QUE si la tentative temporaire n'aboutit pas.
-const LEGACY_TURN_FALLBACK_SERVERS = Object.freeze([
-    Object.freeze({
-        urls: 'turn:free.expressturn.com:3478',
-        username: '000000002098770532',
-        credential: 'zIohrx8x/vvzdIwz7VVCZ1nj2fI='
-    }),
-    Object.freeze({
-        urls: 'turn:free.expressturn.com:3478?transport=tcp',
-        username: '000000002098770532',
-        credential: 'zIohrx8x/vvzdIwz7VVCZ1nj2fI='
-    }),
-    Object.freeze({
-        urls: 'turns:free.expressturn.com:443?transport=tcp',
-        username: '000000002098770532',
-        credential: 'zIohrx8x/vvzdIwz7VVCZ1nj2fI='
-    }),
-    Object.freeze({
-        urls: 'turn:standard.relay.metered.ca:80',
-        username: '770bea7717c25ad27a475345',
-        credential: '2lEc2n+zXAKRFb15'
-    }),
-    Object.freeze({
-        urls: 'turn:standard.relay.metered.ca:80?transport=tcp',
-        username: '770bea7717c25ad27a475345',
-        credential: '2lEc2n+zXAKRFb15'
-    }),
-    Object.freeze({
-        urls: 'turn:standard.relay.metered.ca:443',
-        username: '770bea7717c25ad27a475345',
-        credential: '2lEc2n+zXAKRFb15'
-    }),
-    Object.freeze({
-        urls: 'turns:standard.relay.metered.ca:443?transport=tcp',
-        username: '770bea7717c25ad27a475345',
-        credential: '2lEc2n+zXAKRFb15'
-    })
-]);
+// No reusable TURN credentials are distributed to browsers.
 const TURN_CREDENTIALS_ENDPOINT = 'https://api-gen-beta.vercel.app/api/turn-credentials';
 const TURN_CREDENTIAL_FETCH_TIMEOUT_MS = 4000;
 const TURN_CREDENTIAL_REFRESH_SKEW_MS = 30 * 60 * 1000;
@@ -214,11 +176,12 @@ function staticStunConfig() {
     return { iceServers: cloneIceServers(STATIC_STUN_SERVERS) };
 }
 
-function legacyTurnFallbackConfig() {
-    return {
-        iceServers: cloneIceServers(STATIC_STUN_SERVERS)
-            .concat(cloneIceServers(LEGACY_TURN_FALLBACK_SERVERS))
-    };
+function safeTurnFallbackConfig(roomCode, now=Date.now()) {
+    if (temporaryIceCache && temporaryIceCache.roomCode === roomCode &&
+        Number.isFinite(temporaryIceCache.expiresAt) && temporaryIceCache.expiresAt > now + 60000) {
+        return { iceServers: cloneIceServers(STATIC_STUN_SERVERS).concat(cloneIceServers(temporaryIceCache.iceServers)) };
+    }
+    return staticStunConfig();
 }
 
 function normalizeTemporaryIceServers(rows) {
@@ -297,17 +260,11 @@ async function ensureFreshIceConfig(roomCode, force = false) {
             });
             return { iceServers: cloneIceServers(STATIC_STUN_SERVERS).concat(cloneIceServers(iceServers)) };
         } catch (err) {
-            // R128 : une panne/refus du broker ne doit surtout pas enlever le filet de
-            // sécurité TURN historique. On conserve donc STUN/direct + les deux relais
-            // statiques de compatibilité, tout en retentant le broker lors de la prochaine
-            // création/reconnexion complète.
-            const reason = controller.signal.aborted ? 'timeout' : ((err && err.message) || String(err));
+            const reason = controller.signal.aborted ? 'timeout' : 'broker-unavailable';
             if (typeof reportPlayIncident === 'function') reportPlayIncident('turn','fallback');
             peerPerf('turn-credential-fallback-legacy', { roomCode: normalizedRoom, reason });
-            if (typeof console !== 'undefined' && console.warn) {
-                console.warn('[peer] TURN temporaire indisponible, fallback TURN historique activé :', reason);
-            }
-            return legacyTurnFallbackConfig();
+            if (typeof console !== 'undefined' && console.warn) console.warn('[peer] TURN temporaire indisponible : cache valide ou STUN seulement');
+            return safeTurnFallbackConfig(normalizedRoom);
         } finally {
             clearTimeout(timer);
         }
@@ -321,8 +278,7 @@ async function ensureFreshIceConfig(roomCode, force = false) {
 }
 
 // Test isolé : force tout le trafic à passer par TURN (iceTransportPolicy:'relay').
-// Il tente le TURN temporaire ; si celui-ci est indisponible, R128 teste le fallback
-// historique exactement comme une connexion réelle.
+// Le test emploie les identifiants temporaires, ou le cache encore valide.
 async function testTurnConnectivity() {
     const log = (typeof pushDebugLog === 'function') ? pushDebugLog : (s => console.log(s));
     log('--- Test TURN isolé (credentials temporaires, iceTransportPolicy=relay) ---');
