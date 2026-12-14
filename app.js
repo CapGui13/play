@@ -71,6 +71,7 @@ if (typeof window !== 'undefined') {
     window.recordPlayPerfMilestone = recordPlayPerfMilestone;
     window.getPlayPerfTrace = () => playPerfTrace.slice();
 }
+if (typeof recoverPlayEntryDiagnostic === 'function') recoverPlayEntryDiagnostic();
 recordPlayPerfMilestone('app-script-ready');
 
 // Le seul utilitaire de l'ancien bidding-engine.js encore utilisé par l'UI. Le moteur
@@ -7003,6 +7004,45 @@ async function buildBugReportText(maxLogChars) {
     return lines.join('\n');
 }
 
+function uiReportEntryBug() {
+    const incident = typeof getPlayEntryDiagnostic === 'function' ? getPlayEntryDiagnostic() : null;
+    const network = typeof getPlayNetworkTrace === 'function' ? getPlayNetworkTrace().slice(-80) : [];
+    const text = [
+        'PLAY — diagnostic local de création / chargement',
+        'Heure : ' + new Date().toISOString(),
+        'Navigateur : ' + navigator.userAgent,
+        'En ligne : ' + navigator.onLine,
+        'Visibilité : ' + document.visibilityState,
+        'Étape affichée : ' + (activePlayLoading?.stage || 'Accueil'),
+        '--- Tentative en cours ---', JSON.stringify(incident?.current || null, null, 2),
+        '--- Dernier incident (7 jours maximum) ---', JSON.stringify(incident?.last || null, null, 2),
+        '--- Traces réseau récentes ---', JSON.stringify(network, null, 2)
+    ].join('\n');
+    const showCopy = () => {
+        const previous = document.getElementById('entryDiagnosticCopy');
+        if (previous) previous.remove();
+        const panel = document.createElement('div');
+        panel.id = 'entryDiagnosticCopy';
+        panel.setAttribute('role','dialog');
+        panel.setAttribute('aria-label','Diagnostic PLAY');
+        panel.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#f6f7f3;color:#193b31;padding:16px;display:flex;flex-direction:column;gap:12px;box-sizing:border-box';
+        const area = document.createElement('textarea');
+        area.value = text; area.readOnly = true; area.setAttribute('aria-label','Rapport de diagnostic');
+        area.style.cssText = 'flex:1;min-height:0;width:100%;font-size:16px;box-sizing:border-box';
+        const copy = document.createElement('button');copy.className='btn btn-primary';copy.textContent='Copier le rapport';
+        copy.addEventListener('click',()=>{area.focus();area.select();area.setSelectionRange(0,area.value.length);
+            if(navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(()=>{copy.textContent='Rapport copié';}).catch(()=>{copy.textContent='Sélectionné — copie le texte';});
+            else {try {if(document.execCommand('copy'))copy.textContent='Rapport copié';}catch(_){}}
+        });
+        const close = document.createElement('button');close.className='btn btn-secondary';close.textContent='Fermer';close.addEventListener('click',()=>panel.remove());
+        panel.append(copy,area,close);document.body.append(panel);
+    };
+    if (typeof navigator.share === 'function' && isMobileOrTabletDevice()) {
+        try { navigator.share({title:'Diagnostic PLAY',text}).catch(err=>{if(err?.name!=='AbortError')showCopy();}); }
+        catch (_) { showCopy(); }
+    } else showCopy();
+}
+
 async function uiReportBug() {
     const subject = `Bug — Table d'enchères (salle ${currentRoomCode || '?'})`;
 
@@ -7159,6 +7199,7 @@ function describePlayLoadingStage(name, detail) {
 function updatePlayLoadingStage(kind, text) {
     if (!activePlayLoading || activePlayLoading.kind !== kind || !text) return;
     activePlayLoading.stage = text;
+    if (activePlayLoading.entry && typeof stagePlayEntryDiagnostic === 'function') stagePlayEntryDiagnostic(text);
     renderPlayLoading();
 }
 function updatePlayLoadingFromPerf(name, detail) {
@@ -7171,6 +7212,7 @@ function updatePlayLoadingFromPerf(name, detail) {
 function renderPlayLoading() {
     if (!activePlayLoading) return;
     const op = activePlayLoading;
+    if (op.entry && typeof tickPlayEntryDiagnostic === 'function') tickPlayEntryDiagnostic();
     const elapsed = Math.max(0, Math.floor((Date.now() - op.started)/1000));
     const set = (id,text) => { const el = document.getElementById(id); if (el && el.textContent !== text) el.textContent = text; };
     set('connectingOverlayText', op.message);
@@ -7186,7 +7228,7 @@ function showConnectingOverlay(message, options = {}) {
     clearTimeout(connectingOverlayTimeout);
     clearInterval(loadingClockTimer);
     const kind = options.kind || (/Création|Connexion/.test(message) ? 'connection' : /moteur/.test(message) ? 'engine' : /Reprise/.test(message) ? 'resume' : 'setup');
-    const op = { id: ++playLoadingSequence, kind, message, stage: options.stage || '', started: Date.now(), cancel: options.cancel || null };
+    const op = { id: ++playLoadingSequence, kind, message, stage: options.stage || '', started: Date.now(), cancel: options.cancel || null, entry: !!options.entry, onTimeout: options.onTimeout || null };
     activePlayLoading = op;
     overlay.style.display = 'flex';
     if (typeof refreshPlayActionButtons === 'function') refreshPlayActionButtons();
@@ -7197,6 +7239,7 @@ function showConnectingOverlay(message, options = {}) {
     const timeout = options.timeoutMs !== undefined ? options.timeoutMs : kind === 'connection' ? 50000 : 0;
     if (timeout > 0) connectingOverlayTimeout = setTimeout(() => {
         if (activePlayLoading !== op) return;
+        if (op.onTimeout) { op.onTimeout(); return; }
         hideConnectingOverlay(op);
         if (document.body.classList.contains('on-landing-screen')) showLandingError('La connexion prend trop de temps. Réessaie si elle n’aboutit pas.');
     }, timeout);
@@ -7273,9 +7316,26 @@ function uiCreateRoom() {
     if (playEntryBusy() || navigator.onLine === false) return;
     deferredRoomMode = false;
     hostReconnectInFlight = false;
+    if (typeof beginPlayEntryDiagnostic === 'function') beginPlayEntryDiagnostic();
     recordPlayPerfMilestone('create-click');
     document.getElementById('landingError').style.display = 'none';
-    showConnectingOverlay('Création de la partie…', { kind: 'connection', stage: 'Réservation du code de salle' });
+    let attemptPeer = null, failed = false, succeeded = false;
+    const op = showConnectingOverlay('Création de la partie…', { kind: 'connection', stage: 'Réservation du code de salle', entry: true,
+        onTimeout: () => fail('overlay-timeout', 'Délai de création dépassé.') });
+    function fail(reason, message) {
+        if (failed || succeeded || (attemptPeer && peerConn !== attemptPeer)) return;
+        failed = true;
+        const stage = op?.stage || 'Initialisation';
+        if (typeof finishPlayEntryDiagnostic === 'function') finishPlayEntryDiagnostic(reason);
+        hideConnectingOverlay(op);
+        if (attemptPeer) {
+            if (peerConn === attemptPeer) peerConn = null;
+            try { attemptPeer.destroy(); } catch (_) {}
+        }
+        try { showScreen('screen-landing'); } catch (_) {}
+        showLandingError('Création impossible — ' + stage + ' : ' + message + ' Utilise le bouton Diagnostic pour transmettre le rapport.');
+    }
+    try {
     if (peerConn) peerConn.destroy();
     // Une nouvelle salle est un nouvel espace de versions cloud. Sans ce reset, une
     // version apprise dans la salle précédente pouvait être réutilisée comme
@@ -7316,8 +7376,36 @@ function uiCreateRoom() {
     clearHostSetupMessage();
     setDealStatusEmpty();
 
-    peerConn = new BridgePeerConnection(buildHostHandlers());
+    const handlers = buildHostHandlers();
+    const onOpen = handlers.onOpen, onError = handlers.onError, onTimeout = handlers.onHostOpenTimeout;
+    handlers.onOpen = (...args) => {
+        if (failed || peerConn !== attemptPeer) return;
+        if (succeeded) return onOpen(...args);
+        try {
+            onOpen(...args);
+            succeeded = true;
+            if (typeof finishPlayEntryDiagnostic === 'function') finishPlayEntryDiagnostic('success');
+        } catch (_) { fail('lobby-initialization-error', 'Erreur d’initialisation du salon.'); }
+    };
+    handlers.onError = err => {
+        if (failed || peerConn !== attemptPeer) return;
+        if (succeeded) return onError(err);
+        const type = String(err?.type || '');
+        const reason = /^(peer-library-load-failed|room-code-reservation-failed|network|server-error|socket-error|socket-closed|unavailable-id|peer-initialization-failed|ice-config-failed)$/.test(type) ? type : 'connection-error';
+        const message = reason === 'peer-library-load-failed' ? 'Le module PeerJS n’a pas pu être téléchargé.' :
+            reason === 'room-code-reservation-failed' ? 'La réservation du code a échoué.' :
+            'La connexion n’a pas abouti (' + reason + ').';
+        fail(reason, message);
+    };
+    handlers.onHostOpenTimeout = () => {
+        if (failed || peerConn !== attemptPeer) return;
+        if (succeeded) return onTimeout();
+        fail('host-open-timeout', 'Délai de connexion dépassé.');
+    };
+    attemptPeer = new BridgePeerConnection(handlers);
+    peerConn = attemptPeer;
     peerConn.createRoom();
+    } catch (_) { fail('create-initialization-error', 'Erreur JavaScript pendant l’initialisation.'); }
 }
 
 // Handlers PeerJS côté hôte — partagés entre uiCreateRoom (nouvelle partie) et la prise de
