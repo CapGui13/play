@@ -71,6 +71,7 @@ if (typeof window !== 'undefined') {
     window.recordPlayPerfMilestone = recordPlayPerfMilestone;
     window.getPlayPerfTrace = () => playPerfTrace.slice();
 }
+if (typeof initPlayIncidents === 'function') initPlayIncidents();
 if (typeof recoverPlayEntryDiagnostic === 'function') recoverPlayEntryDiagnostic();
 recordPlayPerfMilestone('app-script-ready');
 
@@ -6661,6 +6662,7 @@ function notePlayCloudSave(ctx, state, version, updatedAt) {
     renderPlaySaveIndicator();
 }
 function notePlaySaveFailure(ctx) {
+    if (typeof reportPlayIncident === 'function') reportPlayIncident('save','error');
     if (!isPlaySaveContextCurrent(ctx)) return;
     playSaveFailure = { ctx, signature: playAuctionSaveSignature(deals) };
     renderPlaySaveIndicator();
