@@ -48,7 +48,7 @@ function button() {
 const buttons = {};
 for (const id of [
     'frenchRanksToggleBtn', 'hcpToggleBtn', 'krToggleBtn', 'handStripToggleBtn',
-    'ledgerNamesToggleBtn', 'hostSeeAllHandsBtn'
+    'ledgerNamesToggleBtn', 'hostSeeAllHandsBtn', 'playTurnClockBtn'
 ]) buttons[id] = button();
 
 const store = new Map();
@@ -59,6 +59,7 @@ const ctx = {
     isTrueOriginalHost: () => true,
     useFrenchRanks: false, showHcp: true, showKr: false,
     showHandStrip: true, showLedgerNames: true, hostSeeAllHands: false,
+    playTurnClockEnabled: true,
     captureHandDisplayOptionViewportAnchor: () => null,
     restoreHandDisplayOptionViewportAnchor: () => {},
     saveBoolPref: (k, v) => { saved.push({ k, v }); store.set(k, v); },
@@ -76,6 +77,7 @@ const ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext([
+    getFunction('renderPlayTurnClockOption'),
     getFunction('renderHandDisplayOptionButtons'),
     getFunction('uiToggleLedgerNames'),
     getFunction('rotatedSeatAssignment'),
@@ -88,6 +90,7 @@ const names = buttons.ledgerNamesToggleBtn;
 const assertNames = enabled => {
     assert.strictEqual(names.classList.contains('is-active'), enabled);
     assert.strictEqual(names.attributes['aria-pressed'], enabled ? 'true' : 'false');
+    assert.strictEqual(buttons.playTurnClockBtn.attributes['aria-pressed'], 'true');
 };
 
 // Première mise en place puis rotation hôte.
