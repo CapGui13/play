@@ -6499,7 +6499,34 @@ function fallbackCopyDebugLog(text) {
 // propre file en attente pour ne rien manquer de tout frais avant de relire tout le
 // monde. Repli sur mon seul journal local si le serveur est injoignable, ou si je ne suis
 // dans aucune salle.
+// Le rapport doit rester disponible même pendant une panne du serveur.
+const BUG_REPORT_REMOTE_BUDGET_MS = 2500;
+
+function formatBugNetworkTrace(entries, maxChars) {
+    const lines = entries.map(e => {
+        const time = new Date(e.at).toLocaleTimeString('fr-FR');
+        const duration = Number.isFinite(e.ms) ? ' · ' + (e.ms / 1000).toFixed(2) + ' s' : '';
+        const status = Number.isFinite(e.status) ? ' · HTTP ' + e.status : '';
+        return '[' + time + '] ' + e.label + ' · ' + e.phase + duration + status + (e.id ? ' · #' + e.id : '');
+    });
+    let text = '', kept = 0;
+    for (let i = lines.length - 1; i >= 0; i--) {
+        const next = lines[i] + (text ? '\n' + text : '');
+        if (next.length > maxChars) break;
+        text = next;
+        kept++;
+    }
+    return (kept < lines.length ? '[…trace tronquée, fin conservée…]\n' : '') + text;
+}
+
 async function buildBugReportText(maxLogChars) {
+    // Capture AVANT les appels du rapport, pour ne pas effacer l'incident par ses propres logs.
+    let networkEntries = [];
+    try {
+        if (typeof getPlayNetworkTrace === 'function') networkEntries = getPlayNetworkTrace();
+    } catch (_) { /* diagnostic facultatif */ }
+    const reportRoom = currentRoomCode;
+    const localLogAtClick = debugLogLines.slice();
     const lines = [
         `Salle : ${currentRoomCode || '(aucune)'}`,
         `Rôle : ${myRole || '(aucun)'}`,
@@ -6510,14 +6537,28 @@ async function buildBugReportText(maxLogChars) {
     ];
 
     let combinedEntries = null;
-    if (currentRoomCode && typeof pullSessionLog === 'function') {
+    let remoteReportStatus = 'non demandé';
+    if (reportRoom && typeof pullSessionLog === 'function') {
+        let timer, expired = false;
         try {
-            await flushRemoteLogQueue(); // pousse d'abord tout ce qui est encore en file localement
-            combinedEntries = await pullSessionLog(currentRoomCode);
-        } catch (e) {
-            // Tant pis, repli sur le journal local ci-dessous.
+            const deadline = new Promise(resolve => {
+                timer = setTimeout(() => { expired = true; resolve(null); }, BUG_REPORT_REMOTE_BUDGET_MS);
+            });
+            const shared = (async () => {
+                await flushRemoteLogQueue();
+                if (expired || currentRoomCode !== reportRoom) return null;
+                return pullSessionLog(reportRoom);
+            })();
+            combinedEntries = await Promise.race([shared, deadline]);
+            remoteReportStatus = expired ? 'délai dépassé (2,5 s)' :
+                (combinedEntries && combinedEntries.length ? 'disponible' : 'vide ou indisponible');
+        } catch (_) {
+            remoteReportStatus = 'indisponible';
+        } finally {
+            clearTimeout(timer);
         }
     }
+    lines.push('Journal partagé : ' + remoteReportStatus);
 
     let log, totalLineCount;
     if (combinedEntries && combinedEntries.length > 0) {
@@ -6534,8 +6575,8 @@ async function buildBugReportText(maxLogChars) {
         totalLineCount = formatted.length;
     } else {
         lines.push('--- Journal (local uniquement — journal partagé indisponible ou vide) ---');
-        log = debugLogLines.join('\n');
-        totalLineCount = debugLogLines.length;
+        log = localLogAtClick.join('\n');
+        totalLineCount = localLogAtClick.length;
     }
 
     // Voir plus bas (uiReportBug) : maxLogChars diffère selon le canal — généreux pour le
@@ -6558,6 +6599,15 @@ async function buildBugReportText(maxLogChars) {
         lines.push('', `--- Trace synchro locale (${syncTraceEntries.length} événements) ---`, traceText);
     }
 
+    // Même avec un journal partagé disponible, les derniers événements locaux peuvent
+    // ne pas avoir été transmis (panne réseau). Le diagnostic réseau reste local.
+    if (networkEntries.length) {
+        const networkLimit = Math.min(18000, Math.max(3000, maxLogChars));
+        lines.push('', '--- Trace chargements et réseau locale (' + networkEntries.length + ' événements) ---',
+            formatBugNetworkTrace(networkEntries, networkLimit));
+    } else {
+        lines.push('', '--- Trace chargements et réseau locale ---', '(aucun événement enregistré)');
+    }
     return lines.join('\n');
 }
 
@@ -6625,8 +6675,8 @@ function fallbackCopyBugReport(text, onDone) {
     document.body.appendChild(ta);
     ta.select();
     try {
-        document.execCommand('copy');
-        onDone('📋 Rapport copié — colle-le où tu veux.');
+        if (document.execCommand('copy')) onDone('📋 Rapport copié — colle-le où tu veux.');
+        else onDone('❌ Échec de la copie — réessaie.');
     } catch (e) {
         onDone('❌ Échec de la copie — réessaie.');
     }
