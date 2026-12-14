@@ -26,7 +26,7 @@ function record(label,phase,detail={}) {
     if(typeof detail.id==='string') e.id=detail.id.slice(0,80);
     memory.push(e);if(memory.length>MAX)memory.splice(0,memory.length-MAX);
     traceDirty=true;scheduleTrace();
-    incidentFromNetwork(e.label,phase);
+    incidentFromNetwork(e.label,phase,e.status);
     return e;
 }
 function clear(){
@@ -132,13 +132,13 @@ root.getPlayEntryDiagnostic=getEntryDiagnostic;
 const INCIDENT_KEY='playIncidentQueueV1';
 const INCIDENT_KINDS=['peerjs','signaling','webrtc','turn','pusher','save','cloud','loading','javascript','timer-gap','interrupted'];
 const INCIDENT_REASONS=['timeout','error','http-error','unavailable','interrupted','fallback'];
-let incidentEnabled=false,incidentQueue=[],incidentTimer=null,incidentSending=false;
+let incidentEnabled=false,incidentQueue=[],incidentBatch=null,incidentTimer=null,incidentSending=false;
 const recentIncident=new Map();
 function scheduleIncident(delay=30000){
-    if(!incidentEnabled||incidentTimer||!incidentQueue.length)return;
+    if(!incidentEnabled||incidentTimer||!incidentQueue.length&&!incidentBatch)return;
     incidentTimer=root.setTimeout(()=>{incidentTimer=null;flushIncidents()},delay);
 }
-function storeIncidents(){try{root.sessionStorage.setItem(INCIDENT_KEY,JSON.stringify(incidentQueue))}catch(_){}}
+function storeIncidents(){try{root.sessionStorage.setItem(INCIDENT_KEY,JSON.stringify({queue:incidentQueue,batch:incidentBatch}))}catch(_){}}
 function reportIncident(kind,reason){
     if(!incidentEnabled||!INCIDENT_KINDS.includes(kind)||!INCIDENT_REASONS.includes(reason))return;
     const k=kind+':'+reason,now=Date.now();
@@ -146,26 +146,47 @@ function reportIncident(kind,reason){
     recentIncident.set(k,now);
     incidentQueue.push({kind,reason});incidentQueue=incidentQueue.slice(-80);storeIncidents();scheduleIncident();
 }
+function newIncidentId(){
+    const bytes=new Uint8Array(16);root.crypto.getRandomValues(bytes);
+    return Array.from(bytes,v=>v.toString(16).padStart(2,'0')).join('');
+}
+function cleanIncidentEvents(a){
+    return Array.isArray(a)?a.filter(e=>e&&INCIDENT_KINDS.includes(e.kind)&&INCIDENT_REASONS.includes(e.reason)).slice(-80).map(e=>({kind:e.kind,reason:e.reason})):[];
+}
 async function flushIncidents(){
-    if(!incidentEnabled||incidentSending||!incidentQueue.length)return;
+    if(!incidentEnabled||incidentSending||(!incidentQueue.length&&!incidentBatch))return;
     if(root.navigator?.onLine===false){scheduleIncident(60000);return;}
-    incidentSending=true;const batch=incidentQueue.splice(0,20);storeIncidents();
-    let timer;
+    incidentSending=true;let timer;
     try{
+        if(!incidentBatch){
+            const id=newIncidentId();
+            incidentBatch={id,created:Date.now(),events:incidentQueue.splice(0,20)};storeIncidents();
+        }
+        // A retry after a lost response retains the same batch ID, including across reload.
+        if(Date.now()-incidentBatch.created>=47*3600000){incidentBatch=null;storeIncidents();return;}
         const ctrl=new AbortController();timer=root.setTimeout(()=>ctrl.abort(),8000);
-        const r=await root.fetch('https://api-gen-beta.vercel.app/api/play-incidents',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(batch),credentials:'omit',cache:'no-store',signal:ctrl.signal});
-        if(!r.ok&&r.status!==429&&r.status!==400)throw Error('unavailable');
-    }catch(_){incidentQueue=[...batch,...incidentQueue].slice(-80);storeIncidents();}
+        const r=await root.fetch('https://api-gen-beta.vercel.app/api/play-incidents?batch='+incidentBatch.id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(incidentBatch.events),credentials:'omit',cache:'no-store',signal:ctrl.signal});
+        if(r.ok||r.status===400){incidentBatch=null;storeIncidents();}
+    }catch(_){/* keep the batch intact for the next retry */}
     finally{root.clearTimeout(timer);incidentSending=false;scheduleIncident(60000)}
 }
 function initIncidents(){
     if(incidentEnabled)return;
     incidentEnabled=true;
-    try{const a=JSON.parse(root.sessionStorage.getItem(INCIDENT_KEY)||'[]');if(Array.isArray(a))incidentQueue=a.filter(e=>e&&INCIDENT_KINDS.includes(e.kind)&&INCIDENT_REASONS.includes(e.reason)).slice(-80).map(e=>({kind:e.kind,reason:e.reason}));}catch(_){}
+    try{
+        const a=JSON.parse(root.sessionStorage.getItem(INCIDENT_KEY)||'[]');
+        incidentQueue=cleanIncidentEvents(Array.isArray(a)?a:a?.queue);
+        const b=a?.batch;
+        if(b&&/^[a-f0-9]{32}$/.test(b.id)&&Number.isFinite(b.created)&&Date.now()-b.created<47*3600000){
+            const events=cleanIncidentEvents(b.events).slice(0,20);
+            if(events.length)incidentBatch={id:b.id,created:b.created,events};
+        }
+    }catch(_){}
     root.addEventListener('online',()=>scheduleIncident(1000));
     scheduleIncident(1000);
 }
-function incidentFromNetwork(label,phase){
+function incidentFromNetwork(label,phase,status){
+    if(phase==='http-error'&&label==='cloud.put-session'&&status===409)return;
     if(!['timeout','error','http-error'].includes(phase))return;
     const kind=label.startsWith('peerjs.cdn.')?'peerjs':label.startsWith('cloud.')||label.startsWith('room.')?'cloud':label.startsWith('library.')||label.startsWith('pool.')?'loading':null;
     if(kind)reportIncident(kind,phase);
