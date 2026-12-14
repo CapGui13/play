@@ -652,4 +652,24 @@ vm.runInNewContext(extractFunction(app, 'uiRandomizeAvatarColor') + '\nuiRandomi
 wolfAvatarContext.participants[0].name='Bob';
 assert(wolfAvatar('wolf').endsWith('>B</span>'), 'Avatar loup conservé après renommage');
 
+
+// Le suffixe du loup suit exactement l'option Noms des joueurs, comme celui des robots.
+const wolfLedgerContext = {
+    showLedgerNames: true,
+    SEAT_FULL_NAME: {N:'Nord',E:'Est',S:'Sud',W:'Ouest'},
+    seatAssignment: {N:'wolf',E:null,S:'normal',W:'other'},
+    participants: [{id:'wolf',name:'whitewolf'},{id:'normal',name:'Alice'},{id:'other',name:'whitewolf2'}]
+};
+const wolfLedgerLabel = vm.runInNewContext(extractFunction(app,'isWolfAvatarName')+'\n'+extractFunction(app,'ledgerSeatLabel')+'\nledgerSeatLabel',wolfLedgerContext);
+for (const [seat,label] of [['N','whitewolf 🐺'],['E','Est 🤖'],['S','Alice'],['W','whitewolf2']]) {
+    assert(wolfLedgerLabel(seat)===label,'Libellé d’enchères incorrect : '+seat);
+}
+wolfLedgerContext.participants[0].name=' WhiteWolf ';
+assert(wolfLedgerLabel('N')==='WhiteWolf 🐺','Casse du pseudo loup');
+wolfLedgerContext.showLedgerNames=false;
+for (const [seat,label] of Object.entries(wolfLedgerContext.SEAT_FULL_NAME)) assert(wolfLedgerLabel(seat)===label,'Option noms désactivée : '+seat);
+wolfLedgerContext.showLedgerNames=true;
+wolfLedgerContext.participants[0].name='Bob';
+assert(wolfLedgerLabel('N')==='Bob','Suffixe loup après renommage');
+
 console.log('PLAY regression gate PASS');
