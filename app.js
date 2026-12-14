@@ -16754,28 +16754,47 @@ const MAX_SAVED_HOST_SESSIONS = 8;
 // Lit la carte complète {roomCode: payload} depuis localStorage, purgée des entrées
 // expirées au passage (jamais écrites telles quelles ailleurs — voir writeAllHostGame
 // States, seul point d'écriture). Repli sur un objet vide si absent/corrompu.
-function readAllHostGameStates() {
-    let map;
+// One authoritative record per room. The old map remains a read-only fallback for
+// existing saves until their normal expiration; a tombstone prevents resurrection.
+const HOST_ROOM_PREFIX = 'bridgeBidHostRoomV2:';
+const HOST_ROOM_META_PREFIX = 'bridgeBidHostRoomMetaV2:';
+let hostLegacyRaw = null, hostLegacyCache = {};
+function readLegacyHostStates() {
     try {
-        const raw = localStorage.getItem(HOST_GAME_STATE_KEY);
-        map = raw ? JSON.parse(raw) : {};
-    } catch (e) {
-        map = {};
-    }
-    if (!map || typeof map !== 'object') map = {};
-    let changed = false;
-    for (const code of Object.keys(map)) {
-        const entry = map[code];
-        if (!entry || !entry.roomCode || !entry.deals || !entry.savedAt
-                || Date.now() - entry.savedAt > HOST_GAME_STATE_EXPIRY_MS) {
-            delete map[code];
-            changed = true;
+        const raw = localStorage.getItem(HOST_GAME_STATE_KEY) || '{}';
+        if (raw !== hostLegacyRaw) {
+            const parsed = JSON.parse(raw);
+            hostLegacyCache = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+            hostLegacyRaw = raw;
         }
+        return hostLegacyCache;
+    } catch (_) { return {}; }
+}
+function validHostRoom(entry, code) {
+    return !!(entry && String(entry.roomCode) === String(code) && Array.isArray(entry.deals) &&
+        Number.isFinite(entry.savedAt) && Date.now() - entry.savedAt <= HOST_GAME_STATE_EXPIRY_MS);
+}
+function hostRoomCodes() {
+    const codes = new Set(Object.keys(readLegacyHostStates()));
+    for (let i=0;i<localStorage.length;i++) {
+        const key=localStorage.key(i);
+        if (key && key.startsWith(HOST_ROOM_PREFIX)) codes.add(key.slice(HOST_ROOM_PREFIX.length));
     }
-    if (changed) writeAllHostGameStates(map);
+    return codes;
+}
+function readResumableHostState(roomCode) {
+    const code=String(roomCode);
+    try {
+        const raw=localStorage.getItem(HOST_ROOM_PREFIX+code);
+        const entry=raw===null ? readLegacyHostStates()[code] : JSON.parse(raw);
+        return validHostRoom(entry,code) ? entry : null;
+    } catch (_) { return null; }
+}
+function readAllHostGameStates() {
+    const map=Object.create(null);
+    try { for(const code of hostRoomCodes()){const entry=readResumableHostState(code);if(entry)map[code]=entry;} } catch (_) {}
     return map;
 }
-
 function buildHostGameStateIndex(map) {
     return Object.values(map || {}).filter(Boolean).map(entry => ({
         roomCode: entry.roomCode,
@@ -16787,33 +16806,51 @@ function buildHostGameStateIndex(map) {
     })).filter(entry => entry.roomCode && entry.savedAt);
 }
 
-function writeAllHostGameStates(map) {
-    try {
-        localStorage.setItem(HOST_GAME_STATE_KEY, JSON.stringify(map));
-        localStorage.setItem(HOST_GAME_STATE_INDEX_KEY, JSON.stringify(buildHostGameStateIndex(map)));
-        return true;
-    } catch (e) {
-        // Quota localStorage dépassé, ou navigation privée stricte qui bloque l'écriture :
-        // tant pis, la reprise ne sera simplement pas possible — rien d'autre n'est cassé.
-        return false;
-    }
-}
 
+function writeHostRoomState(payload) {
+    const code=String(payload.roomCode);
+    try {
+        // Remove the derived metadata before replacing the authoritative record.
+        // If writing metadata fails, the next reader derives it from the record.
+        localStorage.removeItem(HOST_ROOM_META_PREFIX+code);
+        localStorage.setItem(HOST_ROOM_PREFIX+code,JSON.stringify(payload));
+    } catch (_) { return false; }
+    try { localStorage.setItem(HOST_ROOM_META_PREFIX+code,JSON.stringify(buildHostGameStateIndex({[code]:payload})[0])); } catch (_) {}
+    return true;
+}
+function deleteHostRoomState(code) {
+    code=String(code);
+    try {
+        localStorage.removeItem(HOST_ROOM_META_PREFIX+code);
+        if(readLegacyHostStates()[code]) localStorage.setItem(HOST_ROOM_PREFIX+code,'{"deleted":true}');
+        else localStorage.removeItem(HOST_ROOM_PREFIX+code);
+    } catch (_) {}
+}
 function readResumableHostIndexFast() {
     try {
-        const raw = localStorage.getItem(HOST_GAME_STATE_INDEX_KEY);
-        if (!raw) return null; // installation venant d'une ancienne version : migration idle plus bas
-        const list = JSON.parse(raw);
-        if (!Array.isArray(list)) return null;
-        const now = Date.now();
-        return list.filter(entry => entry && entry.roomCode && Number.isFinite(entry.savedAt)
-            && now - entry.savedAt <= HOST_GAME_STATE_EXPIRY_MS)
-            .sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
-    } catch (e) {
-        return null;
-    }
+        const list=[];
+        for(const code of hostRoomCodes()) {
+            const key=HOST_ROOM_PREFIX+code;
+            const raw=localStorage.getItem(key);
+            let meta=null;
+            // A metadata entry is only written after its room record succeeds.
+            if(raw!==null) {
+                try { meta=JSON.parse(localStorage.getItem(HOST_ROOM_META_PREFIX+code)||'null'); } catch (_) {}
+                // Two concurrent writers of the SAME room can still race on the
+                // derived index; use the authoritative record if timestamps differ.
+                const savedAtMatch=raw.match(/"savedAt":(\d+)\s*\}$/);
+                if(!savedAtMatch || !meta || meta.savedAt!==Number(savedAtMatch[1])) meta=null;
+            }
+            if(!meta) {
+                const entry=readResumableHostState(code);
+                if(!entry) continue;
+                meta=buildHostGameStateIndex({[code]:entry})[0];
+            }
+            if(meta && String(meta.roomCode)===code && Number.isFinite(meta.savedAt) && Date.now()-meta.savedAt<=HOST_GAME_STATE_EXPIRY_MS)list.push(meta);
+        }
+        return list.sort((a,b)=>b.savedAt-a.savedAt).slice(0,MAX_SAVED_HOST_SESSIONS);
+    } catch (_) { return []; }
 }
-
 let hostResumeIndexMigrationScheduled = false;
 function scheduleHostResumeIndexMigration() {
     if (hostResumeIndexMigrationScheduled || readResumableHostIndexFast() !== null) return;
@@ -16851,18 +16888,13 @@ function saveHostGameStateToStorage() {
         chatMessages,
         savedAt: Date.now()
     };
-    const map = readAllHostGameStates();
-    map[currentRoomCode] = payload;
-    // Voir échange avec Guillaume (session du 8 août — "multi room") : plafond appliqué
-    // ICI, pas seulement à la lecture — sans ça, une salle active depuis longtemps (donc
-    // re-sauvegardée sans cesse, jamais expirée) pourrait à elle seule empêcher toute
-    // purge naturelle des autres.
-    const codes = Object.keys(map);
-    if (codes.length > MAX_SAVED_HOST_SESSIONS) {
-        codes.sort((a, b) => (map[a].savedAt || 0) - (map[b].savedAt || 0));
-        for (let i = 0; i < codes.length - MAX_SAVED_HOST_SESSIONS; i++) delete map[codes[i]];
+    const stored = writeHostRoomState(payload);
+    if(stored) {
+        const rows=readResumableHostIndexFast();
+        const keep=new Set(rows.map(r=>String(r.roomCode)));
+        keep.add(String(currentRoomCode));
+        try { for(const code of hostRoomCodes())if(!keep.has(code))deleteHostRoomState(code); } catch (_) {}
     }
-    const stored = writeAllHostGameStates(map);
     if (!stored && typeof reportPlayIncident === 'function') reportPlayIncident('save','error');
     playLocalSaveProof = stored ? { room: String(currentRoomCode), signature: playAuctionSaveSignature(payload.deals) } : null;
     pushCloudGameState();
@@ -16875,20 +16907,7 @@ function saveHostGameStateToStorage() {
 function clearHostGameStateStorage(roomCode) {
     const code = roomCode || currentRoomCode;
     if (!code) return;
-    const map = readAllHostGameStates();
-    if (map[code]) {
-        delete map[code];
-        writeAllHostGameStates(map);
-    }
-}
-
-// Lit UNE session sauvegardée par son code de salle, sans effet de bord au-delà de la
-// purge déjà faite par readAllHostGameStates — utilisée à la fois pour l'afficher
-// (checkForResumableHostSession) et pour la reprendre (uiResumeHostSession), afin de ne
-// jamais dupliquer la logique de validité/expiration entre les deux.
-function readResumableHostState(roomCode) {
-    const map = readAllHostGameStates();
-    return map[roomCode] || null;
+    deleteHostRoomState(code);
 }
 
 // Renvoie toutes les sessions reprenables, triées de la plus récente à la plus ancienne.
@@ -18780,7 +18799,7 @@ window.addEventListener('DOMContentLoaded', () => {
     // simplement EN PLUS, comme une option indépendante.
     const resumableSessions = checkForResumableHostSession();
     window.addEventListener('storage', event => {
-        if (document.body.classList.contains('on-landing-screen') && [PLAY_RECENT_ROOMS_KEY, HOST_GAME_STATE_INDEX_KEY].includes(event.key)) checkForResumableHostSession();
+        if (document.body.classList.contains('on-landing-screen') && ([PLAY_RECENT_ROOMS_KEY, HOST_GAME_STATE_INDEX_KEY].includes(event.key) || String(event.key||'').startsWith(HOST_ROOM_PREFIX) || String(event.key||'').startsWith(HOST_ROOM_META_PREFIX))) checkForResumableHostSession();
     });
     let matchingResumable = room && resumableSessions.find(s => s.roomCode === room.toUpperCase());
     // Migration d'une installation antérieure : pour un lien direct vers UNE salle précise,
