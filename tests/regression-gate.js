@@ -507,18 +507,16 @@ assert(!shouldNeverCache('https://capgui13.github.io/play/app.js'), 'SW: assets 
 
 
 // ---------------------------------------------------------------------------
-// 7) R128 : TURN hybride — temporaire d'abord, fallback historique si le broker refuse/tombe
+// 7) A10 : TURN temporaire, cache valide pour la même salle ou STUN seulement
 // ---------------------------------------------------------------------------
 assert(peer.includes("const TURN_CREDENTIALS_ENDPOINT = 'https://api-gen-beta.vercel.app/api/turn-credentials'"), 'R128: endpoint TURN temporaire absent');
 assert(peer.includes('async function ensureFreshIceConfig('), 'R128: rafraîchissement TURN temporaire absent');
 assert(peer.includes('TURN_CREDENTIAL_REFRESH_SKEW_MS'), 'R128: marge de rafraîchissement TURN absente');
 assert(peer.includes('temporaryTurnCacheUsable'), 'R128: cache mémoire TURN absent');
-assert(peer.includes('LEGACY_TURN_FALLBACK_SERVERS'), 'R128: fallback TURN historique absent');
-assert(peer.includes('turn:free.expressturn.com:3478'), 'R128: fallback ExpressTURN absent');
-assert(peer.includes('turn:standard.relay.metered.ca:80'), 'R128: fallback Metered absent');
-assert(peer.includes('function legacyTurnFallbackConfig()'), 'R128: constructeur fallback TURN absent');
-assert(peer.includes('turn-credential-fallback-legacy'), 'R128: télémétrie fallback TURN absente');
-assert(/return legacyTurnFallbackConfig\(\)/.test(extractFunction(peer, 'ensureFreshIceConfig')), 'R128: panne du broker doit reprendre les relais historiques');
+assert(!peer.includes('LEGACY_TURN_FALLBACK_SERVERS'), 'A10: static TURN fallback reintroduced');
+assert(!/^\s*credential\s*:\s*['"]/m.test(peer), 'A10: literal TURN credential');
+assert(peer.includes('function safeTurnFallbackConfig('), 'A10: safe fallback absent');
+assert(/return safeTurnFallbackConfig\(normalizedRoom\)/.test(extractFunction(peer, 'ensureFreshIceConfig')), 'A10: broker failure must use safe fallback');
 assert(peer.includes('iceConfig = await ensureFreshIceConfig(nextRoomCode)'), 'R128: création hôte ne récupère pas de config ICE dynamique');
 assert(/ensureFreshIceConfig\(this\.roomCode\)/.test(peer), 'R128: join/reconnexion invité ne récupère pas de config ICE dynamique');
 assert(peer.includes('new Peer(id, { config: iceConfig, debug: 1 })'), 'R128: hôte n’utilise pas la config ICE dynamique');
