@@ -205,6 +205,7 @@
                  elle. -->
             <div class="lobby-header-actions">
                 <a href="index.html" class="btn btn-secondary btn-small app-home-btn" title="Retour à l'accueil" aria-label="Retour à l'accueil">🏠</a>
+                <button type="button" class="btn btn-secondary btn-small play-connection-chip" data-ui-click="connection-details" data-connection-state="unknown" aria-haspopup="dialog" aria-controls="connectionDetailsModal" title="État de la connexion"><span class="play-connection-dot" aria-hidden="true"></span><span class="play-connection-label">…</span></button>
                 <button type="button" class="btn btn-secondary btn-small" data-ui-click="report-bug" title="Signaler un bug" aria-label="Signaler un bug">🐞</button>
             </div>
         </div>
@@ -477,7 +478,8 @@
                     <!-- Voir échange avec Guillaume ("Report a bug") : petit, juste à droite
                          du bouton maison — pas dans la barre de connexion persistante (déjà
                          écarté pour le bouton maison lui-même, même raison ici). -->
-                    <button type="button" class="btn btn-secondary btn-small" data-ui-click="report-bug" title="Signaler un bug" aria-label="Signaler un bug">🐞</button>
+                    <button type="button" class="btn btn-secondary btn-small play-connection-chip" data-ui-click="connection-details" data-connection-state="unknown" aria-haspopup="dialog" aria-controls="connectionDetailsModal" title="État de la connexion"><span class="play-connection-dot" aria-hidden="true"></span><span class="play-connection-label">…</span></button>
+                <button type="button" class="btn btn-secondary btn-small" data-ui-click="report-bug" title="Signaler un bug" aria-label="Signaler un bug">🐞</button>
                 </div>
             </div>
             <!-- Voir échange avec Guillaume (session du 8 août — réorganisation des
@@ -595,6 +597,29 @@
 
 </div>
 
+
+<div id="connectionDetailsModal" class="modal-overlay" style="display:none;" data-ui-click="close-connection-details-backdrop">
+    <div class="modal-panel play-connection-panel" role="dialog" aria-modal="true" aria-labelledby="connectionDetailsTitle" tabindex="-1">
+        <div class="modal-header">
+            <h3 id="connectionDetailsTitle">État de la connexion</h3>
+            <button type="button" class="btn btn-secondary btn-small" data-ui-click="close-connection-details" data-modal-initial-focus>Fermer</button>
+        </div>
+        <div class="play-connection-content">
+            <p id="connectionDetailsSummary"></p>
+            <dl class="play-connection-details">
+                <dt>Internet (navigateur)</dt><dd id="connectionDetailOnline"></dd>
+                <dt>PeerJS (signalisation)</dt><dd id="connectionDetailPeer"></dd>
+                <dt>WebRTC (liaisons ouvertes)</dt><dd id="connectionDetailWebrtc"></dd>
+                <dt>Pusher (notifications)</dt><dd id="connectionDetailPusher"></dd>
+                <dt>Cloud (dernière réponse)</dt><dd id="connectionDetailCloud"></dd>
+                <dt>Temps de réponse cloud</dt><dd id="connectionDetailLatency"></dd>
+                <dt>Dernière synchro cloud</dt><dd id="connectionDetailSync"></dd>
+                <dt>Retentatives PeerJS (cycle actuel)</dt><dd id="connectionDetailRetries"></dd>
+            </dl>
+            <small>Mesures locales, sans requête de test supplémentaire. Une liaison ouverte ne garantit pas la réception de chaque message.</small>
+        </div>
+    </div>
+</div>
 
 <!-- Choix de destination commun aux exports PBN d'une donne et de la session. -->
 <div id="exportChoiceModal" class="modal-overlay" style="display:none;" data-ui-click="close-export-choice-backdrop">

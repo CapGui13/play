@@ -6323,6 +6323,8 @@ function showScreen(id) {
     // de cet onglet. Elle sera utilisée lors d'une prochaine vraie ouverture/navigation,
     // jamais en rechargeant automatiquement l'écran courant (voir initServiceWorker).
     tryAutoApplyUpdate();
+    if (id === 'screen-landing') uiCloseConnectionDetails();
+    else renderPlayConnectionIndicator();
 }
 
 function setConnectionStatus(connected) {
@@ -6332,6 +6334,101 @@ function setConnectionStatus(connected) {
     bar.style.display = 'flex';
     status.textContent = connected ? '🟢 Connecté' : '🔴 Déconnecté';
     status.className = 'connection-status ' + (connected ? 'connected' : 'disconnected');
+}
+
+// ===== Indicateur de transport : lecture seule, sans ping réseau supplémentaire =====
+function classifyPlayConnection({ online, directCount, signaling, host, remoteExpected, cloudNeeded, cloudReady, reconnecting }) {
+    if (directCount > 0) {
+        if (cloudNeeded) return cloudReady
+            ? { key: 'mixed', label: 'Mixte', detail: 'Liaisons directes ouvertes et relais cloud disponible.' }
+            : { key: 'checking', label: 'Partiel', detail: 'Liaison directe ouverte, relais cloud non confirmé.' };
+        return { key: 'direct', label: 'P2P', detail: signaling ? 'Liaison directe WebRTC ouverte.' : 'Liaison directe ouverte, signalisation PeerJS interrompue.' };
+    }
+    if (!online) return { key: 'offline', label: 'Hors ligne', detail: 'Le navigateur signale une perte de réseau.' };
+    if (cloudNeeded && cloudReady) return { key: 'relay', label: 'Relais', detail: 'Le relais cloud est utilisé et a répondu récemment.' };
+    if (reconnecting) return { key: 'reconnecting', label: 'Reconnexion', detail: 'Une tentative de rétablissement est en cours.' };
+    if (host && signaling && !remoteExpected && !cloudNeeded) return { key: 'ready', label: 'Prêt', detail: 'Salon prêt, aucun autre joueur relié en direct.' };
+    return { key: 'checking', label: 'À vérifier', detail: 'Aucune liaison directe ni réponse récente du relais confirmée.' };
+}
+
+function getPlayConnectionDetails() {
+    const online = navigator.onLine !== false;
+    const realPeer = peerConn && !(peerConn instanceof NullPeerConnection) ? peerConn : null;
+    const directCount = realPeer && Array.isArray(realPeer.conns) ? realPeer.conns.filter(c => c && c.open).length : 0;
+    const signaling = !!(realPeer && realPeer.signalingOpen);
+    const host = myRole === 'host';
+    const remoteExpected = Array.isArray(participants) && participants.some(p => p && p.id !== myParticipantId);
+    const cloudNeeded = !!(deals && (deferredRoomMode || shouldConsumeCloudUpdates()));
+    const health = typeof getSessionConnectionHealth === 'function' ? getSessionConnectionHealth(currentRoomCode) : null;
+    const cloudReady = !!(health && health.ok && Date.now() - health.at <= 45000 && health.syncedAt && Date.now() - health.syncedAt <= 45000);
+    const reconnecting = !!(guestAutoReconnectInFlight || hostReconnectInFlight ||
+        (realPeer && realPeer.peer && realPeer.peer.disconnected && realPeer._postOpenReconnectAttempts > 0 && realPeer._postOpenReconnectAttempts < 3));
+    let pusher = 'Non abonné';
+    try {
+        if (typeof pusherInstance !== 'undefined' && pusherInstance) {
+            const state = pusherInstance.connection && pusherInstance.connection.state;
+            const channel = currentSubscribedChannel && currentAuthorizationRoomCode === String(currentRoomCode || '').toUpperCase().trim()
+                ? pusherInstance.channel(currentSubscribedChannel) : null;
+            pusher = state === 'connected' && channel && channel.subscribed ? 'Abonné'
+                : state === 'connected' ? 'Connecté, abonnement non confirmé'
+                : 'Non connecté (' + (state || 'inconnu') + ')';
+        }
+    } catch (_) { pusher = 'État non disponible'; }
+    const formatTime = t => t ? new Date(t).toLocaleTimeString('fr-FR') : 'Non mesurée';
+    const cloud = health && health.at ? (health.ok ? 'Réponse reçue' : 'Erreur / refus') +
+        (health.status ? ' · HTTP ' + health.status : '') + ' · ' + formatTime(health.at) +
+        (Date.now() - health.at > 45000 ? ' (ancien)' : '') : 'Non mesuré';
+    return {
+        state: classifyPlayConnection({ online, directCount, signaling, host, remoteExpected, cloudNeeded, cloudReady, reconnecting }),
+        online: online ? 'Réseau détecté' : 'Hors ligne',
+        peer: realPeer ? (signaling ? 'Connecté' : 'Non connecté') : 'Non utilisé',
+        webrtc: String(directCount),
+        pusher, cloud,
+        latency: health && Number.isFinite(health.ms) ? health.ms + ' ms (dernière requête)' : 'Non mesuré',
+        sync: formatTime(health && health.syncedAt),
+        retries: realPeer ? String((realPeer._connectRetries || 0) + (realPeer._postOpenReconnectAttempts || 0)) : '—'
+    };
+}
+
+function renderPlayConnectionIndicator() {
+    if (!currentRoomCode) return;
+    const buttons = document.querySelectorAll('.play-connection-chip');
+    if (!buttons.length) return;
+    const info = getPlayConnectionDetails();
+    for (const btn of buttons) {
+        if (btn.dataset.connectionState !== info.state.key) btn.dataset.connectionState = info.state.key;
+        const label = btn.querySelector('.play-connection-label');
+        if (label && label.textContent !== info.state.label) label.textContent = info.state.label;
+        btn.setAttribute('aria-label', 'État de la connexion : ' + info.state.label + '. Voir les détails.');
+        btn.title = info.state.detail;
+    }
+    const modal = document.getElementById('connectionDetailsModal');
+    if (!modal || modal.style.display === 'none') return;
+    const rows = { connectionDetailsSummary: info.state.detail, connectionDetailOnline: info.online,
+        connectionDetailPeer: info.peer, connectionDetailWebrtc: info.webrtc, connectionDetailPusher: info.pusher,
+        connectionDetailCloud: info.cloud, connectionDetailLatency: info.latency, connectionDetailSync: info.sync,
+        connectionDetailRetries: info.retries };
+    for (const [id, value] of Object.entries(rows)) {
+        const el = document.getElementById(id);
+        if (el && el.textContent !== value) el.textContent = value;
+    }
+}
+
+function uiOpenConnectionDetails() {
+    const modal = document.getElementById('connectionDetailsModal');
+    if (!modal || !currentRoomCode) return;
+    modal.style.display = 'flex';
+    renderPlayConnectionIndicator();
+    activateAccessibleModal(modal, { closeOnEscape: uiCloseConnectionDetails });
+}
+function uiCloseConnectionDetails() {
+    const modal = document.getElementById('connectionDetailsModal');
+    if (!modal) return;
+    modal.style.display = 'none';
+    deactivateAccessibleModal(modal);
+}
+function uiCloseConnectionDetailsOnBackdrop(event) {
+    if (event.target.id === 'connectionDetailsModal') uiCloseConnectionDetails();
 }
 
 function showLandingError(msg) {
@@ -17741,7 +17838,7 @@ window.addEventListener('DOMContentLoaded', () => {
     // bon moment (une reconnexion ICE peut notamment se rétablir sans passer par tous nos
     // gestionnaires). L'ancienne bannière persistante est désormais un no-op et n'a plus
     // besoin de son propre timer périodique.
-    setInterval(renderReconnectButton, 1000);
+    setInterval(() => { renderReconnectButton(); renderPlayConnectionIndicator(); }, 1000);
 
     const params = new URLSearchParams(window.location.search);
     // Compatibilité avec les liens sécurisés des builds précédents : si un ancien

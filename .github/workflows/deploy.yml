@@ -40,6 +40,9 @@ jobs:
       - name: Gate — rapport de bug et repli local
         run: node tests/bug-report-network-gate.js
 
+      - name: Gate — indicateur de connexion
+        run: node tests/connection-indicator-gate.js
+
       - name: Gate — non-régression PLAY (socle R133)
         run: node tests/regression-gate-r133.js
 

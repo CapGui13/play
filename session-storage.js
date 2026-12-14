@@ -15,11 +15,33 @@ const SESSION_PUSH_RETRY_DELAY_MS = 1000;
 const SESSION_ACCESS_KEYS_STORAGE = 'bridgeSessionAccessKeysV1';
 const SESSION_HOST_WRITE_KEYS_STORAGE = 'bridgeSessionHostWriteKeysV1';
 const SESSION_ACCESS_KEY_MAX_AGE_MS = 70 * 24 * 60 * 60 * 1000;
+// Mesures volatiles, propres à cet onglet et à chaque salle. Pas de trafic additionnel.
+const sessionConnectionHealth = new Map();
+let sessionHealthSequence = 0;
+function getSessionConnectionHealth(roomCode) {
+    return sessionConnectionHealth.get(normalizeSessionRoomCode(roomCode)) || null;
+}
+function noteSessionConnectionResult(roomCode, seq, started, ok, status) {
+    const code = normalizeSessionRoomCode(roomCode);
+    const previous = sessionConnectionHealth.get(code) || {};
+    if (previous.seq > seq) return;
+    if (sessionConnectionHealth.size >= 24 && !sessionConnectionHealth.has(code)) sessionConnectionHealth.delete(sessionConnectionHealth.keys().next().value);
+    sessionConnectionHealth.set(code, { ...previous, seq, at: Date.now(), ms: Date.now() - started, ok, status });
+}
+function noteSessionSynchronization(roomCode, version) {
+    if (!Number.isInteger(version) || version < 0) return;
+    const code = normalizeSessionRoomCode(roomCode);
+    const previous = sessionConnectionHealth.get(code) || {};
+    sessionConnectionHealth.set(code, { ...previous, syncedAt: Date.now() });
+}
 let fallbackSessionAccessKeys = {};
 let fallbackSessionHostWriteKeys = {};
 
 function sessionTrace(eventName, detail = {}) {
     try {
+        if (['cloud.pull.success', 'cloud.push.success', 'cloud.cold-pull.success'].includes(eventName)) {
+            noteSessionSynchronization(detail.roomCode, detail.version);
+        }
         if (typeof window !== 'undefined' && typeof window.recordSyncTrace === 'function') {
             window.recordSyncTrace(eventName, detail);
         }
@@ -284,7 +306,18 @@ async function claimLegacySessionAccess() {
 async function fetchWithSessionCapability(roomCode, url, options = {}) {
     const code = normalizeSessionRoomCode(roomCode);
     const opts = { ...options, headers: { ...(options.headers || {}), ...sessionAuthHeaders(code, false) } };
-    return sessionNetworkFetch('cloud.' + String(opts.method || 'GET').toLowerCase() + (url.includes('/api/session-log?') ? '-log' : '-session'), url, opts);
+    const logRequest = url.includes('/api/session-log?');
+    const label = 'cloud.' + String(opts.method || 'GET').toLowerCase() + (logRequest ? '-log' : '-session');
+    if (logRequest) return sessionNetworkFetch(label, url, opts);
+    const started = Date.now(), seq = ++sessionHealthSequence;
+    try {
+        const response = await sessionNetworkFetch(label, url, opts);
+        noteSessionConnectionResult(code, seq, started, response.ok || response.status === 409, response.status);
+        return response;
+    } catch (error) {
+        noteSessionConnectionResult(code, seq, started, false, null);
+        throw error;
+    }
 }
 
 // Réserve un code 4 chiffres. Le backend courant renvoie deux capacités distinctes :

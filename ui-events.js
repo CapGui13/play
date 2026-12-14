@@ -58,6 +58,9 @@
             case 'join-code-backspace': return call('uiJoinCodeKeypadBackspace');
             case 'dismiss-ios-lock': return call('uiDismissIosLockScreenWarning');
             case 'report-bug': return call('uiReportBug');
+            case 'connection-details': return call('uiOpenConnectionDetails');
+            case 'close-connection-details': return call('uiCloseConnectionDetails');
+            case 'close-connection-details-backdrop': return call('uiCloseConnectionDetailsOnBackdrop', e);
             case 'copy-share-link': return call('uiCopyShareLink', el);
             case 'toggle-transfer-menu': return call('uiToggleTransferMenu');
             case 'toggle-random-constraints': return call('uiToggleRandomDealConstraints');
