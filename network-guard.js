@@ -60,12 +60,14 @@ function finishEntry(outcome){
     if(outcome!=='success'){lastIncident=snapshot;putEntryStorage(ENTRY_LAST,snapshot)}
     entry=null;deleteEntryStorage(ENTRY_ACTIVE);
 }
+function recoverEntry(){
 const interrupted=getEntryStorage(ENTRY_ACTIVE);
 if(interrupted&&Number.isFinite(interrupted.started)&&Date.now()-interrupted.started<7*86400000){
     lastIncident={...interrupted,outcome:'interrupted-or-reloaded',ended:Date.now()};
     putEntryStorage(ENTRY_LAST,lastIncident);
 }
 deleteEntryStorage(ENTRY_ACTIVE);
+}
 function beginEntry(){
     if(entry)finishEntry('superseded');
     entry={started:Date.now(),stage:'create-start',lastTick:Date.now(),gaps:[],errors:[]};
@@ -99,7 +101,7 @@ if(typeof root.addEventListener==='function'){
     root.addEventListener('pagehide',()=>{if(entry){entryError('pagehide');persistEntry()}});
     if(root.document)root.document.addEventListener('visibilitychange',()=>{if(entry){entryError('visibility-'+root.document.visibilityState);persistEntry()}});
 }
-root.beginPlayEntryDiagnostic=beginEntry;root.stagePlayEntryDiagnostic=entryStage;
+root.recoverPlayEntryDiagnostic=recoverEntry;root.beginPlayEntryDiagnostic=beginEntry;root.stagePlayEntryDiagnostic=entryStage;
 root.tickPlayEntryDiagnostic=entryTick;root.finishPlayEntryDiagnostic=finishEntry;
 root.getPlayEntryDiagnostic=getEntryDiagnostic;
 
