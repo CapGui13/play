@@ -52,6 +52,9 @@ jobs:
       - name: Gate — étapes de chargement
         run: node tests/loading-indicator-gate.js
 
+      - name: Gate — reprise au premier plan
+        run: node tests/foreground-recovery-gate.js
+
       - name: Gate — non-régression PLAY (socle R133)
         run: node tests/regression-gate-r133.js
 

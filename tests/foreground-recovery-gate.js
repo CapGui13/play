@@ -1,0 +1,16 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const app=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8');
+const start=app.indexOf('function playHasOpenDataConnection('),end=app.indexOf('function renderReconnectionBanner()',start);
+assert(start>=0&&end>start);
+const s={};vm.createContext(s);vm.runInContext(app.slice(start,end),s);
+const base={role:'guest',online:true,deferredOnly:false,signaling:false,openData:false,inFlight:false};
+const choose=over=>s.choosePlayWakeAction({...base,...over});
+assert.equal(choose({}),'guest');assert.equal(choose({role:'host'}),'host');
+assert.equal(choose({openData:true}),'light');assert.equal(choose({role:'host',openData:true}),'light');
+assert.equal(choose({openData:true,signaling:true}),'none');assert.equal(choose({role:'host',signaling:true}),'none');
+assert.equal(choose({inFlight:true}),'none');assert.equal(choose({deferredOnly:true}),'none');assert.equal(choose({online:false}),'none');
+assert(s.playHasOpenDataConnection({conns:[null,{open:true}]}));
+assert(!s.playHasOpenDataConnection({conns:[{open:false}]}));
+assert(app.includes('return cloudPollPromise'));assert(app.includes('deals && !automatic'));
+console.log('Foreground recovery: safe transport choice and shared cloud read gate OK');

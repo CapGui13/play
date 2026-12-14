@@ -8050,8 +8050,8 @@ let hostReconnectWatchdogTimer = null;
 let hostReconnectInFlight = false;
 const HOST_RECONNECT_WATCHDOG_MS = 4000;
 
-function uiHostReconnect() {
-    if (myRole !== 'host' || !currentRoomCode || hostReconnectInFlight) return;
+function uiHostReconnect({ automatic = false } = {}) {
+    if (myRole !== 'host' || !currentRoomCode || hostReconnectInFlight || peerConn instanceof NullPeerConnection) return;
     hostReconnectInFlight = true;
     const codeToReclaim = currentRoomCode;
 
@@ -8062,15 +8062,16 @@ function uiHostReconnect() {
         pushDebugLog(`Reconnexion manuelle en tant qu'hôte (peer.reconnect), salle ${codeToReclaim}…`);
         clearTimeout(hostReconnectWatchdogTimer);
         hostReconnectWatchdogTimer = setTimeout(() => {
-            if (myRole === 'host' && (!peerConn || !peerConn.signalingOpen)) {
+            if (myRole === 'host' && currentRoomCode === codeToReclaim && (!peerConn || !peerConn.signalingOpen)) {
                 pushDebugLog("La reconnexion légère n'a pas abouti — réinitialisation complète.");
-                hardResetHostConnection(codeToReclaim);
+                if (automatic && playHasOpenDataConnection(peerConn)) { hostReconnectInFlight = false; return; }
+                hardResetHostConnection(codeToReclaim, { automatic });
             }
         }, HOST_RECONNECT_WATCHDOG_MS);
         return;
     }
 
-    hardResetHostConnection(codeToReclaim);
+    hardResetHostConnection(codeToReclaim, { automatic });
 }
 
 // Réinitialisation complète : détruit la connexion actuelle, attend un court instant puis
@@ -8078,7 +8079,7 @@ function uiHostReconnect() {
 // notre ancien identifiant réservé un peu plus longtemps côté serveur. `unavailable-id`
 // n'est donc considéré comme la preuve d'un AUTRE hôte qu'après une retentative de
 // libération — cohérent avec les chemins de reprise à froid plus bas dans ce fichier.
-function hardResetHostConnection(codeToReclaim) {
+function hardResetHostConnection(codeToReclaim, { automatic = false } = {}) {
     if (peerConn) peerConn.destroy();
     setConnectionStatus(false);
     renderReconnectButton();
@@ -8086,7 +8087,7 @@ function hardResetHostConnection(codeToReclaim) {
 
     let releaseRetryUsed = false;
     const attemptReclaim = () => {
-        if (myRole !== 'host') {
+        if (myRole !== 'host' || currentRoomCode !== codeToReclaim) {
             hostReconnectInFlight = false;
             return; // entre-temps basculé autrement (ex. déjà résolu)
         }
@@ -8110,7 +8111,7 @@ function hardResetHostConnection(codeToReclaim) {
                 }, 1500);
                 return;
             }
-            if (err && err.type === 'unavailable-id' && deals) {
+            if (err && err.type === 'unavailable-id' && deals && !automatic) {
                 hostReconnectInFlight = false;
                 pushDebugLog("Le code hôte reste détenu après retentative — on rejoint la partie comme simple invité.");
                 connectAsGuest(codeToReclaim, getReconnectToken(), savedNickname);
@@ -9017,8 +9018,8 @@ function cancelGuestAutoReconnectTimer() {
 // correctement synchronisé (par la reconnexion) avec une version plus vieille.
 let guestPullSequence = 0;
 
-function attemptGuestAutoReconnect() {
-    if (myRole !== 'guest' || !currentRoomCode) return;
+function attemptGuestAutoReconnect({ skipCloud = false } = {}) {
+    if (myRole !== 'guest' || !currentRoomCode || navigator.onLine === false) return;
     if (guestAutoReconnectInFlight) return;
     recordSyncTrace('reconnect.guest.attempt');
     if (peerConn && peerConn.isConnected()) return; // déjà reconnecté entre-temps (onGuestConnected a dû annuler ce cycle)
@@ -9030,17 +9031,11 @@ function attemptGuestAutoReconnect() {
     // relayé cette annonce ailleurs). applyCloudUpdate est sûr à appeler ici même côté
     // invité : sa partie "relais P2P" ne se déclenche que pour myRole==='host', le
     // reste (recopie de l'état local) est neutre pour ce rôle.
-    if (deals && typeof pullSessionState === 'function') {
-        const mySequence = ++guestPullSequence;
-        pullSessionState(currentRoomCode).then(result => {
-            // Voir plus haut (guestPullSequence) : une reconnexion P2P (ou une relecture
-            // plus récente) a pu aboutir entre-temps — ignore cette réponse si c'est le
-            // cas, plutôt que d'écraser un état déjà à jour avec quelque chose de plus
-            // vieux.
-            if (mySequence !== guestPullSequence) return;
-            if (peerConn && peerConn.isConnected()) return;
-            if (result && result.version > lastKnownCloudVersion) applyCloudUpdate(result);
-        }).catch(() => { /* panne réseau passagère, on retentera au prochain tick */ });
+    if (!skipCloud && deals) pollCloudForUpdates().catch(() => {});
+    if (playHasOpenDataConnection(peerConn)) {
+        tryPlayLightSignalReconnect(peerConn);
+        scheduleGuestAutoReconnect();
+        return;
     }
     guestAutoReconnectInFlight = true;
     guestJoinAttemptToken++;
@@ -10975,6 +10970,7 @@ function handlePeerData(msg, guestIndex) {
             if (!chatPanelOpen) {
                 uiToggleChat(false);
             }
+            confirmPlayWakeResync();
             break;
         }
 
@@ -11766,10 +11762,97 @@ function flashPresenceToast(text, isConnect) {
 // signale désormais une déconnexion, plus rien de permanent à l'écran pendant toute la
 // durée de la coupure. L'élément HTML #reconnectionBanner reste en place (masqué en
 // permanence) plutôt que retiré, au cas où ce choix serait révisé plus tard.
+// Retour au premier plan : notification ponctuelle sans déplacer le plateau.
+let playWake = null, playWakeTimer = null, playWakeLast = null, playWakeSignalAttempt = null;
+function playHasOpenDataConnection(conn) {
+    return !!(conn && Array.isArray(conn.conns) && conn.conns.some(c => c && c.open));
+}
+function choosePlayWakeAction({ role, online, deferredOnly, signaling, openData, inFlight }) {
+    if (!online || deferredOnly || inFlight) return 'none';
+    if (role === 'host') return signaling ? 'none' : openData ? 'light' : 'host';
+    if (role === 'guest') return openData ? (signaling ? 'none' : 'light') : 'guest';
+    return 'none';
+}
 function renderReconnectionBanner() {
     const banner = document.getElementById('reconnectionBanner');
     if (!banner) return;
-    banner.style.display = 'none';
+    if (!playWake || !isCloudSyncContextActive(playWake.ctx) ||
+        !document.body.classList.contains('on-game-screen') || Date.now() >= playWake.until) {
+        banner.style.display = 'none'; return;
+    }
+    if (banner.textContent !== playWake.message) banner.textContent = playWake.message;
+    banner.classList.toggle('is-ready', playWake.status === 'ready');
+    banner.style.display = 'block';
+}
+function setPlayWakeMessage(wake, status, message, duration = 3500) {
+    if (playWake !== wake || !isCloudSyncContextActive(wake.ctx)) return;
+    wake.status = status; wake.message = message; wake.until = Date.now() + duration;
+    clearTimeout(playWakeTimer);
+    playWakeTimer = setTimeout(() => {
+        if (playWake === wake) { playWake = null; renderReconnectionBanner(); }
+    }, duration);
+    renderReconnectionBanner();
+}
+function resetPlayWake() {
+    clearTimeout(playWakeTimer); playWake = null; playWakeLast = null; playWakeSignalAttempt = null;
+    renderReconnectionBanner();
+}
+function tryPlayLightSignalReconnect(conn) {
+    if (!conn || !playHasOpenDataConnection(conn) || conn.signalingOpen) return false;
+    if (playWakeSignalAttempt && playWakeSignalAttempt.conn === conn && Date.now() - playWakeSignalAttempt.at < 12000) return true;
+    playWakeSignalAttempt = { conn, at: Date.now() };
+    try { return conn.manualReconnect(); } catch (_) { return false; }
+}
+function confirmPlayWakeResync() {
+    if (playWake && playWake.status === 'waiting' && myRole === 'guest' && !deferredRoomMode)
+        setPlayWakeMessage(playWake, 'ready', 'Connexion rétablie · État de la table reçu');
+}
+async function checkPlayWakeCloud(wake) {
+    const deadline = Date.now() + 10000;
+    while (isCloudSyncContextActive(wake.ctx) && playWake === wake &&
+           (cloudPushInFlight || cloudPushQueued || participantServerCallInFlight) && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    if (playWake !== wake || !isCloudSyncContextActive(wake.ctx)) return;
+    const outcome = await pollCloudForUpdates({ verify: true });
+    if (playWake !== wake || !isCloudSyncContextActive(wake.ctx) || wake.status !== 'waiting') return;
+    const signature = playAuctionSaveSignature(deals);
+    const confirmed = !!(outcome && outcome.state && signature && signature === playAuctionSaveSignature(outcome.state.deals));
+    if (confirmed) setPlayWakeMessage(wake, 'ready', 'Enchères synchronisées avec le cloud');
+    else setPlayWakeMessage(wake, 'unconfirmed', 'Vérification en attente · La partie reste ouverte', 5000);
+}
+function requestPlayForegroundRecovery(source) {
+    if (document.visibilityState === 'hidden' || !document.body.classList.contains('on-game-screen') ||
+        !currentRoomCode || !deals || !['host','guest'].includes(myRole) || navigator.onLine === false) return;
+    const ctx = captureCloudSyncContext(currentRoomCode), now = Date.now();
+    if (playWake && playWake.status === 'waiting' && isCloudSyncContextActive(playWake.ctx)) return;
+    if (playWakeLast && playWakeLast.room === ctx.roomCode && now - playWakeLast.at < 2500) return;
+    playWakeLast = { room: ctx.roomCode, at: now };
+    const wake = { ctx, status:'waiting', message:'', until:now+25000 };
+    playWake = wake;
+    setPlayWakeMessage(wake, 'waiting', 'Vérification de la connexion et de la partie…', 25000);
+    recordSyncTrace('reconnect.foreground', { source });
+    const realPeer = peerConn && !(peerConn instanceof NullPeerConnection) ? peerConn : null;
+    const action = choosePlayWakeAction({ role:myRole, online:true,
+        deferredOnly:peerConn instanceof NullPeerConnection, signaling:!!(realPeer && realPeer.signalingOpen),
+        openData:playHasOpenDataConnection(realPeer), inFlight:myRole === 'host'
+            ? !!(hostReconnectInFlight || (realPeer && realPeer._hostOpenTimeoutId))
+            : !!(guestAutoReconnectInFlight || (realPeer && realPeer._connectTimeoutId)) });
+    try {
+        if (action === 'light') tryPlayLightSignalReconnect(realPeer);
+        else if (action === 'guest') { cancelGuestAutoReconnectTimer(); attemptGuestAutoReconnect({ skipCloud:true }); }
+        else if (action === 'host') uiHostReconnect({ automatic:true });
+    } catch (error) { recordSyncTrace('reconnect.foreground.error', {message:String(error && error.message || error)}); }
+    checkPlayWakeCloud(wake).catch(() => {
+        if (wake.status === 'waiting') setPlayWakeMessage(wake, 'unconfirmed', 'Vérification en attente · La partie reste ouverte');
+    });
+}
+function initPlayForegroundRecovery() {
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') requestPlayForegroundRecovery('visibility');
+    });
+    window.addEventListener('online', () => requestPlayForegroundRecovery('online'));
+    window.addEventListener('pageshow', event => { if (event.persisted) requestPlayForegroundRecovery('pageshow'); });
 }
 
 function renderBoard() {
@@ -16858,6 +16941,7 @@ function currentBoardNonAuctionRenderSignature() {
 
 function resetCloudSyncContext(roomCode, version = 0, serverState = null) {
     cloudSyncGeneration++;
+    resetPlayWake();
     if (!roomCode) playLocalSaveProof = null;
     resetPlaySaveIndicator();
     cloudSyncRoomCode = roomCode || null;
@@ -17631,7 +17715,7 @@ function onCloudPusherEvent(data) {
 }
 
 function onVisibilityChangeForDeferredPolling() {
-    if (document.visibilityState === 'visible') pollCloudForUpdates();
+    if (document.visibilityState === 'visible') requestPlayForegroundRecovery('cloud-visibility');
 }
 
 // Voir ARCHITECTURE-P2P-SERVEUR.md (étape 3) : condition de déclenchement du relais
@@ -17660,39 +17744,38 @@ function stopDeferredPolling() {
 }
 
 let cloudPollActiveContext = null;
-async function pollCloudForUpdates() {
-    if (!shouldConsumeCloudUpdates()) return;
-    // Voir ARCHITECTURE-P2P-SERVEUR.md (étape 3) : sonde toujours en mode différé pur
-    // (NullPeerConnection, inchangé), et DÉSORMAIS AUSSI en mode live dès qu'au moins un
-    // siège occupé n'est plus joignable en P2P (voir hasDisconnectedOccupiedSeat) — c'est
-    // par ce chemin qu'une annonce poussée en repli serveur par un invité déconnecté
-    // (voir pushCallViaServerFallback) est récupérée puis relayée en P2P à qui reste
-    // connecté (voir applyCloudUpdate). Tant que tout le monde est en P2P, cette
-    // condition est fausse et rien ne se passe ici — aucun coût réseau ajouté au cas
-    // normal.
-    // La décision de consommer le cloud est centralisée dans shouldConsumeCloudUpdates().
-    // Ne sonde pas pendant qu'on est nous-mêmes en train d'écrire (voir pushCloudGameState)
-    // — pas la peine de relire ce qu'on vient tout juste d'envoyer.
-    if (cloudPushInFlight || cloudPushQueued) return;
-    if (typeof pullSessionState !== 'function') return;
-
+let cloudPollPromise = null;
+async function pollCloudForUpdates({ verify = false } = {}) {
+    if (!currentRoomCode || !deals || (!verify && !shouldConsumeCloudUpdates())) return null;
+    if (cloudPushInFlight || cloudPushQueued || participantServerCallInFlight) return null;
+    if (typeof pullSessionState !== 'function') return null;
     const cloudCtx = captureCloudSyncContext(currentRoomCode);
-    if (cloudPollActiveContext && isCloudSyncContextActive(cloudPollActiveContext)) return;
+    if (cloudPollActiveContext && isCloudSyncContextActive(cloudPollActiveContext)) return cloudPollPromise;
     cloudPollActiveContext = cloudCtx;
-    try {
-        let result = await pullSessionState(cloudCtx.roomCode);
-        if (!isCloudSyncContextActive(cloudCtx)) return;
-        if (!result || result.version <= lastKnownCloudVersion) return; // rien de neuf
-        result = validateCloudSnapshot(result, cloudCtx.roomCode);
-        if (!result) return;
-        recordSyncTrace('cloud.poll.update', { fromVersion: lastKnownCloudVersion, toVersion: result.version });
-        applyCloudUpdate(result, { expectedRoomCode: cloudCtx.roomCode });
-    } catch (e) {
-        recordSyncTrace('cloud.poll.error', { message: (e && e.message) || String(e) });
-        // Panne réseau passagère : tant pis, on retentera au prochain sondage.
-    } finally {
-        if (cloudPollActiveContext === cloudCtx) cloudPollActiveContext = null;
-    }
+    const sequence = guestPullSequence;
+    const pending = (async () => {
+        try {
+            let result = await pullSessionState(cloudCtx.roomCode);
+            if (!isCloudSyncContextActive(cloudCtx)) return null;
+            result = validateCloudSnapshot(result, cloudCtx.roomCode);
+            if (!result || result.version < lastKnownCloudVersion) return null;
+            // Une lecture de contrôle en live sain ne doit jamais remplacer le P2P.
+            if (result.version > lastKnownCloudVersion && shouldConsumeCloudUpdates() &&
+                !cloudPushInFlight && !cloudPushQueued && !participantServerCallInFlight &&
+                !(myRole === 'guest' && sequence !== guestPullSequence && !deferredRoomMode)) {
+                recordSyncTrace('cloud.poll.update', { fromVersion:lastKnownCloudVersion,toVersion:result.version });
+                applyCloudUpdate(result, { expectedRoomCode:cloudCtx.roomCode });
+            }
+            return result;
+        } catch (e) {
+            recordSyncTrace('cloud.poll.error', {message:(e && e.message)||String(e)});
+            return null;
+        } finally {
+            if (cloudPollActiveContext === cloudCtx) { cloudPollActiveContext = null; cloudPollPromise = null; }
+        }
+    })();
+    cloudPollPromise = pending;
+    return pending;
 }
 
 // Applique un état plus récent trouvé par le sondage, SANS repartir de zéro comme le fait
@@ -18227,6 +18310,7 @@ window.addEventListener('DOMContentLoaded', () => {
     initIosLockScreenWarning();
     initMobileRoomCodeKeypad();
     initOfflineHandling();
+    initPlayForegroundRecovery();
     initChatVisibilityTracking();
 
     // Le bouton de reconnexion reste réévalué en continu plutôt que de compter sur CHAQUE
@@ -18234,7 +18318,7 @@ window.addEventListener('DOMContentLoaded', () => {
     // bon moment (une reconnexion ICE peut notamment se rétablir sans passer par tous nos
     // gestionnaires). L'ancienne bannière persistante est désormais un no-op et n'a plus
     // besoin de son propre timer périodique.
-    setInterval(() => { renderReconnectButton(); renderPlayConnectionIndicator(); if (document.body.classList.contains('on-game-screen')) renderPlaySaveIndicator(); }, 1000);
+    setInterval(() => { renderReconnectButton(); renderPlayConnectionIndicator(); if (document.body.classList.contains('on-game-screen')) { renderPlaySaveIndicator(); renderReconnectionBanner(); } }, 1000);
 
     const params = new URLSearchParams(window.location.search);
     // Compatibilité avec les liens sécurisés des builds précédents : si un ancien
