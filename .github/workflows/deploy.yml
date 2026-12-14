@@ -131,6 +131,19 @@ jobs:
             --exclude='bidding-engine.js' \
             ./ _site/
 
+      - name: Intégrer PeerJS 1.5.4 dans l’artefact (distribution npm)
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP="$(mktemp -d)"
+          npm pack peerjs@1.5.4 --ignore-scripts --pack-destination "$TMP"
+          mkdir -p _site/vendor
+          tar -xOf "$TMP/peerjs-1.5.4.tgz" package/dist/peerjs.min.js > _site/vendor/peerjs.min.js
+          tar -xOf "$TMP/peerjs-1.5.4.tgz" package/LICENSE > _site/vendor/peerjs-LICENSE.txt
+          test -s _site/vendor/peerjs.min.js
+          node --check _site/vendor/peerjs.min.js
+          rm -rf "$TMP"
+
       - name: Gate — artefact GitHub Pages
         run: node tests/deploy-artifact-gate.js _site
 
