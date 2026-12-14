@@ -46,6 +46,9 @@ jobs:
       - name: Gate — audit lot 4 (incidents)
         run: node tests/audit-lot4-gate.js
 
+      - name: Gate — audit A10 (TURN)
+        run: node tests/audit-a10-turn-gate.js
+
       - name: Gate — délais réseau PLAY
         run: node tests/network-guard-gate.js
 
