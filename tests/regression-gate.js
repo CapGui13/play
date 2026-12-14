@@ -632,16 +632,23 @@ assert(r140Cell.includes('scheduleContractChanceDisplayRefresh(deal, milestone)'
 
 // Avatar spécial : correspondance exacte du pseudo, insensible à la casse.
 const wolfAvatarContext = {
+    myRole: 'host', myParticipantId: 'wolf',
     participants: [{id:'wolf',name:'whitewolf'},{id:'mixed',name:' WhiteWolf '},{id:'other',name:'whitewolf2'},{id:'normal',name:'Alice'},{id:'empty',name:''}],
     avatarColorForId: () => '#123456',
     avatarTextColorFor: () => '#ffffff',
     escapeHtml: s => s
 };
-const wolfAvatar = vm.runInNewContext(extractFunction(app, 'avatarInitial') + '\n' + extractFunction(app, 'avatarHtml') + '\navatarHtml', wolfAvatarContext);
+const wolfAvatar = vm.runInNewContext(extractFunction(app, 'avatarInitial') + '\n' + extractFunction(app, 'isWolfAvatarName') + '\n' + extractFunction(app, 'avatarHtml') + '\navatarHtml', wolfAvatarContext);
 for (const [id, symbol] of [['wolf','🐺'],['mixed','🐺'],['other','W'],['normal','A'],['empty','?']]) {
     assert(wolfAvatar(id).endsWith('>' + symbol + '</span>'), 'Avatar inattendu : ' + id);
 }
 assert(wolfAvatar('unknown') === '', 'Avatar absent : régression');
+assert(wolfAvatar('wolf') === '<span class="mini-avatar mini-avatar-wolf">🐺</span>', 'Le loup doit avoir un fond neutre sans style inline');
+assert(wolfAvatar('normal').includes('background:#123456'), 'Couleur normale perdue');
+const wolfInteractive = vm.runInNewContext(extractFunction(app, 'interactiveAvatarHtml') + '\ninteractiveAvatarHtml', wolfAvatarContext);
+assert(!wolfInteractive('wolf').includes('randomize-avatar'), 'Le loup ne doit pas changer de couleur');
+assert(wolfInteractive('normal').includes('randomize-avatar'), 'Couleur des autres joueurs non modifiable');
+vm.runInNewContext(extractFunction(app, 'uiRandomizeAvatarColor') + '\nuiRandomizeAvatarColor', wolfAvatarContext)({stopPropagation(){}}, 'wolf');
 wolfAvatarContext.participants[0].name='Bob';
 assert(wolfAvatar('wolf').endsWith('>B</span>'), 'Avatar loup conservé après renommage');
 
