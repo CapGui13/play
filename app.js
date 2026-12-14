@@ -1212,6 +1212,59 @@ let useFrenchRanks = loadBoolPref('bridgeBidFrenchRanks', false); // R/D/V/X au 
 let showHcp = loadBoolPref('bridgeBidShowHcp', false);            // affiche le compte de points d'honneur par main
 let showKr = loadBoolPref('bridgeBidShowKr', false);              // affiche l'évaluation Kaplan-Rubens par main
 let showHandStrip = loadBoolPref('bridgeBidShowHandStrip', false);      // main du joueur sur une seule ligne (♠… ♥… ♦… ♣…)
+const PLAY_TURN_CLOCK_PREF = 'bridgeBidShowTurnClock';
+let playTurnClockEnabled = loadBoolPref(PLAY_TURN_CLOCK_PREF, false);
+let playTurnClockKey = null;
+let playTurnClockStartedAt = 0;
+
+// Le protocole ne transporte pas d'horodatage par annonce : ce temps est local,
+// mesuré depuis la première observation de ce tour, jamais depuis la dernière requête réseau.
+function syncPlayTurnClock() {
+    const active = document.body.classList.contains('on-game-screen') &&
+        deals && deals[boardIndex] && !isAuctionOver(auctionHistory);
+    if (!active) {
+        playTurnClockKey = null;
+        playTurnClockStartedAt = 0;
+    } else {
+        const deal = currentDeal();
+        const key = JSON.stringify([currentRoomCode, boardIndex, deal.board, deal.dealer,
+            auctionHistory.map(entry => [entry.seat, entry.call])]);
+        if (key !== playTurnClockKey) {
+            playTurnClockKey = key;
+            playTurnClockStartedAt = Date.now();
+        }
+    }
+    const header = document.getElementById('auctionLedgerHeader');
+    if (!header) return;
+    let clock = header.querySelector('.play-turn-clock');
+    const cell = active && playTurnClockEnabled ? header.querySelector('th.turn-col') : null;
+    if (clock && clock.parentElement !== cell) {
+        clock.remove();
+        clock = null;
+    }
+    if (!cell) return;
+    if (!clock) {
+        clock = document.createElement('span');
+        clock.className = 'play-turn-clock';
+        clock.title = 'Temps écoulé depuis l’apparition du tour sur cet appareil';
+        cell.insertBefore(clock, cell.querySelector('.vuln-bar'));
+    }
+    const seconds = Math.max(0, Math.floor((Date.now() - playTurnClockStartedAt) / 1000));
+    const label = seconds < 60 ? seconds + ' s' : Math.floor(seconds / 60) + ' min ' + String(seconds % 60).padStart(2, '0') + ' s';
+    if (clock.textContent !== label) clock.textContent = label;
+}
+function renderPlayTurnClockOption() {
+    const button = document.getElementById('playTurnClockBtn');
+    if (!button) return;
+    button.classList.toggle('is-active', playTurnClockEnabled);
+    button.setAttribute('aria-pressed', String(playTurnClockEnabled));
+}
+function uiTogglePlayTurnClock() {
+    playTurnClockEnabled = !playTurnClockEnabled;
+    saveBoolPref(PLAY_TURN_CLOCK_PREF, playTurnClockEnabled);
+    renderPlayTurnClockOption();
+    syncPlayTurnClock();
+}
 let showLedgerNames = loadBoolPref('bridgeBidShowLedgerNames', false); // noms des joueurs au lieu de N/E/S/O dans le tableau d'enchères
 // (Hôte uniquement) Voir les 4 mains à tout moment pendant la partie, même en pleine
 // enchère — voir uiToggleHostSeeAllHands. Jamais envoyé aux autres joueurs.
@@ -1700,6 +1753,7 @@ function initPlayWakeLock() {
 }
 
 function renderHandDisplayOptionButtons() {
+    renderPlayTurnClockOption();
     if (typeof renderPlayWakeLockOption === 'function') renderPlayWakeLockOption();
     const frBtn = document.getElementById('frenchRanksToggleBtn');
     if (frBtn) {
@@ -6448,6 +6502,7 @@ function showScreen(id) {
     // Écrans jeu/salon : classes dédiées pour permettre les ajustements de géométrie
     // propres à chaque vue (notamment l'écart supérieur mobile), sans toucher à l'accueil.
     document.body.classList.toggle('on-game-screen', id === 'screen-game');
+    if (id !== 'screen-game') syncPlayTurnClock();
     document.body.classList.toggle('on-lobby-screen', id === 'screen-lobby');
     if (typeof syncPlayWakeLock === 'function') syncPlayWakeLock();
 
@@ -13573,6 +13628,7 @@ function renderAuctionLedger() {
     // Une annonce qui reste dans la même rangée ne change pas la géométrie : aucune
     // correction. La compensation n'intervient qu'à la création/suppression réelle d'une
     // rangée (séquence longue, undo, reset...).
+    syncPlayTurnClock();
     if (body.children.length !== previousRowCount) {
         scheduleMobileLedgerViewportRestore(mobileLedgerAnchor);
     }
@@ -18615,7 +18671,7 @@ window.addEventListener('DOMContentLoaded', () => {
     // bon moment (une reconnexion ICE peut notamment se rétablir sans passer par tous nos
     // gestionnaires). L'ancienne bannière persistante est désormais un no-op et n'a plus
     // besoin de son propre timer périodique.
-    setInterval(() => { renderReconnectButton(); renderPlayConnectionIndicator(); if (document.body.classList.contains('on-game-screen')) { renderPlaySaveIndicator(); renderReconnectionBanner(); } }, 1000);
+    setInterval(() => { renderReconnectButton(); renderPlayConnectionIndicator(); if (document.body.classList.contains('on-game-screen')) { renderPlaySaveIndicator(); renderReconnectionBanner(); if (playTurnClockEnabled) syncPlayTurnClock(); } }, 1000);
 
     const params = new URLSearchParams(window.location.search);
     // Compatibilité avec les liens sécurisés des builds précédents : si un ancien
