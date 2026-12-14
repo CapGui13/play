@@ -299,6 +299,7 @@ async function ensureFreshIceConfig(roomCode, force = false) {
             // statiques de compatibilité, tout en retentant le broker lors de la prochaine
             // création/reconnexion complète.
             const reason = controller.signal.aborted ? 'timeout' : ((err && err.message) || String(err));
+            if (typeof reportPlayIncident === 'function') reportPlayIncident('turn','fallback');
             peerPerf('turn-credential-fallback-legacy', { roomCode: normalizedRoom, reason });
             if (typeof console !== 'undefined' && console.warn) {
                 console.warn('[peer] TURN temporaire indisponible, fallback TURN historique activé :', reason);
