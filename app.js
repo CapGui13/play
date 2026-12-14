@@ -6435,7 +6435,8 @@ function avatarHtml(participantId) {
     const p = participants.find(x => x.id === participantId);
     if (!p) return '';
     const bg = avatarColorForId(p.id);
-    return `<span class="mini-avatar" style="background:${bg};color:${avatarTextColorFor(bg)}">${escapeHtml(avatarInitial(p.name))}</span>`;
+    const symbol = (p.name || '').trim().toLowerCase() === 'whitewolf' ? '🐺' : avatarInitial(p.name);
+    return `<span class="mini-avatar" style="background:${bg};color:${avatarTextColorFor(bg)}">${escapeHtml(symbol)}</span>`;
 }
 
 function defaultParticipantName(pid) {
