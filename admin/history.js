@@ -5,6 +5,16 @@ const fmt=new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',dateStyle:'sh
 const dayFmt=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit'});
 const number=new Intl.NumberFormat('fr-FR');
 let rows=[],key='',generation=0,importDone=false,loading=false;
+const REMEMBER_KEY='play.history.adminKey.v1';
+function readRememberedKey() {
+    try { return localStorage.getItem(REMEMBER_KEY)||''; } catch { return ''; }
+}
+function forgetHistoryKey() {
+    try { localStorage.removeItem(REMEMBER_KEY); } catch { /* storage unavailable */ }
+}
+function rememberHistoryKey(value) {
+    try { localStorage.setItem(REMEMBER_KEY,value); return true; } catch { return false; }
+}
 function node(tag,text,cls) {
     const e=document.createElement(tag); if (text!==undefined) e.textContent=String(text); if(cls)e.className=cls; return e;
 }
@@ -81,7 +91,7 @@ async function loadHistory() {
         do {
             const response=await fetch(endpoint+'?offset='+offset,{cache:'no-store',credentials:'omit',headers:{'X-Play-History-Key':key}});
             if(run!==generation)return;
-            if(response.status===401)throw new Error('Clé administrateur incorrecte.');
+            if(response.status===401){forgetHistoryKey();byId('remember-history').checked=false;throw new Error('Clé administrateur incorrecte.');}
             if(response.status===503){const body=await response.json().catch(()=>({}));throw new Error(body.error==='history-key-not-configured'?'La clé PLAY_HISTORY_ADMIN_KEY doit être configurée côté serveur.':'Historique temporairement indisponible.');}
             if(!response.ok)throw new Error('Impossible de charger l’historique.');
             const data=await response.json();
@@ -91,9 +101,16 @@ async function loadHistory() {
         }while(offset!==null);
         if(run!==generation)return;
         rows=[...found.values()];byId('login').hidden=true;byId('dashboard').hidden=false;byId('history-key').value='';render();
+        if(byId('remember-history').checked) {
+            if(!rememberHistoryKey(key)) {
+                byId('remember-history').checked=false;
+                byId('loaded-status').textContent+=' · Mémorisation indisponible sur ce navigateur.';
+            }
+        } else forgetHistoryKey();
     }catch(error){
         if(run!==generation)return;
-        key='';rows=[];byId('dashboard').hidden=true;byId('login').hidden=false;byId('login-status').textContent=error.message;
+        key='';rows=[];byId('dashboard').hidden=true;byId('login').hidden=false;byId('history-key').value='';byId('login-status').textContent=error.message;
+        for(const id of ['history-rows','player-rows','metrics','chart'])byId(id).replaceChildren();
     }finally{
         if(run===generation){loading=false;byId('refresh-history').disabled=false;byId('unlock').disabled=false;}
     }
@@ -119,7 +136,9 @@ async function bootstrap() {
 }
 byId('history-login').addEventListener('submit',e=>{e.preventDefault();key=byId('history-key').value;loadHistory();});
 byId('refresh-history').addEventListener('click',loadHistory);
+byId('remember-history').addEventListener('change',()=>{if(!byId('remember-history').checked)forgetHistoryKey();});
 byId('logout').addEventListener('click',()=>{
+    forgetHistoryKey();byId('remember-history').checked=false;
     generation++;loading=false;key='';rows=[];byId('dashboard').hidden=true;byId('login').hidden=false;
     byId('history-key').value='';byId('login-status').textContent='Historique verrouillé.';
     byId('unlock').disabled=false;byId('refresh-history').disabled=false;
@@ -138,4 +157,10 @@ byId('export').addEventListener('click',()=>{
     const blob=new Blob(['\ufeff'+[header,...values].map(line=>line.map(csv).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'});
     const url=URL.createObjectURL(blob),a=node('a');a.href=url;a.download='PLAY-historique-'+day(Date.now())+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
+const rememberedKey=readRememberedKey();
+if(rememberedKey) {
+    byId('remember-history').checked=true;
+    key=rememberedKey;
+    loadHistory();
+}
 bootstrap();
