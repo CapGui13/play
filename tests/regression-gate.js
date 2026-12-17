@@ -682,7 +682,7 @@ wolfLedgerContext.participants[0].name='Bob';
 assert(wolfLedgerLabel('N')==='Bob','Suffixe loup après renommage');
 
 const fixedSeatLabel = vm.runInNewContext(
-    extractFunction(app,'isWolfAvatarName')+'\n'+extractFunction(app,'isShashiAvatarName')+'\n'+extractFunction(app,'ledgerSeatLabelHtml')+'\nledgerSeatLabelHtml',
+    extractFunction(app,'isWolfAvatarName')+'\n'+extractFunction(app,'isShashiAvatarName')+'\n'+extractFunction(app,'robotAvatarHtml')+'\n'+extractFunction(app,'ledgerSeatLabelHtml')+'\nledgerSeatLabelHtml',
     {escapeHtml: s=>s}
 );
 assert(fixedSeatLabel('Shashi').includes('shashi-avatar.svg'), 'Shashi sans SVG dans le libellé de siège');
