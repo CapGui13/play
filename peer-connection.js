@@ -105,7 +105,10 @@ function loadExternalPeerScript(url, attempt) {
 }
 
 async function ensurePeerJsReady() {
-    if (typeof Peer !== 'undefined') return Peer;
+    if (typeof Peer !== 'undefined') {
+        peerPerf('peerjs-load-ready', { source: 'already-loaded' });
+        return Peer;
+    }
     if (peerJsLoadPromise) return peerJsLoadPromise;
     peerJsLoadPromise = (async () => {
         peerPerf('peerjs-load-start');
@@ -121,6 +124,7 @@ async function ensurePeerJsReady() {
                 if (typeof recordPlayNetworkEvent === 'function') recordPlayNetworkEvent('peerjs.cdn.' + (PEERJS_SOURCE_NAMES[i]), /timeout/i.test(err?.message || '') ? 'timeout' : 'error');
             }
         }
+        peerPerf('peerjs-load-failed', { reason: String(lastError?.message || lastError || 'unknown') });
         throw lastError || new Error('PeerJS indisponible');
     })().catch(err => {
         peerJsLoadPromise = null; // permet une vraie retentative ultérieure
@@ -286,13 +290,19 @@ async function ensureFreshIceConfig(roomCode, force = false) {
 
     const promise = (async () => {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), TURN_CREDENTIAL_FETCH_TIMEOUT_MS);
+        let timer;
+        const deadline = new Promise((_, reject) => {
+            timer = setTimeout(() => {
+                reject(new Error('TURN timeout'));
+                controller.abort();
+            }, TURN_CREDENTIAL_FETCH_TIMEOUT_MS);
+        });
         try {
             peerPerf('turn-credential-fetch-start', { roomCode: normalizedRoom });
             const url = `${TURN_CREDENTIALS_ENDPOINT}?code=${encodeURIComponent(normalizedRoom)}`;
-            const response = await fetch(url, { method: 'POST', cache: 'no-store', signal: controller.signal });
+            const response = await Promise.race([fetch(url, { method: 'POST', cache: 'no-store', signal: controller.signal }), deadline]);
             if (!response.ok) throw new Error(`TURN HTTP ${response.status}`);
-            const body = await response.json();
+            const body = await Promise.race([response.json(), deadline]);
             const iceServers = normalizeTemporaryIceServers(body && body.iceServers);
             const expiresAt = Number(body && body.expiresAt);
             if (!iceServers.some(row => {
@@ -313,7 +323,7 @@ async function ensureFreshIceConfig(roomCode, force = false) {
             // statiques de compatibilité, tout en retentant le broker lors de la prochaine
             // création/reconnexion complète.
             const reason = controller.signal.aborted ? 'timeout' : ((err && err.message) || String(err));
-            if (typeof reportPlayIncident === 'function') reportPlayIncident('turn','fallback');
+            try { if (typeof reportPlayIncident === 'function') reportPlayIncident('turn','fallback'); } catch (_) { /* diagnostics must not block fallback */ }
             peerPerf('turn-credential-fallback-legacy', { roomCode: normalizedRoom, reason });
             if (typeof console !== 'undefined' && console.warn) {
                 console.warn('[peer] TURN temporaire indisponible, fallback TURN historique activé :', reason);
@@ -815,6 +825,7 @@ class BridgePeerConnection {
             if (generation !== this._roomJoinGeneration) return; // détruit/annulé pendant le await
         } catch (err) {
             if (generation !== this._roomJoinGeneration) return;
+            peerPerf('peer-join-preparation-failed', { reason: String(err?.message || err) });
             this._log('Chargement PeerJS impossible :', err);
             if (this.handlers.onError) this.handlers.onError({
                 type: 'peer-library-load-failed',
