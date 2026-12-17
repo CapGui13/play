@@ -6438,11 +6438,16 @@ function isWolfAvatarName(name) {
     return (name || '').trim().toLowerCase() === 'whitewolf';
 }
 
+function isShashiAvatarName(name) {
+    return (name || '').trim().toLowerCase() === 'shashi';
+}
+
 // HTML de l'avatar pour un participant donné (par son id) ; chaîne vide si personne.
 function avatarHtml(participantId) {
     const p = participants.find(x => x.id === participantId);
     if (!p) return '';
     if (isWolfAvatarName(p.name)) return '<span class="mini-avatar mini-avatar-wolf"><img src="whitewolf-avatar.svg" alt="" style="width:78%;height:78%;object-fit:contain;display:block;margin:auto;"></span>';
+    if (isShashiAvatarName(p.name)) return '<span class="mini-avatar mini-avatar-shashi"><img src="shashi-avatar.svg" alt="" style="width:78%;height:78%;object-fit:contain;display:block;margin:auto;"></span>';
     const bg = avatarColorForId(p.id);
     return `<span class="mini-avatar" style="background:${bg};color:${avatarTextColorFor(bg)}">${escapeHtml(avatarInitial(p.name))}</span>`;
 }
@@ -8644,7 +8649,7 @@ function uiRandomizeAvatarColor(event, participantId) {
     const canChange = myRole === 'host' || participantId === myParticipantId;
     if (!canChange) return;
     const p = participants.find(x => x.id === participantId);
-    if (!p || isWolfAvatarName(p.name)) return;
+    if (!p || isWolfAvatarName(p.name) || isShashiAvatarName(p.name)) return;
     const current = avatarColorForId(participantId);
     const choices = AVATAR_COLOR_PALETTE.filter(c => c !== current);
     p.avatarColor = choices[Math.floor(Math.random() * choices.length)];
@@ -8692,7 +8697,7 @@ function uiRandomizeAvatarColor(event, participantId) {
 // PARTIE (avant, ce n'était possible que dans le salon, avant le lancement).
 function interactiveAvatarHtml(participantId) {
     const p = participants.find(x => x.id === participantId);
-    const canChangeColor = !!p && !isWolfAvatarName(p.name) && (myRole === 'host' || participantId === myParticipantId);
+    const canChangeColor = !!p && !isWolfAvatarName(p.name) && !isShashiAvatarName(p.name) && (myRole === 'host' || participantId === myParticipantId);
     const html = avatarHtml(participantId);
     return canChangeColor
         ? `<span class="avatar-color-trigger" data-ui-click="randomize-avatar" data-participant-id="${escapeHtml(participantId)}" title="Changer de couleur">${html}</span>`
@@ -13567,6 +13572,15 @@ function ledgerSeatLabel(seat) {
     return name || SEAT_FULL_NAME[seat]; // quelqu'un est bien assigné ici, pas un bot : jamais "Bot" dans ce cas
 }
 
+// Dessins fixes indépendants des emoji système, dans les libellés de sièges.
+function ledgerSeatLabelHtml(seatLabel) {
+    const wolfName = seatLabel.replace(/ 🐺$/, '');
+    const asset = isWolfAvatarName(wolfName) ? 'whitewolf-avatar.svg' : isShashiAvatarName(seatLabel) ? 'shashi-avatar.svg' : '';
+    if (!asset) return escapeHtml(seatLabel);
+    const name = isWolfAvatarName(wolfName) ? wolfName : seatLabel;
+    return escapeHtml(name) + ' <img src="' + asset + '" alt="" style="width:1.55em;height:1.55em;object-fit:contain;vertical-align:-0.38em;flex-shrink:0;">';
+}
+
 // Réduit automatiquement la taille des noms longs dans les zones étroites (cartes des
 // 4 mains et en-têtes du tableau d'enchères). Les seuils sont volontairement simples et
 // locaux à l'affichage : ils n'altèrent jamais le pseudo lui-même.
@@ -13690,7 +13704,7 @@ function renderAuctionLedger() {
         const seatLabel = ledgerSeatLabel(s);
         const nameSizeClass = playerNameLengthClass(seatLabel.replace(/ 🐺$/, ''));
         return `<th class="${classes}"${dropAttrs(s)}>
-            <span class="ledger-seat-label${nameSizeClass ? ' ' + nameSizeClass : ''}">${isWolfAvatarName(seatLabel.replace(/ 🐺$/, '')) ? escapeHtml(seatLabel.replace(/ 🐺$/, '')) + ' <img src="whitewolf-avatar.svg" alt="" style="width:1.55em;height:1.55em;object-fit:contain;vertical-align:-0.38em;flex-shrink:0;">' : escapeHtml(seatLabel)}</span>
+            <span class="ledger-seat-label${nameSizeClass ? ' ' + nameSizeClass : ''}">${ledgerSeatLabelHtml(seatLabel)}</span>
             <span class="vuln-bar ${vulnClass}"></span>
         </th>`;
     }).join('');
@@ -14365,7 +14379,7 @@ function buildAllHandsHtml(deal) {
         return `
             <div class="hand-card hand-${seat} ${vulnClass} ${stateClass}">
                 <div class="hand-card-title">
-                    <span class="hand-card-title-name${nameSizeClass ? ' ' + nameSizeClass : ''}">${seatLabel}</span>
+                    <span class="hand-card-title-name${nameSizeClass ? ' ' + nameSizeClass : ''}">${ledgerSeatLabelHtml(seatLabel)}</span>
                     <span class="hand-card-badges">${hcpBadge}${krBadge}</span>
                 </div>
                 <div class="hand-cards">${lines}</div>

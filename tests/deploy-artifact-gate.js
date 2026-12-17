@@ -21,6 +21,8 @@ assert(fs.existsSync(SITE) && fs.statSync(SITE).isDirectory(),
 const required = [
     'index.html',
     'styles.css',
+    'whitewolf-avatar.svg',
+    'shashi-avatar.svg',
     'app.js',
     'ui-events.js',
     'bidding-rules.js',

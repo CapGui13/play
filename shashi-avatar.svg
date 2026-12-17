@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="32 49 823 823" role="img" aria-label="Shashi">
+  <title>Shashi</title>
+  <defs>
+    <linearGradient id="fur" x1="0" x2="0.15" y1="0" y2="1">
+      <stop stop-color="#ffb053"/><stop offset="1" stop-color="#ff933b"/>
+    </linearGradient>
+    <linearGradient id="ear" x1="0" y1="0" x2="0.2" y2="1">
+      <stop stop-color="#ffb8d5"/><stop offset="1" stop-color="#f8a6ca"/>
+    </linearGradient>
+    <linearGradient id="cream" x1="0" x2="0" y1="0" y2="1">
+      <stop stop-color="#fff5e3"/><stop offset="1" stop-color="#fff0d9"/>
+    </linearGradient>
+    <linearGradient id="stripes" x1="0" x2="0" y1="0" y2="1">
+      <stop stop-color="#c05c20"/><stop offset="1" stop-color="#cc6727"/>
+    </linearGradient>
+    <clipPath id="head">
+      <path d="M66 565 Q93 558 106 544 C91 482 112 420 150 377 C184 315 244 264 304 238 C373 197 514 196 582 238 C641 265 702 315 738 381 C776 424 795 483 781 544 Q795 559 820 565 Q812 595 789 606 L810 619 Q790 656 754 654 Q773 665 783 672 C727 751 602 794 443 798 C284 794 157 751 101 672 Q112 664 132 654 Q97 656 76 619 L98 606 Q73 595 66 565Z"/>
+    </clipPath>
+  </defs>
+  <!-- Rounded ears and darker outer silhouette -->
+  <g stroke="#191311" stroke-width="23" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M131 413 C103 359 95 290 107 224 C117 167 133 127 163 126 C225 122 293 171 345 224 L302 283Z" fill="url(#fur)"/>
+    <path d="M756 413 C784 359 792 290 780 224 C770 167 754 127 724 126 C662 122 594 171 542 224 L585 283Z" fill="url(#fur)"/>
+  </g>
+  <g fill="url(#ear)" stroke="#d97935" stroke-width="7" stroke-linejoin="round">
+    <path d="M169 359 C151 315 151 228 173 198 C189 176 243 211 289 255 C241 276 201 317 169 359Z"/>
+    <path d="M718 359 C736 315 736 228 714 198 C698 176 644 211 598 255 C646 276 686 317 718 359Z"/>
+  </g>
+  <path d="M135 178 C151 127 187 141 212 150 Q268 171 315 216" fill="none" stroke="#ffd28a" stroke-width="12" stroke-linecap="round" opacity=".58"/>
+  <path d="M752 178 C736 127 700 141 675 150 Q619 171 572 216" fill="none" stroke="#ffd28a" stroke-width="12" stroke-linecap="round" opacity=".58"/>
+  <g clip-path="url(#head)">
+    <path fill="url(#fur)" d="M40 190H846V820H40z"/>
+    <!-- Tabby markings -->
+    <g fill="url(#stripes)">
+      <path d="M321 222 L379 211 Q380 265 378 301 C377 344 348 330 337 286Z"/>
+      <path d="M407 208 L480 208 C475 276 472 366 444 368 C417 365 411 278 407 208Z"/>
+      <path d="M509 211 L565 222 L550 286 C539 330 510 344 509 301Z"/>
+      <path d="M104 468 C131 457 182 461 187 478 C189 493 143 494 109 510Z"/>
+      <path d="M783 468 C756 457 705 461 700 478 C698 493 744 494 778 510Z"/>
+      <path d="M103 544 C134 528 184 539 185 553 C186 566 122 576 83 592Z"/>
+      <path d="M784 544 C753 528 703 539 702 553 C701 566 765 576 804 592Z"/>
+    </g>
+    <!-- Soft cream muzzle and chin -->
+    <path d="M98 670 L143 644 C202 677 283 678 337 644 C378 618 382 566 405 537 C425 511 462 511 482 537 C505 566 509 618 550 644 C604 678 685 677 744 644 L789 670 L790 811 H97Z" fill="#eacdaf"/>
+    <path d="M108 655 L143 644 C202 677 283 678 337 644 C378 618 382 566 405 537 C425 511 462 511 482 537 C505 566 509 618 550 644 C604 678 685 677 744 644 L779 655 C718 729 596 770 443 770 C291 770 169 729 108 655Z" fill="url(#cream)"/>
+  </g>
+  <!-- Smooth cheek silhouette -->
+  <path d="M151 378 C122 418 93 481 106 544 Q93 558 66 565 Q73 595 98 606 Q91 615 76 619 Q97 656 132 654 Q112 664 101 672 C157 751 284 794 443 798 C602 794 727 751 783 672 Q773 665 754 654 Q790 656 810 619 L789 606 Q812 595 820 565 Q795 559 781 544 C794 481 765 418 738 378 M304 238 C373 197 514 196 582 238" fill="none" stroke="#191311" stroke-width="23" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="none" stroke="#191311" stroke-linecap="round">
+    <path d="M220 412 Q248 362 296 356 M591 356 Q639 362 665 412" stroke-width="14"/>
+  </g>
+  <!-- Crescent eyes -->
+  <g fill="#191311">
+    <path d="M200 560 C196 509 236 463 285 462 C340 459 378 512 370 574 C369 587 366 594 358 594 C351 594 350 587 350 576 C346 531 321 493 286 493 C251 492 222 525 217 565 C215 578 209 580 204 575 Q200 572 200 560Z"/>
+    <path d="M687 560 C691 509 651 463 602 462 C547 459 509 512 517 574 C518 587 521 594 529 594 C536 594 537 587 537 576 C541 531 566 493 601 493 C636 492 665 525 670 565 C672 578 678 580 683 575 Q687 572 687 560Z"/>
+  </g>
+  <!-- Pink nose, delighted open mouth and tongue -->
+  <g stroke="#191311" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M420 579 Q444 570 467 579 C475 582 451 610 444 611 C437 610 413 582 420 579Z" fill="#f795ba" stroke-width="10"/>
+    <path d="M395 653 Q421 660 444 633 Q466 660 493 653 C488 701 468 741 444 742 C420 741 400 707 395 653Z" fill="#b53f72" stroke-width="12"/>
+    <path d="M408 693 Q443 662 480 693 C472 716 460 736 444 736 C428 736 416 718 408 693Z" fill="#f994bb" stroke="none"/>
+    <path d="M380 644 Q404 665 444 633 Q482 665 508 644" fill="none" stroke-width="13"/>
+  </g>
+</svg>

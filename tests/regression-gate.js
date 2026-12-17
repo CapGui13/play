@@ -633,22 +633,31 @@ assert(r140Cell.includes('scheduleContractChanceDisplayRefresh(deal, milestone)'
 // Avatar spécial : correspondance exacte du pseudo, insensible à la casse.
 const wolfAvatarContext = {
     myRole: 'host', myParticipantId: 'wolf',
-    participants: [{id:'wolf',name:'whitewolf'},{id:'mixed',name:' WhiteWolf '},{id:'other',name:'whitewolf2'},{id:'normal',name:'Alice'},{id:'empty',name:''}],
+    participants: [{id:'wolf',name:'whitewolf'},{id:'mixed',name:' WhiteWolf '},{id:'other',name:'whitewolf2'},{id:'normal',name:'Alice'},{id:'empty',name:''},{id:'shashi',name:'Shashi'},{id:'catMixed',name:' sHaShI '},{id:'catOther',name:'Shashi2'}],
     avatarColorForId: () => '#123456',
     avatarTextColorFor: () => '#ffffff',
     escapeHtml: s => s
 };
-const wolfAvatar = vm.runInNewContext(extractFunction(app, 'avatarInitial') + '\n' + extractFunction(app, 'isWolfAvatarName') + '\n' + extractFunction(app, 'avatarHtml') + '\navatarHtml', wolfAvatarContext);
+const wolfAvatar = vm.runInNewContext(extractFunction(app, 'avatarInitial') + '\n' + extractFunction(app, 'isWolfAvatarName') + '\n' + extractFunction(app, 'isShashiAvatarName') + '\n' + extractFunction(app, 'avatarHtml') + '\navatarHtml', wolfAvatarContext);
 for (const [id, symbol] of [['wolf','<img src="whitewolf-avatar.svg" alt="" style="width:78%;height:78%;object-fit:contain;display:block;margin:auto;">'],['mixed','<img src="whitewolf-avatar.svg" alt="" style="width:78%;height:78%;object-fit:contain;display:block;margin:auto;">'],['other','W'],['normal','A'],['empty','?']]) {
     assert(wolfAvatar(id).endsWith((symbol.startsWith('<img') ? '' : '>') + symbol + '</span>'), 'Avatar inattendu : ' + id);
 }
 assert(wolfAvatar('unknown') === '', 'Avatar absent : régression');
 assert(wolfAvatar('wolf') === '<span class="mini-avatar mini-avatar-wolf"><img src="whitewolf-avatar.svg" alt="" style="width:78%;height:78%;object-fit:contain;display:block;margin:auto;"></span>', 'Le loup doit avoir un fond neutre sans style inline');
 assert(wolfAvatar('normal').includes('background:#123456'), 'Couleur normale perdue');
+const shashiAvatarHtml = '<span class="mini-avatar mini-avatar-shashi"><img src="shashi-avatar.svg" alt="" style="width:78%;height:78%;object-fit:contain;display:block;margin:auto;"></span>';
+assert(wolfAvatar('shashi') === shashiAvatarHtml, 'Avatar Shashi absent');
+assert(wolfAvatar('catMixed') === shashiAvatarHtml, 'Casse/espaces Shashi');
+assert(wolfAvatar('catOther').endsWith('>S</span>'), 'Shashi2 ne doit pas recevoir un avatar spécial');
 const wolfInteractive = vm.runInNewContext(extractFunction(app, 'interactiveAvatarHtml') + '\ninteractiveAvatarHtml', wolfAvatarContext);
 assert(!wolfInteractive('wolf').includes('randomize-avatar'), 'Le loup ne doit pas changer de couleur');
+assert(!wolfInteractive('shashi').includes('randomize-avatar'), 'Shashi ne doit pas changer de couleur');
+assert(wolfInteractive('catOther').includes('randomize-avatar'), 'Shashi2 doit conserver le changement de couleur');
 assert(wolfInteractive('normal').includes('randomize-avatar'), 'Couleur des autres joueurs non modifiable');
 vm.runInNewContext(extractFunction(app, 'uiRandomizeAvatarColor') + '\nuiRandomizeAvatarColor', wolfAvatarContext)({stopPropagation(){}}, 'wolf');
+vm.runInNewContext(extractFunction(app, 'uiRandomizeAvatarColor') + '\nuiRandomizeAvatarColor', wolfAvatarContext)({stopPropagation(){}}, 'shashi');
+wolfAvatarContext.participants.find(p=>p.id==='shashi').name='Bob';
+assert(wolfAvatar('shashi').endsWith('>B</span>'), 'Avatar Shashi conservé après renommage');
 wolfAvatarContext.participants[0].name='Bob';
 assert(wolfAvatar('wolf').endsWith('>B</span>'), 'Avatar loup conservé après renommage');
 
@@ -671,5 +680,18 @@ for (const [seat,label] of Object.entries(wolfLedgerContext.SEAT_FULL_NAME)) ass
 wolfLedgerContext.showLedgerNames=true;
 wolfLedgerContext.participants[0].name='Bob';
 assert(wolfLedgerLabel('N')==='Bob','Suffixe loup après renommage');
+
+const fixedSeatLabel = vm.runInNewContext(
+    extractFunction(app,'isWolfAvatarName')+'\n'+extractFunction(app,'isShashiAvatarName')+'\n'+extractFunction(app,'ledgerSeatLabelHtml')+'\nledgerSeatLabelHtml',
+    {escapeHtml: s=>s}
+);
+assert(fixedSeatLabel('Shashi').includes('shashi-avatar.svg'), 'Shashi sans SVG dans le libellé de siège');
+assert(fixedSeatLabel('SHASHI').includes('shashi-avatar.svg'), 'Casse Shashi dans le libellé de siège');
+assert(fixedSeatLabel('Shashi2') === 'Shashi2', 'Correspondance partielle Shashi dans le libellé de siège');
+assert(fixedSeatLabel('WhiteWolf 🐺').includes('whitewolf-avatar.svg'), 'SVG Whitewolf perdu');
+assert(fixedSeatLabel('Nord 🤖') === 'Nord 🤖', 'Libellé robot modifié');
+assert(fixedSeatLabel('Nord') === 'Nord', 'Libellé sans noms modifié');
+assert(extractFunction(app, 'renderAuctionLedger').includes('ledgerSeatLabelHtml(seatLabel)'), 'SVG absent du tableau des enchères');
+assert(extractFunction(app, 'buildAllHandsHtml').includes('ledgerSeatLabelHtml(seatLabel)'), 'SVG absent du diagramme des quatre mains');
 
 console.log('PLAY regression gate PASS');

@@ -1984,7 +1984,8 @@ button.kibitz-chip {
 }
 
 .mini-avatar-robot,
-.mini-avatar-wolf {
+.mini-avatar-wolf,
+.mini-avatar-shashi {
     background: rgba(246, 241, 227, 0.1) !important;
     background: color-mix(in srgb, var(--text) 10%, transparent) !important;
     font-size: 0.75rem;
