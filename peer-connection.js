@@ -130,7 +130,7 @@ async function ensurePeerJsReady() {
 }
 
 // Précharge uniquement la bibliothèque, sans ouvrir de connexion ni réserver de salle.
-if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && typeof document !== 'undefined') {
     window.addEventListener('load', () => {
         setTimeout(() => {
             if (document.visibilityState === 'visible' && navigator.onLine !== false) {
