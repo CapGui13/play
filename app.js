@@ -6438,7 +6438,7 @@ function isWolfAvatarName(name) {
 function avatarHtml(participantId) {
     const p = participants.find(x => x.id === participantId);
     if (!p) return '';
-    if (isWolfAvatarName(p.name)) return '<span class="mini-avatar mini-avatar-wolf">🐺</span>';
+    if (isWolfAvatarName(p.name)) return '<span class="mini-avatar mini-avatar-wolf"><img src="whitewolf-avatar.svg" alt="" style="width:100%;height:100%;object-fit:contain;display:block;"></span>';
     const bg = avatarColorForId(p.id);
     return `<span class="mini-avatar" style="background:${bg};color:${avatarTextColorFor(bg)}">${escapeHtml(avatarInitial(p.name))}</span>`;
 }
