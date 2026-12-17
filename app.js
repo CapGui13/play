@@ -13574,7 +13574,7 @@ function ledgerSeatLabel(seat) {
 
 // Dessins fixes indépendants des emoji système, dans les libellés de sièges.
 function robotAvatarHtml() {
-    return '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="flex:none;vertical-align:middle"><path d="M12 5V2" stroke="#aab5bf" stroke-width="2"/><circle cx="12" cy="2" r="1.5" fill="#e9b65a"/><rect x="3" y="6" width="18" height="15" rx="5" fill="#aab5bf" stroke="#303b43" stroke-width="1.5"/><rect x="6" y="9" width="12" height="7" rx="2" fill="#303b43"/><circle cx="9" cy="12" r="1.5" fill="#e9f4f5"/><circle cx="15" cy="12" r="1.5" fill="#e9f4f5"/><path d="M9 18h6" stroke="#303b43" stroke-width="1.5" stroke-linecap="round"/></svg>';
+    return '<span style="font-size:18px;line-height:18px;width:18px;height:18px;flex:none;display:inline-flex;align-items:center;justify-content:center;">🤖</span>';
 }
 
 function ledgerSeatLabelHtml(seatLabel) {
