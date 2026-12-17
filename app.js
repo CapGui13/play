@@ -1238,22 +1238,26 @@ function syncPlayTurnClock() {
     }
     const header = document.getElementById('auctionLedgerHeader');
     if (!header) return;
-    let clock = header.querySelector('.play-turn-clock');
-    const cell = active && playTurnClockEnabled ? header.querySelector('th.turn-col') : null;
-    if (clock && clock.parentElement !== cell) {
-        clock.remove();
-        clock = null;
-    }
-    if (!cell) return;
-    if (!clock) {
-        clock = document.createElement('span');
-        clock.className = 'play-turn-clock';
-        clock.title = 'Temps écoulé depuis l’apparition du tour sur cet appareil';
-        cell.insertBefore(clock, cell.querySelector('.vuln-bar'));
-    }
     const seconds = Math.max(0, Math.floor((Date.now() - playTurnClockStartedAt) / 1000));
     const label = seconds < 60 ? seconds + ' s' : Math.floor(seconds / 60) + ' min ' + String(seconds % 60).padStart(2, '0') + ' s';
-    if (clock.textContent !== label) clock.textContent = label;
+    header.querySelectorAll('th').forEach(cell => {
+        let clock = cell.querySelector('.play-turn-clock');
+        if (!playTurnClockEnabled) {
+            if (clock) clock.remove();
+            return;
+        }
+        if (!clock) {
+            clock = document.createElement('span');
+            clock.className = 'play-turn-clock';
+            cell.insertBefore(clock, cell.querySelector('.vuln-bar'));
+        }
+        const running = active && cell.classList.contains('turn-col');
+        const value = running ? label : '\u00a0';
+        if (clock.textContent !== value) clock.textContent = value;
+        clock.style.visibility = running ? 'visible' : 'hidden';
+        clock.setAttribute('aria-hidden', String(!running));
+        clock.title = running ? 'Temps écoulé depuis l’apparition du tour sur cet appareil' : '';
+    });
 }
 function renderPlayTurnClockOption() {
     const button = document.getElementById('playTurnClockBtn');
@@ -13686,7 +13690,7 @@ function renderAuctionLedger() {
         const seatLabel = ledgerSeatLabel(s);
         const nameSizeClass = playerNameLengthClass(seatLabel);
         return `<th class="${classes}"${dropAttrs(s)}>
-            <span class="ledger-seat-label${nameSizeClass ? ' ' + nameSizeClass : ''}">${escapeHtml(seatLabel)}</span>
+            <span class="ledger-seat-label${nameSizeClass ? ' ' + nameSizeClass : ''}">${isWolfAvatarName(seatLabel.replace(/ 🐺$/, '')) ? escapeHtml(seatLabel.replace(/ 🐺$/, '')) + ' <img src="whitewolf-avatar.svg" alt="" style="width:1em;height:1em;object-fit:contain;vertical-align:-0.15em;">' : escapeHtml(seatLabel)}</span>
             <span class="vuln-bar ${vulnClass}"></span>
         </th>`;
     }).join('');
