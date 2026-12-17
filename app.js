@@ -13690,7 +13690,7 @@ function renderAuctionLedger() {
         const seatLabel = ledgerSeatLabel(s);
         const nameSizeClass = playerNameLengthClass(seatLabel.replace(/ 🐺$/, ''));
         return `<th class="${classes}"${dropAttrs(s)}>
-            <span class="ledger-seat-label${nameSizeClass ? ' ' + nameSizeClass : ''}">${isWolfAvatarName(seatLabel.replace(/ 🐺$/, '')) ? escapeHtml(seatLabel.replace(/ 🐺$/, '')) + ' <img src="whitewolf-avatar.svg" alt="" style="width:1.2em;height:1.2em;object-fit:contain;vertical-align:-0.23em;">' : escapeHtml(seatLabel)}</span>
+            <span class="ledger-seat-label${nameSizeClass ? ' ' + nameSizeClass : ''}">${isWolfAvatarName(seatLabel.replace(/ 🐺$/, '')) ? escapeHtml(seatLabel.replace(/ 🐺$/, '')) + ' <img src="whitewolf-avatar.svg" alt="" style="width:1.55em;height:1.55em;object-fit:contain;vertical-align:-0.38em;flex-shrink:0;">' : escapeHtml(seatLabel)}</span>
             <span class="vuln-bar ${vulnClass}"></span>
         </th>`;
     }).join('');
