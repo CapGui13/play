@@ -8886,7 +8886,7 @@ function buildSeatBoxesHtml(assignmentObj, onSelect, { enableDrag = false, withF
                 ? `${avatarHtml(assignedId)}<span class="kibitz-chip-name">${escapeHtml(occupantP.name)}</span>`
                 : isPending
                     ? `<span class="mini-avatar mini-avatar-pending">⏳</span><span class="kibitz-chip-name">En attente…</span>`
-                    : `<span class="mini-avatar mini-avatar-robot">🤖</span><span class="kibitz-chip-name">Robot</span>`;
+                    : `<span class="mini-avatar mini-avatar-robot"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="flex:none;vertical-align:middle"><path d="M12 5V2" stroke="#aab5bf" stroke-width="2"/><circle cx="12" cy="2" r="1.5" fill="#e9b65a"/><rect x="3" y="6" width="18" height="15" rx="5" fill="#aab5bf" stroke="#303b43" stroke-width="1.5"/><rect x="6" y="9" width="12" height="7" rx="2" fill="#303b43"/><circle cx="9" cy="12" r="1.5" fill="#e9f4f5"/><circle cx="15" cy="12" r="1.5" fill="#e9f4f5"/><path d="M9 18h6" stroke="#303b43" stroke-width="1.5" stroke-linecap="round"/></svg></span><span class="kibitz-chip-name">Robot</span>`;
 
             const robotOptionClass = assignedId ? '' : ' is-current';
             const pendingOptionClass = isPending ? ' is-current' : '';
@@ -8898,7 +8898,7 @@ function buildSeatBoxesHtml(assignmentObj, onSelect, { enableDrag = false, withF
             ` : '';
             const optionsHtml = [`
                 <div class="seat-dropdown-option${robotOptionClass}" data-seat-select="1" data-ui-seat-handler="${onSelect === 'uiStageSeatAssignment' ? 'stage' : 'assign'}" data-seat="${seat}" data-participant-id="">
-                    <span class="mini-avatar mini-avatar-robot">🤖</span><span>Robot</span>
+                    <span class="mini-avatar mini-avatar-robot"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="flex:none;vertical-align:middle"><path d="M12 5V2" stroke="#aab5bf" stroke-width="2"/><circle cx="12" cy="2" r="1.5" fill="#e9b65a"/><rect x="3" y="6" width="18" height="15" rx="5" fill="#aab5bf" stroke="#303b43" stroke-width="1.5"/><rect x="6" y="9" width="12" height="7" rx="2" fill="#303b43"/><circle cx="9" cy="12" r="1.5" fill="#e9f4f5"/><circle cx="15" cy="12" r="1.5" fill="#e9f4f5"/><path d="M9 18h6" stroke="#303b43" stroke-width="1.5" stroke-linecap="round"/></svg></span><span>Robot</span>
                 </div>
                 ${pendingOptionHtml}
             `].concat(participants.map(p => {
@@ -8930,7 +8930,7 @@ function buildSeatBoxesHtml(assignmentObj, onSelect, { enableDrag = false, withF
             ? `${avatarHtml(assignedId)}<span class="seat-box-name">${name}</span>`
             : isPendingReadOnly
                 ? `<span class="mini-avatar mini-avatar-pending">⏳</span><span class="seat-box-name">${name}</span>`
-                : `<span class="mini-avatar mini-avatar-robot">🤖</span><span class="seat-box-name">${name}</span>`;
+                : `<span class="mini-avatar mini-avatar-robot"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="flex:none;vertical-align:middle"><path d="M12 5V2" stroke="#aab5bf" stroke-width="2"/><circle cx="12" cy="2" r="1.5" fill="#e9b65a"/><rect x="3" y="6" width="18" height="15" rx="5" fill="#aab5bf" stroke="#303b43" stroke-width="1.5"/><rect x="6" y="9" width="12" height="7" rx="2" fill="#303b43"/><circle cx="9" cy="12" r="1.5" fill="#e9f4f5"/><circle cx="15" cy="12" r="1.5" fill="#e9f4f5"/><path d="M9 18h6" stroke="#303b43" stroke-width="1.5" stroke-linecap="round"/></svg></span><span class="seat-box-name">${name}</span>`;
         return `
             <div class="seat-box seat-pos-${seat}${flashClass}">
                 <span class="seat-box-label">${SEAT_FULL_NAME[seat]}</span>
@@ -13574,11 +13574,10 @@ function ledgerSeatLabel(seat) {
 
 // Dessins fixes indépendants des emoji système, dans les libellés de sièges.
 function ledgerSeatLabelHtml(seatLabel) {
-    const wolfName = seatLabel.replace(/ 🐺$/, '');
-    const asset = isWolfAvatarName(wolfName) ? 'whitewolf-avatar.svg' : isShashiAvatarName(seatLabel) ? 'shashi-avatar.svg' : '';
-    if (!asset) return escapeHtml(seatLabel);
-    const name = isWolfAvatarName(wolfName) ? wolfName : seatLabel;
-    return escapeHtml(name) + ' <img src="' + asset + '" alt="" style="width:1.55em;height:1.55em;object-fit:contain;vertical-align:-0.38em;flex-shrink:0;">';
+    const name = seatLabel.replace(/ (?:🐺|🤖)$/, '');
+    const asset = isWolfAvatarName(name) ? 'whitewolf-avatar.svg' : isShashiAvatarName(name) ? 'shashi-avatar.svg' : '';
+    const icon = asset ? '<img src="' + asset + '" alt="" style="width:18px;height:18px;object-fit:contain;flex:none;display:block;">' : seatLabel.endsWith(' 🤖') ? '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="flex:none;vertical-align:middle"><path d="M12 5V2" stroke="#aab5bf" stroke-width="2"/><circle cx="12" cy="2" r="1.5" fill="#e9b65a"/><rect x="3" y="6" width="18" height="15" rx="5" fill="#aab5bf" stroke="#303b43" stroke-width="1.5"/><rect x="6" y="9" width="12" height="7" rx="2" fill="#303b43"/><circle cx="9" cy="12" r="1.5" fill="#e9f4f5"/><circle cx="15" cy="12" r="1.5" fill="#e9f4f5"/><path d="M9 18h6" stroke="#303b43" stroke-width="1.5" stroke-linecap="round"/></svg>' : '';
+    return '<span style="display:inline-flex;align-items:center;justify-content:center;gap:4px;max-width:100%;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">' + escapeHtml(name) + '</span>' + icon + '</span>';
 }
 
 // Réduit automatiquement la taille des noms longs dans les zones étroites (cartes des
@@ -13586,8 +13585,8 @@ function ledgerSeatLabelHtml(seatLabel) {
 // locaux à l'affichage : ils n'altèrent jamais le pseudo lui-même.
 function playerNameLengthClass(label) {
     const len = String(label || '').trim().length;
-    if (len >= 13) return 'name-very-long';
-    if (len >= 9) return 'name-long';
+    if (len >= 20) return 'name-very-long';
+    if (len >= 15) return 'name-long';
     return '';
 }
 
@@ -13702,7 +13701,7 @@ function renderAuctionLedger() {
             seatRelationClass(s)
         ].filter(Boolean).join(' ');
         const seatLabel = ledgerSeatLabel(s);
-        const nameSizeClass = playerNameLengthClass(seatLabel.replace(/ 🐺$/, ''));
+        const nameSizeClass = playerNameLengthClass(seatLabel.replace(/ (?:🐺|🤖)$/, ''));
         return `<th class="${classes}"${dropAttrs(s)}>
             <span class="ledger-seat-label${nameSizeClass ? ' ' + nameSizeClass : ''}">${ledgerSeatLabelHtml(seatLabel)}</span>
             <span class="vuln-bar ${vulnClass}"></span>
@@ -14374,7 +14373,7 @@ function buildAllHandsHtml(deal) {
         const vulnClass = handCardVulnClass(seat, deal.vulnerable);
         const stateClass = showActiveState ? (seat === turnSeat ? 'hand-card-active' : 'hand-card-inactive') : '';
         const seatLabel = ledgerSeatLabel(seat);
-        const nameSizeClass = playerNameLengthClass(seatLabel);
+        const nameSizeClass = playerNameLengthClass(seatLabel.replace(/ (?:🐺|🤖)$/, ''));
 
         return `
             <div class="hand-card hand-${seat} ${vulnClass} ${stateClass}">
