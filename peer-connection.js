@@ -69,7 +69,7 @@ const PEERJS_SCRIPT_URLS = [
     'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js'
 ];
 const PEERJS_SOURCE_NAMES = ['local', 'unpkg', 'cdnjs'];
-const PEERJS_SOURCE_TIMEOUTS = [8000, 12000, 12000];
+const PEERJS_SOURCE_TIMEOUTS = [3500, 6500, 6500];
 let peerJsLoadPromise = null;
 
 function peerPerf(name, detail) {
@@ -87,7 +87,7 @@ function loadExternalPeerScript(url, attempt) {
         script.async = true;
         script.dataset.peerjsLoader = String(attempt);
         let settled = false;
-        const timer = setTimeout(() => finish(false, new Error('PeerJS source timeout')), PEERJS_SOURCE_TIMEOUTS[attempt] || 12000);
+        const timer = setTimeout(() => finish(false, new Error('PeerJS source timeout: ' + url)), PEERJS_SOURCE_TIMEOUTS[attempt] || 12000);
         const finish = (ok, err) => {
             if (settled) return;
             settled = true;
@@ -99,7 +99,7 @@ function loadExternalPeerScript(url, attempt) {
             }
         };
         script.addEventListener('load', () => finish(true), { once: true });
-        script.addEventListener('error', () => finish(false, new Error('PeerJS CDN indisponible')), { once: true });
+        script.addEventListener('error', () => finish(false, new Error('PeerJS source indisponible: ' + url)), { once: true });
         document.head.appendChild(script);
     });
 }
@@ -117,7 +117,7 @@ async function ensurePeerJsReady() {
                 return value;
             } catch (err) {
                 lastError = err;
-                peerPerf('peerjs-load-source-failed', { source: PEERJS_SOURCE_NAMES[i] });
+                peerPerf('peerjs-load-source-failed', { source: PEERJS_SOURCE_NAMES[i], url: PEERJS_SCRIPT_URLS[i], error: String(err?.message || err) });
                 if (typeof recordPlayNetworkEvent === 'function') recordPlayNetworkEvent('peerjs.cdn.' + (PEERJS_SOURCE_NAMES[i]), /timeout/i.test(err?.message || '') ? 'timeout' : 'error');
             }
         }
@@ -127,6 +127,17 @@ async function ensurePeerJsReady() {
         throw err;
     });
     return peerJsLoadPromise;
+}
+
+// Précharge uniquement la bibliothèque, sans ouvrir de connexion ni réserver de salle.
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    window.addEventListener('load', () => {
+        setTimeout(() => {
+            if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+                ensurePeerJsReady().catch(() => {});
+            }
+        }, 500);
+    }, { once: true });
 }
 
 // Voir échange avec Guillaume (session du 23 juillet — "rien ne se passe après
