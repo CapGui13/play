@@ -687,10 +687,10 @@ const fixedSeatLabel = vm.runInNewContext(
 );
 assert(fixedSeatLabel('Shashi').includes('shashi-avatar.svg'), 'Shashi sans SVG dans le libellé de siège');
 assert(fixedSeatLabel('SHASHI').includes('shashi-avatar.svg'), 'Casse Shashi dans le libellé de siège');
-assert(fixedSeatLabel('Shashi2') === 'Shashi2', 'Correspondance partielle Shashi dans le libellé de siège');
+assert(!fixedSeatLabel('Shashi2').includes('shashi-avatar.svg') && fixedSeatLabel('Shashi2').includes('Shashi2'), 'Correspondance partielle Shashi dans le libellé de siège');
 assert(fixedSeatLabel('WhiteWolf 🐺').includes('whitewolf-avatar.svg'), 'SVG Whitewolf perdu');
-assert(fixedSeatLabel('Nord 🤖') === 'Nord 🤖', 'Libellé robot modifié');
-assert(fixedSeatLabel('Nord') === 'Nord', 'Libellé sans noms modifié');
+assert(fixedSeatLabel('Nord 🤖').includes('<svg') && fixedSeatLabel('Nord 🤖').includes('Nord'), 'Libellé robot modifié');
+assert(fixedSeatLabel('Nord').includes('Nord') && !fixedSeatLabel('Nord').includes('<svg') && !fixedSeatLabel('Nord').includes('<img'), 'Libellé sans noms modifié');
 assert(extractFunction(app, 'renderAuctionLedger').includes('ledgerSeatLabelHtml(seatLabel)'), 'SVG absent du tableau des enchères');
 assert(extractFunction(app, 'buildAllHandsHtml').includes('ledgerSeatLabelHtml(seatLabel)'), 'SVG absent du diagramme des quatre mains');
 
