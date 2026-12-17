@@ -639,11 +639,11 @@ const wolfAvatarContext = {
     escapeHtml: s => s
 };
 const wolfAvatar = vm.runInNewContext(extractFunction(app, 'avatarInitial') + '\n' + extractFunction(app, 'isWolfAvatarName') + '\n' + extractFunction(app, 'avatarHtml') + '\navatarHtml', wolfAvatarContext);
-for (const [id, symbol] of [['wolf','🐺'],['mixed','🐺'],['other','W'],['normal','A'],['empty','?']]) {
-    assert(wolfAvatar(id).endsWith('>' + symbol + '</span>'), 'Avatar inattendu : ' + id);
+for (const [id, symbol] of [['wolf','<img src="whitewolf-avatar.svg" alt="" style="width:100%;height:100%;object-fit:contain;display:block;">'],['mixed','<img src="whitewolf-avatar.svg" alt="" style="width:100%;height:100%;object-fit:contain;display:block;">'],['other','W'],['normal','A'],['empty','?']]) {
+    assert(wolfAvatar(id).endsWith((symbol.startsWith('<img') ? '' : '>') + symbol + '</span>'), 'Avatar inattendu : ' + id);
 }
 assert(wolfAvatar('unknown') === '', 'Avatar absent : régression');
-assert(wolfAvatar('wolf') === '<span class="mini-avatar mini-avatar-wolf">🐺</span>', 'Le loup doit avoir un fond neutre sans style inline');
+assert(wolfAvatar('wolf') === '<span class="mini-avatar mini-avatar-wolf"><img src="whitewolf-avatar.svg" alt="" style="width:100%;height:100%;object-fit:contain;display:block;"></span>', 'Le loup doit avoir un fond neutre sans style inline');
 assert(wolfAvatar('normal').includes('background:#123456'), 'Couleur normale perdue');
 const wolfInteractive = vm.runInNewContext(extractFunction(app, 'interactiveAvatarHtml') + '\ninteractiveAvatarHtml', wolfAvatarContext);
 assert(!wolfInteractive('wolf').includes('randomize-avatar'), 'Le loup ne doit pas changer de couleur');
