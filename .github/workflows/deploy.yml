@@ -97,6 +97,9 @@ jobs:
       - name: Gate — moteur BRL
         run: node tests/brl-engine-gate.js
 
+      - name: Gate — forcing naturel au palier de 3 (PONS)
+        run: node tests/pons-public-forcing.cjs
+
       - name: Gate — pool / pré-calcul statistique
         run: node tests/deal-pool-gate.js
 
