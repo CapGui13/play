@@ -3867,6 +3867,22 @@ function contractChanceQueueForDeal(deal, priority = 20) {
             sideState.queued.delete(Number(task.sampleIndex));
             return false;
         });
+        if (populationPlan.planKey !== 'raw') {
+            let pooledAdded = 0;
+            for (const row of contractChanceMatchingPoolRows(deal, side, candidates)) {
+                const sampleIndex = Number(row.sampleIndex);
+                if (sideState.entries.has(sampleIndex)) continue;
+                sideState.entries.set(sampleIndex, { table: row.table, profiles: null, sampleIndex, fixedSide: side });
+                sideState.queued.delete(sampleIndex);
+                pooledAdded++;
+            }
+            if (pooledAdded) {
+                scheduleContractChanceDisplayRefresh(deal, true);
+                if (candidates.every(candidate => sideState.entries.has(Number(candidate.sampleIndex)))) {
+                    setTimeout(() => contractChanceQueueForDeal(deal, 130), 0);
+                }
+            }
+        }
         const taskPriority = contractChanceTaskPriorityForSide(deal, side, requestedCount, priority, true);
         for (const candidate of candidates) {
             const sampleIndex = Number(candidate.sampleIndex);
@@ -4700,9 +4716,61 @@ function contractChancePoolRawEntriesForCell(deal, side, strain, declarer) {
     return out.size ? out : null;
 }
 
-function contractChanceHydratePoolFastPrimary(deal, fastState, target, declarer, planKey) {
-    if (!fastState || !target || planKey !== 'raw') return 0;
+// R146 — une ligne du stock est le DDS d'une redistribution déterministe exacte.
+// Le plan PONS peut sélectionner exactement certains de ces indices (ou revenir au RAW).
+// Réutiliser uniquement les indices du préfixe demandé ; ne jamais ajouter un tirage
+// non sélectionné ni anticiper le palier adaptatif 24/48/72.
+function contractChanceMatchingPoolRows(deal, side, candidates) {
+    const payload = deal && deal.precomputedStatV1;
+    const seed = String(deal && deal.statisticalSeedId || '').trim();
+    const expectedSampling = window.PlayStatisticalPar && window.PlayStatisticalPar.STATISTICAL_PAR_SAMPLING_SEED_VERSION;
+    if (!payload || !seed || !expectedSampling
+        || String(payload.statisticalSeedId || '') !== seed
+        || String(payload.samplingSeedVersion || '') !== String(expectedSampling)
+        || !['NS', 'EW'].includes(side) || !Array.isArray(candidates)) return [];
+    const wanted = new Set(candidates.map(candidate => candidate && candidate.sampleIndex)
+        .filter(index => Number.isInteger(index) && index >= 0 && index < CONTRACT_CHANCE_ADAPTIVE_MAX_TARGET));
+    const rows = payload.sides && Array.isArray(payload.sides[side]) ? payload.sides[side] : [];
+    const matching = new Map();
+    const conflicting = new Set();
+    for (const row of rows) {
+        const sampleIndex = row && row.sampleIndex;
+        if (!wanted.has(sampleIndex) || !contractChanceTableIsValid(row && row.table)) continue;
+        // Une table incomplète/null n'est pas un résultat utilisable.
+        if (['N','S','H','D','C'].some(strain => ['N','E','S','W'].some(seat =>
+            typeof row.table[strain][seat] !== 'number'))) continue;
+        if (conflicting.has(sampleIndex)) continue;
+        const previous = matching.get(sampleIndex);
+        if (previous && ['N','S','H','D','C'].some(strain => ['N','E','S','W'].some(seat =>
+            previous.table[strain][seat] !== row.table[strain][seat]))) {
+            matching.delete(sampleIndex);
+            conflicting.add(sampleIndex);
+            continue;
+        }
+        matching.set(sampleIndex, row);
+    }
+    return Array.from(matching.values());
+}
+
+function contractChanceHydrateMatchingPoolCell(deal, side, strain, declarer, candidates, entries) {
+    if (!(entries instanceof Map) || !['N','S','H','D','C'].includes(strain)
+        || !(side === 'NS' ? ['N','S'] : ['E','W']).includes(declarer)) return 0;
+    let added = 0;
+    for (const row of contractChanceMatchingPoolRows(deal, side, candidates)) {
+        const sampleIndex = Number(row.sampleIndex);
+        if (entries.has(sampleIndex)) continue;
+        entries.set(sampleIndex, row.table[strain][declarer]);
+        added++;
+    }
+    return added;
+}
+
+function contractChanceHydratePoolFastPrimary(deal, fastState, target, declarer, planKey, candidates) {
+    if (!fastState || !target) return 0;
     const targetStrain = target.strain === 'NT' ? 'N' : String(target.strain || '').toUpperCase();
+    if (planKey !== 'raw') return contractChanceHydrateMatchingPoolCell(
+        deal, target.side, targetStrain, declarer, candidates, fastState.entries
+    );
     const source = contractChancePoolRawEntriesForCell(deal, target.side, targetStrain, declarer);
     if (!source) return 0;
     let added = 0;
@@ -4724,7 +4792,8 @@ function contractChanceHydratePoolPrecompute(deal) {
     let added = 0;
 
     // Chemin rapide du PAR principal : le pool brut peut remplacer immédiatement tout
-    // échantillon local pas encore terminé. Un plan PONS conditionné reste strictement local.
+    // échantillon local pas encore terminé. Le plan PONS est hydraté par l'ordonnanceur
+    // après sélection de son préfixe, afin de n'ajouter que les indices réellement utiles.
     const fastState = contractChanceFastPrimaryState(deal, false);
     if (fastState && fastState.target && String(fastState.key || '').endsWith('|raw')) {
         added += contractChanceHydratePoolFastPrimary(
@@ -4752,8 +4821,8 @@ function contractChanceHydratePoolPrecompute(deal) {
     }
 
     // Fallback table complète (sacrifices / cas complexes). Ici les entrées stockent la
-    // table DD entière et non une seule cellule. Ne jamais injecter le brut si PONS a
-    // conditionné la population après l'enchère.
+    // table DD entière et non une seule cellule. En PONS, laisser l'ordonnanceur
+    // sélectionner et hydrater uniquement les indices du plan conditionné.
     const generic = contractChanceDealState(deal, false);
     if (generic && generic.generation === contractChanceGeneration) {
         const auctionFinished = (() => {
@@ -4785,6 +4854,10 @@ function contractChanceHydratePoolPrecompute(deal) {
         // Repasser par l'ordonnanceur normal pour qu'il constate les indices déjà remplis
         // et n'ajoute que les éventuels calculs encore réellement nécessaires.
         setTimeout(() => contractChanceQueueForDeal(deal, 155), 0);
+    } else if (currentDeal() === deal && isAuctionOver(deal.auctionHistory || [])) {
+        // Le stock tardif peut recouvrir uniquement un plan conditionné ;
+        // l'ordonnanceur valide et hydrate son préfixe courant.
+        setTimeout(() => contractChanceQueueForDeal(deal, 155), 0);
     }
     return added;
 }
@@ -4812,13 +4885,11 @@ function contractChanceQueueFastPrimary(deal, allowConditioning) {
         fastState.retryCounts.clear();
         fastState.failures = 0;
     }
-    // V2 du réservoir : les 24 résultats bruts du contrat principal peuvent déjà avoir
-    // été résolus côté serveur. Ils ne sont réutilisables que pour le plan RAW exact ; dès
-    // que PONS conditionne la population après l'enchère, PLAY reprend automatiquement le
-    // chemin local afin de ne jamais mélanger deux populations statistiques différentes.
-    contractChanceHydratePoolFastPrimary(deal, fastState, target, declarer, planKey);
-
+    // R146 — mêmes indices, mêmes cartes, même DDS : réutiliser le préfixe
+    // sélectionné même en PONS, sans injecter de tirages RAW non sélectionnés.
     const wanted = populationPlan.candidates.slice(0, CONTRACT_CHANCE_TARGET);
+    contractChanceHydratePoolFastPrimary(deal, fastState, target, declarer, planKey, wanted);
+
     for (const candidate of wanted) {
         const sampleIndex = Number(candidate.sampleIndex);
         if (!Number.isInteger(sampleIndex) || fastState.entries.has(sampleIndex) || fastState.pending.has(sampleIndex)) continue;
@@ -5041,7 +5112,17 @@ function contractChanceQueueDirectCell(deal, target, goal, priority) {
         if (!refreshed || refreshed === state) return false;
         return contractChanceQueueDirectCell(deal, target, requestedCount, priority);
     }
-    for (const candidate of populationPlan.candidates.slice(0, requestedCount)) {
+    const wanted = populationPlan.candidates.slice(0, requestedCount);
+    const pooledAdded = state.planKey === 'raw' ? 0 : contractChanceHydrateMatchingPoolCell(
+        deal, state.cell.side, state.cell.strain, state.cell.declarer, wanted, state.entries
+    );
+    if (pooledAdded) {
+        scheduleContractChanceDisplayRefresh(deal, true);
+        // Si le stock complète la vague, aucun retour Worker ne réveillera
+        // le raffinement adaptatif. Le réveiller une fois, seulement à cette occasion.
+        if (state.entries.size >= requestedCount) setTimeout(() => contractChanceQueueForDeal(deal, 130), 0);
+    }
+    for (const candidate of wanted) {
         const sampleIndex = Number(candidate.sampleIndex);
         if (!Number.isInteger(sampleIndex) || state.entries.has(sampleIndex) || state.pending.has(sampleIndex)) continue;
         if (Number((state.retryCounts instanceof Map && state.retryCounts.get(sampleIndex)) || 0) > CONTRACT_CHANCE_DDS_RETRY_LIMIT) continue;
