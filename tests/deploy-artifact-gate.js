@@ -42,6 +42,19 @@ const required = [
     'brl/NOTICE.txt',
     'brl/LICENSE-BRL-APACHE-2.0.txt',
 
+    // Creole: option bêta live, ressources statiques vérifiées au build.
+    'creole/v1/play-adapter.mjs',
+    'creole/v1/play-rules.mjs',
+    'creole/v1/creole-worker.mjs',
+    'creole/v1/feature-encoder.mjs',
+    'creole/v1/creole-bids-half-storage.onnx',
+    'creole/v1/LICENSE-Creole',
+    'creole/v1/NOTICE.txt',
+    'creole/v1/node_modules/onnxruntime-web/LICENSE',
+    'creole/v1/node_modules/onnxruntime-web/dist/ort.wasm.min.mjs',
+    'creole/v1/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs',
+    'creole/v1/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm',
+
     // R133 : DDS officiel exécuté localement dans un Web Worker.
     'dds/local-dds-worker.js',
     'dds/dds_web_wasm.js',
@@ -70,6 +83,12 @@ for (const rel of required) {
     assert(fs.statSync(file).isFile(), `R129: ressource runtime invalide: ${rel}`);
     assert(fs.statSync(file).size > 0, `R129: ressource runtime vide: ${rel}`);
 }
+
+// Creole: vérifier les poids exacts audités, sans appel réseau.
+const crypto = require('crypto');
+const creoleModelPath = path.join(SITE, 'creole/v1/creole-bids-half-storage.onnx');
+assert(fs.statSync(creoleModelPath).size === 52747305, 'Modèle Creole tronqué ou inattendu');
+assert(crypto.createHash('sha256').update(fs.readFileSync(creoleModelPath)).digest('hex') === 'e0ce3c26176e4002ecca261c8ea6747a6be81dcc0dc87c8a4a745218624b1b94', 'Empreinte modèle Creole inattendue');
 
 // R133 : le calcul double-mort doit être réellement local. Une régression ne doit ni
 // republier un bundle WASM tronqué, ni réintroduire les anciens endpoints DDS Vercel.

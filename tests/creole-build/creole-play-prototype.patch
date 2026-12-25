@@ -1,0 +1,127 @@
+--- a/app.js
++++ b/app.js
+@@ -1088,11 +1088,12 @@
+ // désactivé dans PLAY : toute ancienne préférence qui le sélectionnait est migrée vers BRL-SL.
+ function normalizeRobotEngine(value) {
+     if (value === 'brl-rl-fsp') return 'brl-sl';
+-    return ['pons', 'brl-sl'].includes(value) ? value : 'pons';
++    return ['pons', 'brl-sl', 'creole'].includes(value) ? value : 'pons';
+ }
+ let robotEngine = normalizeRobotEngine(loadStringPref('bridgeBidRobotEngine', 'pons'));
+ 
+ function robotEngineLabel(engine = robotEngine) {
++    if (engine === 'creole') return 'Creole (bêta)';
+     if (engine === 'brl-sl') return 'BRL-SL';
+     if (engine === 'brl-rl-fsp') return 'BRL-RL-FSP';
+     return 'PONS';
+@@ -1122,13 +1123,47 @@
+     return window.BrlEngine.ensureReady(model);
+ }
+ 
++// Creole: option live, modèle local chargé uniquement lorsqu'il est sélectionné.
++let creoleEngine = null;
++let creoleModulePromise = null;
++// A first visit can select Creole before the PWA controller claims this page.
++// Wait briefly only on selection so every optional model asset can enter the runtime cache.
++async function waitForCreoleServiceWorker() {
++    if (!('serviceWorker' in navigator) || navigator.serviceWorker.controller) return;
++    await new Promise(resolve => {
++        let timer;
++        const finish = () => { clearTimeout(timer); navigator.serviceWorker.removeEventListener('controllerchange', finish); resolve(); };
++        navigator.serviceWorker.addEventListener('controllerchange', finish, { once: true });
++        timer = setTimeout(finish, 4500);
++        if (navigator.serviceWorker.controller) finish();
++    });
++}
++async function ensureCreoleClientReady() {
++    if (!creoleModulePromise) {
++        await waitForCreoleServiceWorker();
++    }
++    if (!creoleModulePromise) {
++        creoleModulePromise = import(new URL('./creole/v1/play-adapter.mjs', document.baseURI).href)
++            .catch(error => { creoleModulePromise = null; throw error; });
++    }
++    const m = await creoleModulePromise;
++    if (!creoleEngine) creoleEngine = m.createCreoleEngine();
++    await creoleEngine.preload();
++    return creoleEngine;
++}
++
+ async function ensureConfiguredRobotEngineReady() {
+     if (robotBiddingMode === 'passOnly') return null;
+     if (robotEngine === 'pons') return ensurePonsClientReady();
++    if (robotEngine === 'creole') return ensureCreoleClientReady();
+     return ensureBrlClientReady(robotEngine);
+ }
+ 
+ async function decideConfiguredRobotCall(turnSeat, deal, hist, robotSeats) {
++    if (robotEngine === 'creole') {
++        const creole = await ensureCreoleClientReady();
++        return creole.decideRobotCallForApp(turnSeat, deal, hist, { system: 'gib_bbo' });
++    }
+     if (robotEngine === 'pons') {
+         const pons = await ensurePonsClientReady();
+         return pons.decideRobotCallForApp(turnSeat, deal, hist, robotSeats, { shortNT: robotShortNtMode });
+@@ -9501,6 +9536,8 @@
+     if (robotEngine === 'pons') {
+         setPonsClientLoadingStatus('🧠 PONS : prêt à charger au besoin');
+         schedulePonsClientPreload();
++    } else if (robotEngine === 'creole') {
++        ensureCreoleClientReady().catch(err => console.warn('[PLAY/Creole] préchargement impossible', err));
+     } else {
+         const model = robotEngine === 'brl-sl' ? 'sl' : 'rl-fsp';
+         if (window.BrlEngine && typeof window.BrlEngine.ensureReady === 'function') {
+@@ -11892,6 +11929,7 @@
+     if (robotBiddingMode !== 'passOnly') {
+         const configuredReady = robotEngine === 'pons'
+             ? !!(window.PonsEngine && window.PonsEngine.loaded)
++            : robotEngine === 'creole' ? !!(creoleEngine && creoleEngine.isReady())
+             : !!(window.BrlEngine && window.BrlEngine.isReady(robotEngine === 'brl-sl' ? 'sl' : 'rl-fsp'));
+         if (!configuredReady) {
+             ensureConfiguredRobotEngineReady()
+--- a/index.html
++++ b/index.html
+@@ -278,6 +278,7 @@
+                         <select id="robotEngineSelect" data-ui-change="robot-engine" aria-label="Moteur d'enchères des robots">
+                             <option value="pons">PONS v2.61</option>
+                             <option value="brl-sl">BRL-SL — recommandé (style WBridge5)</option>
++                            <option value="creole">Creole — bêta (live)</option>
+                             <option value="brl-rl-fsp" disabled>BRL-RL-FSP — désactivé (expérimental self-play)</option>
+                         </select>
+                     </div>
+--- a/sw.js
++++ b/sw.js
+@@ -8,7 +8,7 @@
+ // distribué ici n'embarque pas de workflow GitHub Actions qui la réécrive : elle doit donc
+ // changer à chaque nouvelle release pour forcer l'installation du nouveau cache chez les
+ // utilisateurs déjà passés par le Service Worker.
+-const CACHE_NAME = 'bridge-encheres-brl-r145-20260921-statpar-resilience-20261023-seat-palette-turn-clock-20261214-incidents-20261223-statpar-stock-overlap';
++const CACHE_NAME = 'bridge-encheres-brl-r145-20260921-statpar-resilience-20261023-seat-palette-turn-clock-20261214-incidents-20261223-statpar-stock-overlap-creole-beta-v1';
+ 
+ // Ressources de la même origine : mises en cache de façon fiable via cache.addAll (un seul
+ // échec fait échouer toute l'installation, ce qui est le comportement voulu ici — ce sont
+@@ -178,6 +178,24 @@
+         try { return new URL(request.url).origin === self.location.origin; }
+         catch (e) { return false; }
+     })();
++    // Creole is optional: cache only when requested, not during install.
++    // Extend the event lifetime to finish writing versioned JS/WASM/model assets.
++    if (isSameOrigin && requestUrl.pathname.includes('/creole/v1/')) {
++        let cacheWrite = Promise.resolve();
++        const responsePromise = (async () => {
++            const cached = await caches.match(request);
++            if (cached) return cached;
++            const response = await fetch(request);
++            if (response.ok) {
++                const copy = response.clone();
++                cacheWrite = caches.open(CACHE_NAME).then(cache => cache.put(request, copy)).catch(() => {});
++            }
++            return response;
++        })();
++        event.respondWith(responsePromise);
++        event.waitUntil(responsePromise.then(() => cacheWrite).catch(() => {}));
++        return;
++    }
+     const forceFreshPons = (() => {
+         try {
+             const u = new URL(request.url);

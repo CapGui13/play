@@ -1,0 +1,9 @@
+Creole bidding engine (Henning Sperr / upstream hsperr/creole).
+Source: https://github.com/hsperr/creole/tree/ca43a5ef1f44722faa21bafb27a0048305196ef4
+Code and model weights: Apache License 2.0, see LICENSE-Creole.
+Modified for PLAY: exported bidding-policy head to ONNX; FP16 weight storage,
+FP32 computation, browser WebAssembly adapter with legal-call checks. No card-play head.
+Original weights: creole_bid_rl2_s4500.pt
+SHA256 b4fb42d7d302e5d106e205da751d0b4cf7f597ba375b75ecfa115ae443b41c3e
+The profile GIB-BBO is a learned Creole profile, not the BBO proprietary robot.
+ONNX Runtime Web 1.31.1: Microsoft, MIT License (see runtime LICENSE).
