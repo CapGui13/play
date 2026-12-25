@@ -1310,7 +1310,12 @@ function prepareAutoCache(){
  if(autoCacheWorker||autoCacheState==='error'||(autoCacheState==='missing'&&!allow))return;
  let worker;try{worker=new Worker(new URL('./creole/v1/cache-preload-worker.mjs',document.baseURI),{type:'module'});}catch(_){autoCacheState='error';updateAutoCacheUi();return;}
  autoCacheWorker=worker;autoCacheDownload=allow;autoCacheState='loading';autoCacheDetail='préparation du cache local…';updateAutoCacheUi();
- const finish=state=>{if(autoCacheWorker!==worker)return;clearTimeout(autoCacheTimer);autoCacheTimer=null;worker.terminate();autoCacheWorker=null;autoCacheState=state;updateAutoCacheUi();if(state==='ready'&&myRole==='host'&&robotEngine==='creole-auto')ensureCreoleClientReady().catch(()=>{});};
+ const finish=state=>{if(autoCacheWorker!==worker)return;clearTimeout(autoCacheTimer);autoCacheTimer=null;worker.terminate();autoCacheWorker=null;autoCacheState=state;updateAutoCacheUi();if(state==='ready'&&myRole==='host'&&robotEngine==='creole-auto')ensureCreoleClientReady().catch(()=>{});
+  // A mobile user can opt in while the initial cache-only worker is still running.
+  // Once it releases its slot, honor that new preference exactly once, without retrying
+  // a download-enabled worker or bypassing the normal eligibility/visibility checks.
+  else if(state==='missing'&&!allow&&autoMayDownload())prepareAutoCache();
+ };
  worker.onmessage=({data})=>{if(autoCacheWorker!==worker)return;if(data.kind==='progress'){autoCacheDetail=creoleStageLabel(data.asset+'-download',data.loaded,data.total);updateCreoleLobbyStatus();}else if(['ready','missing','error'].includes(data.kind))finish(data.kind);};
  worker.onerror=()=>finish('error');autoCacheTimer=setTimeout(()=>finish('error'),300000);
  worker.postMessage({kind:'prepare',download:allow});
