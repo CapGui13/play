@@ -1,0 +1,108 @@
+// Exploratory comparison only: partial French rules + raw native fallback vs native GIB.
+// Deliberately reports uncovered continuation use; such results cannot certify a deployable profile.
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {createHash} from 'node:crypto';
+import assert from 'node:assert/strict';
+import {encode,legalCalls} from '../creole/v1/feature-encoder.mjs';
+import {experimentalSefDecision,multiLandyProposal} from '../creole/v1/sef-conventions.mjs';
+import {isCallLegal,isAuctionOver,currentTurnSeat,determineContract} from '../creole/v1/play-rules.mjs';
+const root=fileURLToPath(new URL('../creole/v1/',import.meta.url));
+const ortDir=process.env.CREOLE_ORT_DIR||path.join(root,'node_modules/onnxruntime-web/dist');
+const modelPath=process.env.CREOLE_MODEL||path.join(root,'creole-bids-half-storage.onnx');
+const input=process.argv[2]||'top16',outfile=process.argv[3]||'full-auction-bench.json';
+const ort=await import(pathToFileURL(path.join(ortDir,'ort.wasm.min.mjs')).href);
+const hash=b=>createHash('sha256').update(b).digest('hex');
+const model=fs.readFileSync(modelPath),wasm=fs.readFileSync(path.join(ortDir,'ort-wasm-simd-threaded.wasm'));
+assert.equal(hash(model),'e0ce3c26176e4002ecca261c8ea6747a6be81dcc0dc87c8a4a745218624b1b94');assert.equal(hash(wasm),'4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d');
+ort.env.wasm.numThreads=1;ort.env.wasm.wasmBinary=wasm;
+const session=await ort.InferenceSession.create(model,{executionProviders:['wasm']});
+const boards=JSON.parse(fs.readFileSync(path.join(input,'tables-top16.json'))).boards;
+const dds=JSON.parse(fs.readFileSync(path.join(input,'dds-top16.json')));
+assert.equal(boards.length,dds.length);
+for(const b of boards){const deck=new Set();for(const seat of 'NESW'){const h=b.hands[seat].split('.');assert.equal(h.join('').length,13);for(let n=0;n<4;n++)for(const r of h[n]){const k='SHDC'[n]+r;assert(!deck.has(k));deck.add(k);}}assert.equal(deck.size,52);}
+function score({level,strain,doubled,declarer},tricks,vul){
+ const needed=level+6,side='NS'.includes(declarer)?'NS':'EW',v=vul==='All'||vul==='Both'||vul===side,m=doubled==='XX'?4:doubled==='X'?2:1;
+ if(tricks<needed){const d=needed-tricks;if(m===1)return -(v?100:50)*d;const p=v?200+(d-1)*300:100+Math.min(2,d-1)*200+Math.max(0,d-3)*300;return -p*(m===4?2:1);}
+ const base=(strain==='NT'?40+(level-1)*30:'HS'.includes(strain)?30*level:20*level)*m;
+ const over=tricks-needed;
+ return base+(base>=100?(v?500:300):50)+(level===6?(v?750:500):level===7?(v?1500:1000):0)+(m===2?50:m===4?100:0)+over*(m===1?('CD'.includes(strain)?20:30):(v?200:100)*(m/2));
+}
+assert.equal(score({level:4,strain:'H',doubled:'',declarer:'N'},10,'None'),420);
+assert.equal(score({level:3,strain:'NT',doubled:'',declarer:'N'},9,'NS'),600);
+assert.equal(score({level:6,strain:'NT',doubled:'',declarer:'E'},12,'None'),990);
+assert.equal(score({level:2,strain:'H',doubled:'X',declarer:'N'},5,'None'),-500);
+assert.equal(score({level:2,strain:'H',doubled:'X',declarer:'N'},5,'NS'),-800);
+assert.equal(score({level:4,strain:'S',doubled:'X',declarer:'S'},11,'None'),690);
+const thresholds=[20,50,90,130,170,220,270,320,370,430,500,600,750,900,1100,1300,1500,1750,2000,2250,2500,3000,3500,4000];
+function imp(x){return Math.sign(x)*thresholds.filter(t=>Math.abs(x)>=t).length;}
+assert.equal(imp(10),0);assert.equal(imp(620),12);assert.equal(imp(-420),-9);
+const callName=i=>i===35?'PASS':i===36?'X':i===37?'XX':`${1+Math.floor(i/5)}${['C','D','H','S','NT'][i%5]}`;
+let inference=0;const nativeCache=new Map();
+async function native(b,history,seat){
+ const q={hand:b.hands[seat],dealer:b.dealer,vul:b.vul,history:history.map(x=>x.call),system:'gib_bbo',theirSystem:'gib_bbo'};
+ // Same position can be used by several variants. Cache exactly own hand, public history and conditions.
+ const k=JSON.stringify(q);if(nativeCache.has(k))return nativeCache.get(k);
+ if(q.history.length>=47)return 'PASS';
+ const f=encode(q),mask=legalCalls(q.history);
+ const v=await session.run({x:new ort.Tensor('float32',f.x,[f.T,1272]),events:new ort.Tensor('int64',f.events,[f.T]),rel:new ort.Tensor('int64',f.rel,[f.T]),systems:new ort.Tensor('int64',f.systems,[2])});inference++;
+ let best=-Infinity,idx=-1;for(let i=0;i<38;i++)if(mask[i]&&Number.isFinite(v.logits.data[i])&&v.logits.data[i]>best){best=v.logits.data[i];idx=i;}
+ assert(idx>=0);const call=callName(idx);nativeCache.set(k,call);return call;
+}
+// Diagnostic only: a native fallback can actively invoke an announcement with a
+// different meaning in the target profile. Count it rather than claim conformance.
+function reservedCallConflict(history,seat,base,hand){
+ const bids=history.filter(x=>x.call!=='PASS');
+ const c=bids.map(x=>x.call).join(' '),own=x=>'NS'.includes(x)=== 'NS'.includes(seat);
+ if(!bids.length&&base==='2D')return 'opening-2D';
+ if(c==='1NT'&&own(bids[0].seat)&&['2S','2NT','3C','3D'].includes(base))return 'nt-response-reserved';
+ if(c==='1NT'&&!own(bids[0].seat)&&['X','2C','2D','2H','2S'].includes(base))return 'multi-landy-reserved';
+ if(/^1[HS]$/.test(c)&&own(bids[0].seat)&&['2NT','3'+c[1]].includes(base))return 'major-support-reserved';
+ return null;
+}
+async function auction(b,table,candidateSide){
+ const history=[],overrides=[],uncovered=[],activations=[],reservedConflicts=[],ruleKinds=new Set();let pending=false;
+ while(!isAuctionOver(history)&&history.length<55){
+  const seat=currentTurnSeat(b.dealer,history),side='NS'.includes(seat)?'NS':'EW';
+  const base=await native(b,history,seat);
+  let call=base,rule=null;
+  if(side===candidateSide){
+   const q={dealer:b.dealer,seat,history,hand:b.hands[seat],nativeCall:base};
+   const direct=experimentalSefDecision(q);
+   const landy=direct?null:multiLandyProposal(q);
+   // Multi-Landy initial intervention needs judgment: preserve a native pass;
+   // only reinterpret an active conventional intervention at this palier.
+   const proposal=direct||(landy&&(!landy.judgmentRequired||/^(2[CDHS]|X)$/.test(base))?{call:landy.call,rule:'multi-landy-'+landy.kind,details:{continuation:landy.continuation}}:null);
+   if(proposal&&isCallLegal(history,proposal.call,seat)){
+    call=proposal.call;rule=proposal.rule;ruleKinds.add(rule);
+    const step={at:history.length,seat,base,call,rule,history:history.map(x=>x.call)};
+    activations.push(step);if(call!==base)overrides.push(step);
+    if(proposal.details?.continuation&&call!=='PASS')pending=true;
+    if(/^([34567](H|S|C|D|NT)|PASS)$/.test(call)&&!proposal.details?.continuation)pending=false;
+   }else {
+    if(pending)uncovered.push({at:history.length,seat,call,history:history.map(x=>x.call)});
+    const conflict=reservedCallConflict(history,seat,base,q.hand);if(conflict)reservedConflicts.push({at:history.length,seat,call,conflict,history:history.map(x=>x.call)});
+   }
+  }
+  assert(isCallLegal(history,call,seat),JSON.stringify({b:b.id,history,call,seat,rule}));
+  history.push({seat,call});
+ }
+ assert(isAuctionOver(history),'undetermined auction');
+ const contract=determineContract(history);let ns=0, tricks=null;
+ if(contract){tricks=table[contract.strain==='NT'?'N':contract.strain][contract.declarer];assert(Number.isInteger(tricks));ns=score(contract,tricks,b.vul)*('NS'.includes(contract.declarer)?1:-1);}
+ return {history,contract,ns,tricks,overrides,uncovered,activations,ruleKinds:[...ruleKinds],reservedConflicts};
+}
+const results=[];
+for(let i=0;i<boards.length;i++){
+ const b=boards[i],table=dds[i];
+ const baseline=await auction(b,table,null);
+ const ns=await auction(b,table,'NS'),ew=await auction(b,table,'EW');
+ const delta=ns.ns-ew.ns;
+ results.push({id:b.id,family:b.family||'top16',baseline,ns,ew,delta,imp:imp(delta),nsVsBaseline:imp(ns.ns-baseline.ns),ewVsBaseline:imp(baseline.ns-ew.ns)});
+ if((i+1)%12===0||i+1===boards.length)console.log(JSON.stringify({done:i+1,total:boards.length,inference,imp:results.reduce((a,x)=>a+x.imp,0)}));
+}
+await session.release();
+const family={};for(const b of results){const x=family[b.family]??={boards:0,imp:0,changed:0,uncovered:0,reserved:0};x.boards++;x.imp+=b.imp;x.changed+=Number(b.ns.overrides.length||b.ew.overrides.length)>0?1:0;x.uncovered+=Number(!!(b.ns.uncovered.length||b.ew.uncovered.length));x.reserved+=Number(!!(b.ns.reservedConflicts.length||b.ew.reservedConflicts.length));}
+const summary={boards:results.length,family,inferences:inference,imp:results.reduce((a,x)=>a+x.imp,0),wins:results.filter(x=>x.imp>0).length,losses:results.filter(x=>x.imp<0).length,ties:results.filter(x=>!x.imp).length,changedBoards:results.filter(x=>x.ns.overrides.length||x.ew.overrides.length).length,uncoveredBoards:results.filter(x=>x.ns.uncovered.length||x.ew.uncovered.length).length,reservedConflictsBoards:results.filter(x=>x.ns.reservedConflicts.length||x.ew.reservedConflicts.length).length};
+fs.writeFileSync(outfile,JSON.stringify({summary,results},null,2));console.log(JSON.stringify(summary));

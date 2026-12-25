@@ -2,18 +2,18 @@
 // convention history to the GIB model without a coherent continuation policy.
 import {isAuctionOver,isCallLegal,currentTurnSeat} from './play-rules.mjs';
 const SEATS='NESW',SUITS='SHDC',RANKS='AKQJT98765432';
-const normalize=c=>c==='P'?'PASS':c==='1N'?'1NT':c;
+const normalize=c=>c==='P'?'PASS':/^[1-7]N$/.test(c)?c+'T':c;
 function readHand(hand){
  const fields=typeof hand==='string'?hand.split('.'):SUITS.split('').map(s=>Array.isArray(hand?.[s])?hand[s].join(''):hand?.[s]);
  if(fields.length!==4||fields.some(x=>typeof x!=='string'))return null;
  const h={},all=[];
- for(let i=0;i<4;i++){const cards=fields[i].toUpperCase().replace(/10/g,'T');if([...cards].some(r=>!RANKS.includes(r))||new Set(cards).size!==cards.length)return null;h[SUITS[i]]=cards;all.push(...cards);}
+ for(let i=0;i<4;i++){const cards=fields[i].toUpperCase().replace(/10/g,'T').replace(/^[-—]$/,'');if([...cards].some(r=>!RANKS.includes(r))||new Set(cards).size!==cards.length)return null;h[SUITS[i]]=cards;all.push(...cards);}
  if(all.length!==13)return null;
  const points=all.reduce((a,r)=>a+({A:4,K:3,Q:2,J:1}[r]||0),0);
  return {cards:h,points,shape:Object.values(h).map(x=>x.length).sort((a,b)=>b-a).join('')};
 }
 // Uncontested auctions only. Validate seat order and intrinsic legality, not partner hands.
-function cleanAuction(dealer,seat,history){
+function cleanAuction(dealer,seat,history,{allowOpponents=false}={}){
  if(!SEATS.includes(dealer)||dealer.length!==1||!SEATS.includes(seat)||seat.length!==1||!Array.isArray(history))return null;
  const accepted=[];
  for(const a of history){
@@ -24,8 +24,80 @@ function cleanAuction(dealer,seat,history){
  }
  if(isAuctionOver(accepted)||currentTurnSeat(dealer,accepted)!==seat)return null;
  const bids=accepted.filter(x=>x.call!=='PASS');
- if(bids.some(x=>SEATS.indexOf(x.seat)%2!==SEATS.indexOf(seat)%2))return null;
+ if(!allowOpponents&&bids.some(x=>SEATS.indexOf(x.seat)%2!==SEATS.indexOf(seat)%2))return null;
  return {history:accepted,bids,calls:bids.map(x=>x.call)};
+}
+// Nominal SEF HLD: honors, length of a 5+ suit with K or two honors Q/J,
+// shortages outside trump, 2 for the known ninth trump then 1 per extra.
+// No quality revaluation or guessed partner length. Named partner opening promises 5.
+export function fitEvaluation(hand,trump,partnerMinimum=5){
+ const h=readHand(hand);
+ if(!h||!SUITS.includes(trump)||trump.length!==1||!Number.isInteger(partnerMinimum)||partnerMinimum<0||partnerMinimum>13||partnerMinimum+h.cards[trump].length>13)return null;
+ const n=h.cards[trump].length,known=n+partnerMinimum;
+ if(known<8)return null;
+ let length=0,shortness=0,shortHonorAdjustment=0;
+ for(const suit of SUITS){
+  const cards=h.cards[suit],hasQuality=/[AK]/.test(cards)||(/Q/.test(cards)&&/J/.test(cards));
+  if(hasQuality)length+=Math.max(0,cards.length-4);
+  if(suit!==trump){
+   const d=Math.max(0,3-cards.length);shortness+=d;
+   // Do not count the same value as honors and shortage for a singleton/
+   // doubleton K,Q,J. Aces keep their own value. This is a conservative
+   // deterministic valuation; borderline judgment is still evaluated.
+   const wasted=[...cards].reduce((n,r)=>n+({K:3,Q:2,J:1}[r]||0),0);
+   shortHonorAdjustment+=Math.min(d,wasted);
+  }
+ }
+ const extra=known>=9?2+known-9:0;
+ return {h:h.points,l:length,d:shortness+extra-shortHonorAdjustment,hld:h.points+length+shortness+extra-shortHonorAdjustment,trumps:n,known,shortness,extra,shortHonorAdjustment};
+}
+export function majorSupportClass(hand,trump){
+ if(!'HS'.includes(trump)||trump.length!==1)return null;
+ const f=fitEvaluation(hand,trump,5);if(!f||f.trumps<3)return null;
+ if(f.hld>=13)return {...f,kind:'forcing-game',delayedLevel:f.hld>=16?3:4};
+ if(f.hld>=11&&f.hld<=12&&f.trumps===3)return {...f,kind:'limit-three',call:'2NT'};
+ if(f.hld>=11&&f.hld<=12&&f.trumps===4)return {...f,kind:'limit-four',call:'3'+trump};
+ // Four-card jump is explicitly 11–12 HLD, not a pure HCP threshold.
+ return {...f,kind:'other'};
+}
+export function minorTransferPositive(hand,trump){
+ const h=readHand(hand);if(!h||!'CD'.includes(trump)||trump.length!==1)return null;
+ return h.cards[trump].length>=3&&/[AKQ]/.test(h.cards[trump]);
+}
+export function multiLandyShape(hand){
+ const h=readHand(hand);if(!h)return null;
+ const L=s=>h.cards[s].length,maj=['H','S'],min=['C','D'];
+ if(Math.max(L('H'),L('S'))>=5&&Math.min(L('H'),L('S'))>=4)return {kind:'both-majors',call:'2C',points:h.points};
+ const mm=maj.find(s=>L(s)>=5),mi=min.find(s=>L(s)>=4);
+ if(mm&&mi)return {kind:'major-minor',call:'2'+mm,major:mm,minor:mi,points:h.points};
+ if(maj.some(s=>L(s)===4)&&min.some(s=>L(s)>=5))return {kind:'minor-major',call:'X',points:h.points};
+ const single=maj.find(s=>L(s)>=6&&[...SUITS].every(t=>s===t||L(t)<=3));
+ if(single)return {kind:'single-major',call:'2D',major:single,points:h.points};
+ return {kind:'none',call:null,points:h.points};
+}
+export function multiLandyProposal({dealer,seat,history,hand}={}){
+ const a=cleanAuction(dealer,seat,history,{allowOpponents:true}),h=readHand(hand);if(!a||!h)return null;
+ // Only direct or balancing action over a natural 1NT. Same convention versus
+ // strong and weak ranges; shape is not permission to intervene on insufficient values.
+ if(a.bids.length===1&&a.bids[0].call==='1NT'&&SEATS.indexOf(a.bids[0].seat)%2!==SEATS.indexOf(seat)%2){
+  const f=multiLandyShape(hand);return f?.call&&isCallLegal(a.history,f.call,seat)?{...f,judgmentRequired:true,continuation:'multi-landy'}:null;
+ }
+ // Respond to partner's conventional intervention. The only other non-pass
+ // announcement is the opening 1NT; no doubles or further competing calls.
+ const calls=a.calls.join(' '),own=b=>SEATS.indexOf(b.seat)%2===SEATS.indexOf(seat)%2,L=s=>h.cards[s].length;
+ const direct=(call,kind)=>isCallLegal(a.history,call,seat)?{kind,call,points:h.points,judgmentRequired:false,continuation:'multi-landy'}:null;
+ if(a.bids[0]?.call==='1NT'&&!own(a.bids[0])&&a.bids[1]&&own(a.bids[1])){
+  if(calls==='1NT 2C'&&a.bids[1].seat!==seat&&h.points<=8)
+   return direct(L('H')===L('S')?'2D':L('H')>L('S')?'2H':'2S','landy-preference');
+  if(calls==='1NT 2C 2D'&&a.bids[1].seat===seat&&own(a.bids[2])&&multiLandyShape(hand)?.kind==='both-majors')
+   return direct(L('S')>L('H')?'2S':'2H','landy-show-longer');
+  if(calls==='1NT 2D'&&a.bids[1].seat!==seat&&h.points<=8)
+   return direct('2H','multi-pass-or-correct');
+  if(calls==='1NT 2D 2H'&&a.bids[1].seat===seat&&own(a.bids[2])){
+   const f=multiLandyShape(hand);if(f?.kind==='single-major')return direct(f.major==='H'?'PASS':'2S','multi-correct-major');
+  }
+ }
+ return null;
 }
 function agreedTrumpRKCB(calls){
  // Whitelist only the two exact documented sequences and their major mirrors.
@@ -48,18 +120,95 @@ export function encodeRKCB3041(keycards,queen){
 export function decodeRKCB3041(call){
  return ({'5C':{counts:[0,3],queen:null},'5D':{counts:[1,4],queen:null},'5H':{counts:[2],queen:false},'5S':{counts:[2],queen:true}})[call]||null;
 }
-export function experimentalSefDecision({dealer,seat,history,hand}={}){
+export function experimentalSefDecision({dealer,seat,history,hand,nativeCall}={}){
  const h=readHand(hand),a=cleanAuction(dealer,seat,history);if(!h||!a)return null;
  const c=a.calls.join(' '),p=h.points,L=s=>h.cards[s].length;
+ const ntInvite=p>=8&&p<=9&&L('H')<4&&L('S')<4&&Math.max(L('C'),L('D'))<=5&&!(L('C')===5&&L('D')===5);
+ const passedBeforeOpening=a.history.slice(0,a.history.findIndex(x=>x.call!=='PASS')).some(x=>x.seat===seat);
  const result=(call,rule,details={})=>isCallLegal(a.history,call,seat)?{call,rule,details}:null;
  const trump=agreedTrumpRKCB(a.calls);
  if(trump){
   const k=countKeycards(hand,trump),call=encodeRKCB3041(k.keycards,k.queen);
   return call?result(call,'rkcb-3041',{trump,...k,continuation:'rkcb-3041'}):null;
  }
+ // Confirmed minor Texas: separate initial weak hand, opener's positive/neutral
+ // modulation, and weak responder's required return to the minor or pass.
+ const weakMinor=['C','D'].find(m=>p<=7&&L(m)>=6&&L('H')<4&&L('S')<4&&L(m==='C'?'D':'C')<5);
+ if(c==='1NT'&&weakMinor)return result(weakMinor==='C'?'2S':'2NT','weak-minor-transfer',{trump:weakMinor,continuation:'minor-transfer'});
+ if(c==='1NT 2S'||c==='1NT 2NT'){
+  const m=c.endsWith('2S')?'C':'D',positive=minorTransferPositive(hand,m);
+  const call=m==='C'?(positive?'2NT':'3C'):(positive?'3C':'3D');
+  return result(call,'minor-transfer-modulation',{trump:m,positive,continuation:'minor-transfer'});
+ }
+ if(weakMinor&&c===('1NT '+(weakMinor==='C'?'2S 2NT':'2NT 3C')))return result('3'+weakMinor,'minor-transfer-weak-rectify',{trump:weakMinor});
+ if(weakMinor&&c===('1NT '+(weakMinor==='C'?'2S 3C':'2NT 3D')))return result('PASS','minor-transfer-weak-pass',{trump:weakMinor});
+ if(c==='1NT 2C 2NT'&&p===8&&ntInvite)return result('PASS','stayman-both-minimum-invitation-stop');
+ if(c==='1NT 2C 3C'&&ntInvite)return result('3NT','stayman-both-maximum-invitation-game');
+ if(/^1NT 2C 2[HSD]$/.test(c)&&ntInvite)return result('2NT','stayman-invitation-rebid',{continuation:'nt-invitation'});
+ if(/^1NT 2C 2[HSD] 2NT$/.test(c)&&p===15&&nativeCall!=='3NT')return result('PASS','nt-invitation-decline');
+ if(/^1NT 2C 2[HSD] 2NT$/.test(c)&&p===17)return result('3NT','nt-invitation-accept');
+ // The two orientations of chassé-croisé use the opposite four-card major.
+ if(c==='1NT 2C 2D'&&p>=10&&p<=15&&((L('S')===5&&L('H')===4)||(L('H')===5&&L('S')===4)))return result(L('S')===5?'3H':'3S','chasse-croise',{continuation:'chasse-croise'});
+ if(/^1NT 2C 2D 3[HS]$/.test(c)&&p>=15&&p<=17&&L('H')<4&&L('S')<4){
+  const major=c.endsWith('H')?'S':'H';return result(L(major)>=3?'4'+major:'3NT','chasse-croise-accept',{trump:major,fit:L(major)>=3});
+ }
+ // Select the inquiry only in clear game-going regular hands with a
+ // potential fit opposite a five-card major, leaving 4-4 majors to ordinary Stayman.
+ if(c==='1NT'&&p>=10&&p<=15&&['4333','4432'].includes(h.shape)&&L('H')>=3&&L('S')>=3&&!(L('H')===4&&L('S')===4))
+  return result('3C','double-stayman-start',{continuation:'double-stayman'});
+ // Double Stayman: exact response to a 5-card-major inquiry, then crossed
+ // four-card response after denial and fit/no-fit conclusion (game zone).
+ if(c==='1NT 3C'&&p>=15&&p<=17){
+  const major=['H','S'].filter(m=>L(m)===5);
+  if(major.length<=1)return result(major.length?'3'+major[0]:'3D','double-stayman-response',{continuation:'double-stayman'});
+ }
+ if(c==='1NT 3C 3D'&&p>=10&&p<=15&&Math.max(L('H'),L('S'))<=4){
+  if(L('S')===4&&L('H')<4)return result('3H','double-stayman-cross',{continuation:'double-stayman'});
+  if(L('H')===4&&L('S')<4)return result('3S','double-stayman-cross',{continuation:'double-stayman'});
+  if(L('H')<4&&L('S')<4&&['4333','4432'].includes(h.shape))return result('3NT','double-stayman-no-four');
+ }
+ if(/^1NT 3C 3D 3[HS]$/.test(c)&&p>=15&&p<=17&&Math.max(L('H'),L('S'))<5){
+  const major=c.endsWith('H')?'S':'H';return result(L(major)===4?'4'+major:'3NT','double-stayman-fit',{trump:major});
+ }
+ if(/^1NT 3C 3[HS]$/.test(c)&&p>=10&&p<=15&&['4333','4432','5332'].includes(h.shape)){
+  const m=c.slice(-1);return result(L(m)>=3?'4'+m:'3NT','double-stayman-five',{trump:m});
+ }
+ // 3D is a game-forcing 5-5 minor hand, not a substitute for weak Texas.
+ if(c==='1NT'&&p>=10&&L('C')>=5&&L('D')>=5)return result('3D','game-forcing-minors',{continuation:'game-forcing-minors'});
+ const firstMajor=/^1([HS])$/.exec(c);
+ if(firstMajor){
+  const m=firstMajor[1],f=majorSupportClass(hand,m);
+  // Preserve passed-hand Drury: distinguish the actual opening seat and our prior pass.
+  if(f&&!passedBeforeOpening){
+   if(f.call)return result(f.call,'major-limit-support',{...f,trump:m,continuation:'major-limit-support'});
+   // For game-forcing support use only an available natural new suit >=4.
+   // Where a balanced hand has no such suit, mark the classification, not a fake bid.
+   if(f.kind==='forcing-game'){
+    const other=[...SUITS].filter(x=>x!==m&&L(x)>=4).sort((a,b)=>L(b)-L(a)||'SHDC'.indexOf(a)-'SHDC'.indexOf(b));
+    if(other.length){const suit=other[0],call=(m==='H'&&suit==='S'?'1':'2')+suit;return result(call,'major-forcing-change',{...f,trump:m,continuation:'major-delayed-fit'});}
+   }
+  }
+ }
+ // Standard limited 2NT: known partner three trumps, not Jacoby.
+ const limit=/^1([HS]) (2NT|3[HS])$/.exec(c);
+ if(limit&&(limit[2]==='2NT'||limit[2]==='3'+limit[1])&&L(limit[1])>=5){
+  const m=limit[1],f=fitEvaluation(hand,m,limit[2]==='2NT'?3:4);
+  if(f&&f.hld<=14)return result(limit[2]==='2NT'?'3'+m:'PASS','major-limit-decline',f);
+  if(f&&f.hld>=16&&f.hld<=19)return result('4'+m,'major-limit-accept',f);
+  // 15 HLD and strong slam-seeking hands need judgment; not encoded as automatic.
+ }
+ const minRect=/^1([HS]) 2NT 3\1$/.exec(c);
+ if(minRect&&majorSupportClass(hand,minRect[1])?.kind==='limit-three')return result('PASS','major-limit-stop');
+ // Delayed fit follows the prior natural change by this responder. Exact
+ // uncontested prefix only; do not turn an opener's natural rebid into a fit.
+ const delayed=/^1([HS]) ([12])([CDHS]) ([12][CDHS]|[123]NT)$/.exec(c);
+ if(delayed&&!passedBeforeOpening&&delayed[3]!==delayed[1]&&a.bids[1].seat===seat){
+  const m=delayed[1],f=majorSupportClass(hand,m);
+  if(f?.kind==='forcing-game'&&L(delayed[3])>=4)return result(f.delayedLevel+m,'major-delayed-fit',{...f,trump:m,continuation:f.delayedLevel===3?'slam-interest':'game'});
+ }
  if(c==='1NT 2C'&&L('S')===4&&L('H')===4&&h.shape==='4432'&&p>=15&&p<=17)
   return result(p===17?'3C':'2NT','stayman-both-majors',{points:p,continuation:'stayman-both-majors'});
- if(c==='1NT'&&p>=8&&p<=9&&L('S')<4&&L('H')<4&&['4333','4432'].includes(h.shape))
+ if(c==='1NT'&&ntInvite&&nativeCall!=='3NT')
   return result('2C','stayman-invitation-without-major',{points:p,continuation:'stayman-invitation'});
  const n=/^1([HS]) 1NT$/.exec(c);
  if(n&&p>=12&&p<=14&&L(n[1])===5&&h.shape==='5332')
