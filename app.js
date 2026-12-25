@@ -1088,11 +1088,12 @@ let robotShortNtMode = loadBoolPref('bridgeBidRobotShortNT', false);
 // désactivé dans PLAY : toute ancienne préférence qui le sélectionnait est migrée vers BRL-SL.
 function normalizeRobotEngine(value) {
     if (value === 'brl-rl-fsp') return 'brl-sl';
-    return ['pons', 'brl-sl'].includes(value) ? value : 'pons';
+    return ['pons', 'brl-sl', 'creole'].includes(value) ? value : 'pons';
 }
 let robotEngine = normalizeRobotEngine(loadStringPref('bridgeBidRobotEngine', 'pons'));
 
 function robotEngineLabel(engine = robotEngine) {
+    if (engine === 'creole') return 'Creole (bêta)';
     if (engine === 'brl-sl') return 'BRL-SL';
     if (engine === 'brl-rl-fsp') return 'BRL-RL-FSP';
     return 'PONS';
@@ -1122,13 +1123,47 @@ async function ensureBrlClientReady(engine = robotEngine) {
     return window.BrlEngine.ensureReady(model);
 }
 
+// Creole: option live, modèle local chargé uniquement lorsqu'il est sélectionné.
+let creoleEngine = null;
+let creoleModulePromise = null;
+// A first visit can select Creole before the PWA controller claims this page.
+// Wait briefly only on selection so every optional model asset can enter the runtime cache.
+async function waitForCreoleServiceWorker() {
+    if (!('serviceWorker' in navigator) || navigator.serviceWorker.controller) return;
+    await new Promise(resolve => {
+        let timer;
+        const finish = () => { clearTimeout(timer); navigator.serviceWorker.removeEventListener('controllerchange', finish); resolve(); };
+        navigator.serviceWorker.addEventListener('controllerchange', finish, { once: true });
+        timer = setTimeout(finish, 4500);
+        if (navigator.serviceWorker.controller) finish();
+    });
+}
+async function ensureCreoleClientReady() {
+    if (!creoleModulePromise) {
+        await waitForCreoleServiceWorker();
+    }
+    if (!creoleModulePromise) {
+        creoleModulePromise = import(new URL('./creole/v1/play-adapter.mjs', document.baseURI).href)
+            .catch(error => { creoleModulePromise = null; throw error; });
+    }
+    const m = await creoleModulePromise;
+    if (!creoleEngine) creoleEngine = m.createCreoleEngine();
+    await creoleEngine.preload();
+    return creoleEngine;
+}
+
 async function ensureConfiguredRobotEngineReady() {
     if (robotBiddingMode === 'passOnly') return null;
     if (robotEngine === 'pons') return ensurePonsClientReady();
+    if (robotEngine === 'creole') return ensureCreoleClientReady();
     return ensureBrlClientReady(robotEngine);
 }
 
 async function decideConfiguredRobotCall(turnSeat, deal, hist, robotSeats) {
+    if (robotEngine === 'creole') {
+        const creole = await ensureCreoleClientReady();
+        return creole.decideRobotCallForApp(turnSeat, deal, hist, { system: 'gib_bbo' });
+    }
     if (robotEngine === 'pons') {
         const pons = await ensurePonsClientReady();
         return pons.decideRobotCallForApp(turnSeat, deal, hist, robotSeats, { shortNT: robotShortNtMode });
@@ -9501,6 +9536,8 @@ function uiSetRobotEngine(engine) {
     if (robotEngine === 'pons') {
         setPonsClientLoadingStatus('🧠 PONS : prêt à charger au besoin');
         schedulePonsClientPreload();
+    } else if (robotEngine === 'creole') {
+        ensureCreoleClientReady().catch(err => console.warn('[PLAY/Creole] préchargement impossible', err));
     } else {
         const model = robotEngine === 'brl-sl' ? 'sl' : 'rl-fsp';
         if (window.BrlEngine && typeof window.BrlEngine.ensureReady === 'function') {
@@ -11892,6 +11929,7 @@ function advanceRobotBidsOnAllBoards(excludeIdx) {
     if (robotBiddingMode !== 'passOnly') {
         const configuredReady = robotEngine === 'pons'
             ? !!(window.PonsEngine && window.PonsEngine.loaded)
+            : robotEngine === 'creole' ? !!(creoleEngine && creoleEngine.isReady())
             : !!(window.BrlEngine && window.BrlEngine.isReady(robotEngine === 'brl-sl' ? 'sl' : 'rl-fsp'));
         if (!configuredReady) {
             ensureConfiguredRobotEngineReady()

@@ -8,7 +8,7 @@
 // distribué ici n'embarque pas de workflow GitHub Actions qui la réécrive : elle doit donc
 // changer à chaque nouvelle release pour forcer l'installation du nouveau cache chez les
 // utilisateurs déjà passés par le Service Worker.
-const CACHE_NAME = 'bridge-encheres-brl-r145-20260921-statpar-resilience-20261023-seat-palette-turn-clock-20261214-incidents-20261223-statpar-stock-overlap';
+const CACHE_NAME = 'bridge-encheres-brl-r145-20260921-statpar-resilience-20261023-seat-palette-turn-clock-20261214-incidents-20261223-statpar-stock-overlap-creole-beta-v1';
 
 // Ressources de la même origine : mises en cache de façon fiable via cache.addAll (un seul
 // échec fait échouer toute l'installation, ce qui est le comportement voulu ici — ce sont
@@ -178,6 +178,24 @@ self.addEventListener('fetch', (event) => {
         try { return new URL(request.url).origin === self.location.origin; }
         catch (e) { return false; }
     })();
+    // Creole is optional: cache only when requested, not during install.
+    // Extend the event lifetime to finish writing versioned JS/WASM/model assets.
+    if (isSameOrigin && requestUrl.pathname.includes('/creole/v1/')) {
+        let cacheWrite = Promise.resolve();
+        const responsePromise = (async () => {
+            const cached = await caches.match(request);
+            if (cached) return cached;
+            const response = await fetch(request);
+            if (response.ok) {
+                const copy = response.clone();
+                cacheWrite = caches.open(CACHE_NAME).then(cache => cache.put(request, copy)).catch(() => {});
+            }
+            return response;
+        })();
+        event.respondWith(responsePromise);
+        event.waitUntil(responsePromise.then(() => cacheWrite).catch(() => {}));
+        return;
+    }
     const forceFreshPons = (() => {
         try {
             const u = new URL(request.url);
