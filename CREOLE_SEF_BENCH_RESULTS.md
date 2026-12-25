@@ -37,3 +37,23 @@ Nouvelle mesure sur corpus de travail 2026122601 puis corpus indépendant 202612
 
 ## Passe 4 — deux clarifications avant lecture du holdout
 Avec fit FM et aucune autre couleur naturelle valable, 2♣ d'attente est possible même avec un doubleton. Après le saut de l'ouvreur à 2SA (18–19 H), la recherche de chelem peut justifier le fit à 3M même sous 16 HLD : règle prudente 14+ HLD, seuil 13 HLD au jugement du modèle. La règle ne suppose pas que 1M-2X-2SA montre nécessairement 18–19 H. Tests ciblés mis à jour. Ces changements sont arrêtés avant consultation des résultats de la deuxième graine ; les passes 3 et 4 seront comparées sur ce holdout.
+
+### Holdout indépendant 2026122602 — résultats confirmés
+450 nouvelles donnes, même protocole ; génération fixée et exécutée avant lecture des résultats, sans filtrer les IMP. SHA256 corpus a69565ce7f101cf9e390c65d2d229f3e7423a2697e3ff54aa0ca56c79d16f81a, tables DDS a98909b020890adde1b8b259256a67572619d2708d0763eaef449d41878b6fc9. Passe 3 figée au commit f197aad428a74c6369e0cef62325bfd3513bc5f9 ; passe 4 (accords 2♣ d'attente et fit différé ajusté) figée au commit a12d5b02ac16c8213f46fa08cd5fe319e8b9e109 avant inspection des résultats.
+
+| Strate | Donnes | IMP passe 3 | IMP passe 4 |
+|---|---:|---:|---:|
+| Aléatoires | 150 | +1 | +1 |
+| Invitation SA | 50 | -28 | -28 |
+| Texas mineurs | 50 | -4 | -4 |
+| Double Stayman | 50 | -11 | -21 |
+| Soutien majeur limite/FM | 50 | +10 | +10 |
+| Multi-Landy | 50 | -11 | -11 |
+| Fit et perspectives chelem | 50 | +10 | +24 |
+| Total | 450 | -33 | -29 |
+
+Passe 3 : 5 973 inférences, 15 gains, 24 pertes, 411 égalités, 174 donnes modifiées, 135 avec suites non couvertes et 18 avec appels réservés. Moyenne −0,073 IMP/donne, IC bootstrap descriptif [−0,309 ; +0,156].
+Passe 4 : 6 050 inférences, 16 gains, 25 pertes, 409 égalités, 179 donnes modifiées, 140 avec suites non couvertes et 13 appels réservés. Moyenne −0,064 IMP/donne, IC bootstrap descriptif [−0,313 ; +0,176]. Différence appariée passe 4 moins passe 3 : +4 IMP (deux résultats de donne changent : -10, +14). Aucune garantie de non-régression. Le profil cible est proche sur ce petit échantillon aléatoire, mais les strates ciblées révèlent encore des problèmes.
+
+### Prochaine priorité technique
+Éviter le mélange d’histoires conventionnelles : reconnaître les arbres complets, préserver le classement neuronal des enchères autorisées plutôt que forcer un choix lorsqu’il y a plusieurs options compatibles, et n'utiliser une projection vers GIB que quand elle reste légale et sémantiquement cohérente. Les résultats d'un robot qui tombe dans GIB brut au milieu d'un accord français doivent être comptés comme couverture insuffisante. Compléter les suites de Double Stayman, d'invitation et de Multi-Landy en compétition ; traiter les ouvertures fortes et les suites du Blackwood. Après correction, utiliser une nouvelle graine indépendante plus ample ; pour une non-infériorité crédible, préspécifier la marge et ne pas surpondérer les résultats double mort favorables sur une poignée de donnes. Aucun changement de PLAY live.
