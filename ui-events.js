@@ -59,6 +59,7 @@
             case 'dismiss-ios-lock': return call('uiDismissIosLockScreenWarning');
             case 'report-bug': return call('uiReportBug');
             case 'report-entry-bug': return call('uiReportEntryBug');
+            case 'retry-creole-server': return call('uiRetryCreoleServer');
             case 'connection-details': return call('uiOpenConnectionDetails');
             case 'retry-save': return call('uiRetryPlaySave');
             case 'cancel-loading': return call('uiCancelLoading');

@@ -572,6 +572,12 @@ async function pushSessionState(roomCode, state, expectedVersion, { onConflict, 
             && participantCredential.participantId
             && participantCredential.reconnectSecret);
         const hostWriteKey = getSessionHostWriteKey(code);
+        // Le relais PONS de l'API avance les robots lors de tout PUT participant, même chat live.
+        // Ne pas faire ce PUT pour une salle Creole serveur; le host P2P garde l'autorité.
+        if ((state?.creoleServerRoom===true || (typeof isRemoteCreoleRoom==='function' && isRemoteCreoleRoom())) && (hasExplicitParticipantCredential || !hostWriteKey)) {
+            sessionTrace('cloud.push.creole-server-host-required',{roomCode:code});
+            return null;
+        }
         if (hasExplicitParticipantCredential) {
             headers['X-Bridge-Participant-Id'] = participantCredential.participantId;
             headers['X-Bridge-Reconnect-Secret'] = participantCredential.reconnectSecret;

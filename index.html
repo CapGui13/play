@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval' https://unpkg.com https://js.pusher.com https://cdnjs.cloudflare.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://raw.githubusercontent.com https://api-gen-beta.vercel.app https://play-dds-native.vercel.app https://*.peerjs.com wss://*.peerjs.com https://*.pusher.com wss://*.pusher.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval' https://unpkg.com https://js.pusher.com https://cdnjs.cloudflare.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://play-creole-public-production.up.railway.app https://raw.githubusercontent.com https://api-gen-beta.vercel.app https://play-dds-native.vercel.app https://*.peerjs.com wss://*.peerjs.com https://*.pusher.com wss://*.pusher.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'; upgrade-insecure-requests">
 <title>Table d'enchères — Bridge à distance</title>
 
 <!-- PWA : voir manifest.json + sw.js. theme_color/background_color y reprennent le vert
@@ -278,7 +278,8 @@
                         <select id="robotEngineSelect" data-ui-change="robot-engine" aria-label="Moteur d'enchères des robots">
                             <option value="pons">PONS v2.61</option>
                             <option value="brl-sl">BRL-SL — recommandé (style WBridge5)</option>
-                            <option value="creole">Creole — bêta (profil GIB)</option>
+                            <option value="creole">Creole — local (profil GIB)</option>
+                            <option value="creole-server">Creole — serveur (live, sans téléchargement)</option>
                             <option value="brl-rl-fsp" disabled>BRL-RL-FSP — désactivé (expérimental self-play)</option>
                         </select>
                     </div>
@@ -595,6 +596,7 @@
                             <div id="auctionBiddingView" class="auction-bidding-view">
                                 <div id="biddingBox" class="bidding-box"></div>
                                 <div id="turnIndicator" class="turn-indicator" role="status" aria-live="polite" aria-atomic="true"></div>
+                                <div id="remoteCreoleStatus" class="wbridge-status is-offline" role="status" aria-live="polite" hidden><span id="remoteCreoleStatusText"></span> <button type="button" class="btn btn-secondary btn-small" id="remoteCreoleRetry" data-ui-click="retry-creole-server" hidden>Réessayer</button></div>
                             </div>
                         </div>
 
