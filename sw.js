@@ -240,6 +240,10 @@ self.addEventListener('fetch', (event) => {
         try { return new URL(request.url).origin === self.location.origin; }
         catch (e) { return false; }
     })();
+    // IndexedDB owns this optional immutable download; avoid a second copy in CacheStorage.
+    if (isSameOrigin && requestUrl.pathname.includes('/creole/v1/') && requestUrl.searchParams.has('__creole_idb')) {
+        event.respondWith(fetch(request, {cache:'no-store'}));return;
+    }
     // Creole is optional: cache only when requested, not during install.
     // Extend the event lifetime to finish writing versioned JS/WASM/model assets.
     if (isSameOrigin && requestUrl.pathname.includes('/creole/v1/') &&
