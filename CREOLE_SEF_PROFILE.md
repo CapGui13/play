@@ -51,3 +51,6 @@ GC confirme les splinters directs SEF et la possibilité de préférer 3SA avec 
 
 ## Accord GC — 2♣ fort et 3SA redemande
 Le bloc fort natif est la direction choisie par GC pour l'essai. V14 = SEF_EXTENDED=1 SEF_NATIVE_STRONG=1 SEF_NATIVE_3NT_ROUTE=1 SEF_OPENING_JUDGMENT=1 SEF_USER_AGREEMENTS=1. Rediriger l'ouverture native 3SA régulière forte (25–26 observés) en 2♣, et sur 2♦ d'attente ne pas redemander 2SA nonforcing avec une main régulière 25+ si le modèle le propose. Préserver les autres développements naturels appris. La signification d'une éventuelle ouverture 3SA gambling reste à définir séparément. Toujours en recette.
+
+## Résultat V14 et point d'intégration
+Sur 1200 nouvelles donnes uniformes, profil V14 +25 IMP (IC descriptif −0,048 à +0,092 IMP/donne), 64 suites non couvertes et 18 réservées : pas encore validé intégralement. Le lot 2♣ → 3SA seul a été probant sur 150 mains régulières 25+ et 50 contrôles inédits (+198 IMP, 0 écart aux 50 contrôles). L'option nativeStrongRoute des deux adaptateurs est strictement désactivée par défaut, ne requiert aucun appel serveur additionnel et ne modifie pas app.js. Ce lot est isolable pour une future bêta validée. Les tests de la suite restent prioritaires avant publication du profil complet.
