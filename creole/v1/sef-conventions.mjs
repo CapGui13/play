@@ -64,23 +64,38 @@ export function minorTransferPositive(hand,trump){
  const h=readHand(hand);if(!h||!'CD'.includes(trump)||trump.length!==1)return null;
  return h.cards[trump].length>=3&&/[AKQ]/.test(h.cards[trump]);
 }
-export function multiLandyShape(hand){
+export function multiLandyOptions(hand){
  const h=readHand(hand);if(!h)return null;
- const L=s=>h.cards[s].length,maj=['H','S'],min=['C','D'];
- if(Math.max(L('H'),L('S'))>=5&&Math.min(L('H'),L('S'))>=4)return {kind:'both-majors',call:'2C',points:h.points};
- const mm=maj.find(s=>L(s)>=5),mi=min.find(s=>L(s)>=4);
- if(mm&&mi)return {kind:'major-minor',call:'2'+mm,major:mm,minor:mi,points:h.points};
- if(maj.some(s=>L(s)===4)&&min.some(s=>L(s)>=5))return {kind:'minor-major',call:'X',points:h.points};
+ const L=s=>h.cards[s].length,maj=['H','S'],min=['C','D'],options=[];
+ if(Math.max(L('H'),L('S'))>=5&&Math.min(L('H'),L('S'))>=4)options.push({kind:'both-majors',call:'2C',points:h.points});
+ for(const m of maj)for(const n of min)if(L(m)>=5&&L(n)>=4)options.push({kind:'major-minor',call:'2'+m,major:m,minor:n,points:h.points});
+ for(const m of maj)for(const n of min)if(L(m)===4&&L(n)>=5)options.push({kind:'minor-major',call:'X',major:m,minor:n,points:h.points});
  const single=maj.find(s=>L(s)>=6&&[...SUITS].every(t=>s===t||L(t)<=3));
- if(single)return {kind:'single-major',call:'2D',major:single,points:h.points};
- return {kind:'none',call:null,points:h.points};
+ if(single)options.push({kind:'single-major',call:'2D',major:single,points:h.points});
+ return options;
 }
-export function multiLandyProposal({dealer,seat,history,hand}={}){
+export function multiLandyShape(hand){
+ const options=multiLandyOptions(hand),h=readHand(hand);if(!h)return null;
+ return options[0]||{kind:'none',call:null,points:h.points};
+}
+export function multiLandyProposal({dealer,seat,history,hand,nativeCall}={}){
  const a=cleanAuction(dealer,seat,history,{allowOpponents:true}),h=readHand(hand);if(!a||!h)return null;
  // Only direct or balancing action over a natural 1NT. Same convention versus
  // strong and weak ranges; shape is not permission to intervene on insufficient values.
  if(a.bids.length===1&&a.bids[0].call==='1NT'&&SEATS.indexOf(a.bids[0].seat)%2!==SEATS.indexOf(seat)%2){
-  const f=multiLandyShape(hand);return f?.call&&isCallLegal(a.history,f.call,seat)?{...f,judgmentRequired:true,continuation:'multi-landy'}:null;
+  const options=multiLandyOptions(hand);
+  // A 5-4-4 hand can permit multiple interventions. Preserve the native
+  // denomination when it is semantically valid under the target convention.
+  // Never reinterpret a native penalty double as the artificial X by default.
+  let f=options?.[0];
+  if(nativeCall){
+   const semantic=nativeCall==='2D'?'both-majors':nativeCall==='2C'?'single-major':/^[2][HS]$/.test(nativeCall)?'major-minor':null;
+   const exact=options?.find(o=>o.kind===semantic&&(o.kind!=='major-minor'||o.call===nativeCall));
+   if(exact)f=exact;
+   else if(nativeCall==='X')return null;
+   // Other shape-valid translations remain proposals requiring judgment.
+  }
+  return f?.call&&isCallLegal(a.history,f.call,seat)?{...f,judgmentRequired:true,continuation:'multi-landy'}:null;
  }
  // Respond to partner's conventional intervention. The only other non-pass
  // announcement is the opening 1NT; no doubles or further competing calls.
@@ -93,6 +108,10 @@ export function multiLandyProposal({dealer,seat,history,hand}={}){
    return direct(L('S')>L('H')?'2S':'2H','landy-show-longer');
   if(calls==='1NT 2D'&&a.bids[1].seat!==seat&&h.points<=8)
    return direct('2H','multi-pass-or-correct');
+  if(/^1NT 2C 2D 2[HS]$/.test(calls)&&a.bids[2]?.seat===seat&&h.points<=8)
+   return direct('PASS','landy-weak-equal-stop');
+  if(calls==='1NT 2D 2H 2S'&&a.bids[2]?.seat===seat&&h.points<=8)
+   return direct('PASS','multi-corrected-weak-stop');
   if(calls==='1NT 2D 2H'&&a.bids[1].seat===seat&&own(a.bids[2])){
    const f=multiLandyShape(hand);if(f?.kind==='single-major')return direct(f.major==='H'?'PASS':'2S','multi-correct-major');
   }
@@ -180,6 +199,13 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall}={}
 
  if(c==='1NT 2C 2NT'&&p===8&&ntInvite)return result('PASS','stayman-both-minimum-invitation-stop');
  if(c==='1NT 2C 3C'&&ntInvite)return result('3NT','stayman-both-maximum-invitation-game');
+ if((c==='1NT 2C 2NT'||c==='1NT 2C 3C')&&p>=8&&p<=14){
+  const majors=['H','S'].filter(m=>L(m)>=4).sort((a,b)=>L(b)-L(a)||[...h.cards[b]].reduce((n,r)=>n+({A:4,K:3,Q:2,J:1}[r]||0),0)-[...h.cards[a]].reduce((n,r)=>n+({A:4,K:3,Q:2,J:1}[r]||0),0));
+  if(majors.length){const level=c.endsWith('2NT')&&p<=9?3:4;return result(level+majors[0],level===3?'stayman-both-fit-invite':'stayman-both-fit-game',{trump:majors[0],...(level===3?{continuation:'stayman-both-fit'}:{})});}
+ }
+ if(/^1NT 2C (2NT|3C) (4[HS]|3NT)$/.test(c)&&L('H')===4&&L('S')===4&&p>=15&&p<=17)
+  return result('PASS','stayman-both-game-stop');
+
  if(/^1NT 2C 2[HSD]$/.test(c)&&ntInvite)return result('2NT','stayman-invitation-rebid',{continuation:'nt-invitation'});
  if(/^1NT 2C 2[HSD] 2NT$/.test(c)&&p===15&&nativeCall!=='3NT')return result('PASS','nt-invitation-decline');
  if(/^1NT 2C 2[HSD] 2NT$/.test(c)&&p===17)return result('3NT','nt-invitation-accept');
@@ -190,7 +216,7 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall}={}
  }
  // Select the inquiry only in clear game-going regular hands with a
  // potential fit opposite a five-card major, leaving 4-4 majors to ordinary Stayman.
- if(c==='1NT'&&p>=10&&p<=15&&['4333','4432'].includes(h.shape)&&L('H')>=3&&L('S')>=3&&!(L('H')===4&&L('S')===4))
+ if(c==='1NT'&&p>=10&&p<=15&&['4333','4432'].includes(h.shape)&&L('H')>=3&&L('S')>=3&&!(L('H')===4&&L('S')===4)&&!(h.shape==='4333'&&L('H')===3&&L('S')===3&&nativeCall==='3NT'))
   return result('3C','double-stayman-start',{continuation:'double-stayman'});
  // Double Stayman: exact response to a 5-card-major inquiry, then crossed
  // four-card response after denial and fit/no-fit conclusion (game zone).
@@ -221,7 +247,7 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall}={}
    // Where a balanced hand has no such suit, mark the classification, not a fake bid.
    if(f.kind==='forcing-game'){
     const other=[...SUITS].filter(x=>x!==m&&L(x)>=4).sort((a,b)=>L(b)-L(a)||'SHDC'.indexOf(a)-'SHDC'.indexOf(b));
-    if(other.length){const suit=other[0],call=(m==='H'&&suit==='S'?'1':'2')+suit;return result(call,'major-forcing-change',{...f,trump:m,continuation:'major-delayed-fit'});}
+    if(other.length){const natural=/^[12][CDHS]$/.test(nativeCall||'')&&other.includes(nativeCall.slice(-1))&&isCallLegal(a.history,nativeCall,seat);const suit=natural?nativeCall.slice(-1):other[0],call=natural?nativeCall:(m==='H'&&suit==='S'?'1':'2')+suit;return result(call,'major-forcing-change',{...f,trump:m,continuation:'major-delayed-fit'});}
     // The target profile explicitly allows 2C d'attente, even on a doubleton,
     // with an adequate game-forcing hand and no genuine natural new suit.
     if(L('C')>=2)return result('2C','major-forcing-catchall',{...f,trump:m,continuation:'major-delayed-fit',catchall:true});

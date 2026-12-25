@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {encode,legalCalls} from '../creole/v1/feature-encoder.mjs';
 import {experimentalSefDecision,multiLandyProposal} from '../creole/v1/sef-conventions.mjs';
+import {projectFrenchToGib,acceptProjectedDecision} from '../creole/v1/sef-semantic-projection.mjs';
 import {isCallLegal,isAuctionOver,currentTurnSeat,determineContract} from '../creole/v1/play-rules.mjs';
 const root=fileURLToPath(new URL('../creole/v1/',import.meta.url));
 const ortDir=process.env.CREOLE_ORT_DIR||path.join(root,'node_modules/onnxruntime-web/dist');
@@ -74,7 +75,8 @@ async function auction(b,table,candidateSide){
    const landy=direct?null:multiLandyProposal(q);
    // Multi-Landy initial intervention needs judgment: preserve a native pass;
    // only reinterpret an active conventional intervention at this palier.
-   const proposal=direct||(landy&&(!landy.judgmentRequired||/^(2[CDHS]|X)$/.test(base))?{call:landy.call,rule:'multi-landy-'+landy.kind,details:{continuation:landy.continuation}}:null);
+   let proposal=direct||(landy&&(!landy.judgmentRequired||/^(2[CDHS]|X)$/.test(base))?{call:landy.call,rule:'multi-landy-'+landy.kind,details:{continuation:landy.continuation}}:null);
+   if(!proposal){const projection=projectFrenchToGib(q);if(projection){const virtualCall=await native(b,projection.history,seat);proposal=acceptProjectedDecision(projection,virtualCall,q);}}
    if(proposal&&isCallLegal(history,proposal.call,seat)){
     call=proposal.call;rule=proposal.rule;ruleKinds.add(rule);
     const step={at:history.length,seat,base,call,rule,history:history.map(x=>x.call)};
