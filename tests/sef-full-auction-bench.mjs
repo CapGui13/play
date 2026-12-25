@@ -7,14 +7,15 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {encode,legalCalls} from '../creole/v1/feature-encoder.mjs';
 import {experimentalSefDecision,multiLandyProposal} from '../creole/v1/sef-conventions.mjs';
-import {roudiDecision,strongOpeningDecision} from '../creole/v1/sef-opening-conventions.mjs';
+import {roudiDecision,strongOpeningDecision,strongNTDecision,strongGameForceNaturalDecision,strongSelectiveDecision} from '../creole/v1/sef-opening-conventions.mjs';
+import {strongModelView} from '../creole/v1/sef-strong-model-view.mjs';
 import {projectFrenchToGib,acceptProjectedDecision} from '../creole/v1/sef-semantic-projection.mjs';
 import {isCallLegal,isAuctionOver,currentTurnSeat,determineContract} from '../creole/v1/play-rules.mjs';
 const root=fileURLToPath(new URL('../creole/v1/',import.meta.url));
 const ortDir=process.env.CREOLE_ORT_DIR||path.join(root,'node_modules/onnxruntime-web/dist');
 const modelPath=process.env.CREOLE_MODEL||path.join(root,'creole-bids-half-storage.onnx');
 const input=process.argv[2]||'top16',outfile=process.argv[3]||'full-auction-bench.json';
-const guardReserved=process.env.SEF_RAW_FALLBACK!=='1',extendedOpenings=process.env.SEF_EXTENDED==='1';
+const guardReserved=process.env.SEF_RAW_FALLBACK!=='1',extendedOpenings=process.env.SEF_EXTENDED==='1',extendedStrongNT=process.env.SEF_STRONG_NT==='1',extendedStrongGF=process.env.SEF_STRONG_GF==='1',openingJudgment=process.env.SEF_OPENING_JUDGMENT==='1',extendedStrongModel=process.env.SEF_STRONG_MODEL==='1',weakPreemptJudgment=process.env.SEF_WEAK_PREEMPT==='1',extendedStrongSelective=process.env.SEF_STRONG_SELECTIVE==='1';
 const ort=await import(pathToFileURL(path.join(ortDir,'ort.wasm.min.mjs')).href);
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const model=fs.readFileSync(modelPath),wasm=fs.readFileSync(path.join(ortDir,'ort-wasm-simd-threaded.wasm'));
@@ -43,15 +44,20 @@ function imp(x){return Math.sign(x)*thresholds.filter(t=>Math.abs(x)>=t).length;
 assert.equal(imp(10),0);assert.equal(imp(620),12);assert.equal(imp(-420),-9);
 const callName=i=>i===35?'PASS':i===36?'X':i===37?'XX':`${1+Math.floor(i/5)}${['C','D','H','S','NT'][i%5]}`;
 let inference=0;const nativeCache=new Map();
-async function native(b,history,seat){
+async function native(b,history,seat,allowed=null){
  const q={hand:b.hands[seat],dealer:b.dealer,vul:b.vul,history:history.map(x=>x.call),system:'gib_bbo',theirSystem:'gib_bbo'};
  // Same position can be used by several variants. Cache exactly own hand, public history and conditions.
- const k=JSON.stringify(q);if(nativeCache.has(k))return nativeCache.get(k);
- if(q.history.length>=47)return 'PASS';
- const f=encode(q),mask=legalCalls(q.history);
- const v=await session.run({x:new ort.Tensor('float32',f.x,[f.T,1272]),events:new ort.Tensor('int64',f.events,[f.T]),rel:new ort.Tensor('int64',f.rel,[f.T]),systems:new ort.Tensor('int64',f.systems,[2])});inference++;
- let best=-Infinity,idx=-1;for(let i=0;i<38;i++)if(mask[i]&&Number.isFinite(v.logits.data[i])&&v.logits.data[i]>best){best=v.logits.data[i];idx=i;}
- assert(idx>=0);const call=callName(idx);nativeCache.set(k,call);return call;
+ const k=JSON.stringify(q);
+ if(q.history.length>=47)return !allowed||allowed.includes('PASS')?'PASS':null;
+ const mask=legalCalls(q.history);let logits=nativeCache.get(k);
+ if(!logits){
+  const f=encode(q);
+  const v=await session.run({x:new ort.Tensor('float32',f.x,[f.T,1272]),events:new ort.Tensor('int64',f.events,[f.T]),rel:new ort.Tensor('int64',f.rel,[f.T]),systems:new ort.Tensor('int64',f.systems,[2])});inference++;
+  logits=Array.from(v.logits.data);nativeCache.set(k,logits);
+ }
+ let best=-Infinity,idx=-1;for(let i=0;i<38;i++)if(mask[i]&&(!allowed||allowed.includes(callName(i)))&&Number.isFinite(logits[i])&&logits[i]>best){best=logits[i];idx=i;}
+ if(allowed&&idx<0)return null;
+ assert(idx>=0);return callName(idx);
 }
 // Diagnostic only: a native fallback can actively invoke an announcement with a
 // different meaning in the target profile. Count it rather than claim conformance.
@@ -73,12 +79,13 @@ async function auction(b,table,candidateSide){
   const base=await native(b,history,seat);
   let call=base,rule=null;
   if(side===candidateSide&&!profileBlocked){
-   const q={dealer:b.dealer,seat,history,hand:b.hands[seat],nativeCall:base};
-   const direct=(extendedOpenings?(strongOpeningDecision(q,{twoAcesScheme:'color-rank'})||roudiDecision(q)):null)||experimentalSefDecision(q);
+   const q={dealer:b.dealer,seat,history,hand:b.hands[seat],nativeCall:base,vul:b.vul,openingJudgment,weakPreemptJudgment};
+   const direct=(extendedStrongSelective?strongSelectiveDecision(q):null)||(extendedStrongNT?strongNTDecision(q):null)||(extendedStrongGF?strongGameForceNaturalDecision(q):null)||(extendedOpenings?(strongOpeningDecision(q,{twoAcesScheme:'color-rank'})||roudiDecision(q)):null)||experimentalSefDecision(q);
    const landy=direct?null:multiLandyProposal(q);
    // Multi-Landy initial intervention needs judgment: preserve a native pass;
    // only reinterpret an active conventional intervention at this palier.
    let proposal=direct||(landy&&(!landy.judgmentRequired||/^(2[CDHS]|X)$/.test(base))?{call:landy.call,rule:'multi-landy-'+landy.kind,details:{continuation:landy.continuation}}:null);
+   if(!proposal&&extendedStrongModel){const view=strongModelView(q);if(view){const call=await native(b,view.history,seat,view.allowed);if(call)proposal={call,rule:view.kind,details:{continuation:'strong-game-force',projection:view.history.map(x=>x.call),allowed:view.allowed}};}}
    if(!proposal){const projection=projectFrenchToGib(q);if(projection){const virtualCall=await native(b,projection.history,seat);proposal=acceptProjectedDecision(projection,virtualCall,q);}}
    if(proposal&&isCallLegal(history,proposal.call,seat)){
     call=proposal.call;rule=proposal.rule;ruleKinds.add(rule);
@@ -110,5 +117,5 @@ for(let i=0;i<boards.length;i++){
 }
 await session.release();
 const family={};for(const b of results){const x=family[b.family]??={boards:0,imp:0,changed:0,uncovered:0,reserved:0};x.boards++;x.imp+=b.imp;x.changed+=Number(b.ns.overrides.length||b.ew.overrides.length)>0?1:0;x.uncovered+=Number(!!(b.ns.uncovered.length||b.ew.uncovered.length));x.reserved+=Number(!!(b.ns.reservedConflicts.length||b.ew.reservedConflicts.length));}
-const summary={boards:results.length,guardReserved,extendedOpenings,family,inferences:inference,imp:results.reduce((a,x)=>a+x.imp,0),wins:results.filter(x=>x.imp>0).length,losses:results.filter(x=>x.imp<0).length,ties:results.filter(x=>!x.imp).length,changedBoards:results.filter(x=>x.ns.overrides.length||x.ew.overrides.length).length,uncoveredBoards:results.filter(x=>x.ns.uncovered.length||x.ew.uncovered.length).length,reservedConflictsBoards:results.filter(x=>x.ns.reservedConflicts.length||x.ew.reservedConflicts.length).length};
+const summary={boards:results.length,guardReserved,extendedOpenings,extendedStrongNT,extendedStrongGF,openingJudgment,extendedStrongModel,weakPreemptJudgment,extendedStrongSelective,family,inferences:inference,imp:results.reduce((a,x)=>a+x.imp,0),wins:results.filter(x=>x.imp>0).length,losses:results.filter(x=>x.imp<0).length,ties:results.filter(x=>!x.imp).length,changedBoards:results.filter(x=>x.ns.overrides.length||x.ew.overrides.length).length,uncoveredBoards:results.filter(x=>x.ns.uncovered.length||x.ew.uncovered.length).length,reservedConflictsBoards:results.filter(x=>x.ns.reservedConflicts.length||x.ew.reservedConflicts.length).length};
 fs.writeFileSync(outfile,JSON.stringify({summary,results},null,2));console.log(JSON.stringify(summary));

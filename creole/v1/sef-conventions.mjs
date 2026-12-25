@@ -164,7 +164,7 @@ export function interpretRKCB3041(hand,trump,call){
  if(!possible.length)return null;
  return {trump,possibleCombined:possible,queenKnown:own.queen||reply.queen===true,own,reply};
 }
-export function experimentalSefDecision({dealer,seat,history,hand,nativeCall}={}){
+export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,openingJudgment}={}){
  const h=readHand(hand),a=cleanAuction(dealer,seat,history);if(!h||!a)return null;
  const c=a.calls.join(' '),p=h.points,L=s=>h.cards[s].length;
  const qualityMinor=['C','D'].find(m=>L(m)>=5&&(/[AK]/.test(h.cards[m])||(/Q/.test(h.cards[m])&&/J/.test(h.cards[m]))));
@@ -314,8 +314,12 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall}={}
  if(c==='1NT'&&ntInvite&&nativeCall!=='3NT')
   return result('2C','stayman-invitation-without-major',{points:p,continuation:'stayman-invitation'});
  const n=/^1([HS]) 1NT$/.exec(c);
- if(n&&p>=12&&p<=14&&L(n[1])===5&&h.shape==='5332')
-  return result('PASS','one-nt-nonforcing-minimum',{points:p});
+ if(n&&p>=12&&p<=14&&L(n[1])===5&&h.shape==='5332'){
+  // Nonforcing permits pass; it does not compel a maximum 14H opener
+  // to abandon a constructive rebid in a real side suit.
+  if(!(openingJudgment&&p===14&&/^2[CD]$/.test(nativeCall||'')&&L(nativeCall.at(-1))>=3))
+   return result('PASS','one-nt-nonforcing-minimum',{points:p});
+ }
  const r=/^1[CD] 1([HS]) 1NT$/.exec(c);
  if(r&&p>=11&&p<=12&&L(r[1])===5&&['5422','5332'].includes(h.shape))
   return result('2C','roudi-constant',{points:p,continuation:'roudi'});

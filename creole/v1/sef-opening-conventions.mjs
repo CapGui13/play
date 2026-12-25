@@ -99,7 +99,17 @@ export function strongOpeningDecision(q,{twoAcesScheme}={}){
   const f=strongOpeningClassification(q.hand);
   if(f)return choice(q,f.call,'strong-opening-'+f.kind,f.call==='2NT'?{}:{continuation:'strong-opening'});
   // Conservative candidate: a 6-card weak diamond cannot open natural 2D.
-  if(q.nativeCall==='2D'&&p.points<=10&&p.h.D.length===6&&Math.max(p.h.S.length,p.h.H.length)<4)return choice(q,'PASS','weak-2D-excluded');
+  if(q.nativeCall==='2D'&&p.points<=10&&p.h.D.length===6&&Math.max(p.h.S.length,p.h.H.length)<4){
+   // Optional research judgment, never a new SEF agreement: a quality six
+   // may support a 3D preempt in favorable vulnerability / third seat.
+   // Requires vulnerability explicitly supplied to avoid guessing.
+   const ownV=q.vul==='All'||q.vul==='Both'||q.vul===('NS'.includes(q.seat)?'NS':'EW');
+   const oppV=q.vul==='All'||q.vul==='Both'||q.vul===('NS'.includes(q.seat)?'EW':'NS');
+   const quality=p.h.D.split('').filter(r=>'AKQJ'.includes(r)).length>=2&&/[AK]/.test(p.h.D)&&/[JT]/.test(p.h.D);
+   if(q.weakPreemptJudgment&&['None','NS','EW','All','Both'].includes(q.vul)&&!ownV&&(oppV||q.history.length===2)&&q.history.length<3&&quality&&p.points>=6)
+    return choice(q,'3D','weak-2D-natural-preempt',{judgment:true});
+   return choice(q,'PASS','weak-2D-excluded');
+  }
  }
  if(seq==='2C')return choice(q,'2D','strong-indeterminate-relay',{continuation:'strong-opening'});
  if(seq==='2C 2D'&&strongOpeningClassification(q.hand)?.kind==='22-23-regular')return choice(q,'2NT','strong-indeterminate-22-23',{continuation:'strong-nt'});
@@ -108,5 +118,162 @@ export function strongOpeningDecision(q,{twoAcesScheme}={}){
   return call?choice(q,call,'strong-game-force-ace-response',{continuation:'strong-game-force'}):null;
  }
  if(/^2D 2[HS]$/.test(seq)&&['4333','4432','5332'].includes(p.shape)&&p.points>=24)return choice(q,'2NT','strong-game-force-regular',{continuation:'strong-nt'});
+ return null;
+}
+
+// Bounded 2NT continuation after a French strong opening. No raw GIB
+// interpretation of the artificial 2D response is required for these cases.
+// FFB first-cycle course 18/19, As de Trefle n°27 p.32.
+// This remains experimental; slam, competition and exceptional shapes
+// outside the explicitly covered range are deliberately unclassified.
+export function strongNTDecision(q){
+ const p=parse(q?.hand),seq=sequence(q);if(!p||seq===null)return null;
+ const match=/^(2C 2D|2D 2[HS]) 2NT(?: (.+))?$/.exec(seq);if(!match)return null;
+ const gf=match[1].startsWith('2D'),tail=match[2]||'',L=s=>p.h[s].length;
+ const balanced=['4333','4432','5332'].includes(p.shape),major=['H','S'].filter(m=>L(m)>=4),five=major.find(m=>L(m)>=5);
+ const twoMajors=major.length===2, opener=balanced&&(gf?p.points>=24:p.points>=22&&p.points<=23);
+ const game=gf||p.hl>=3,weak=!gf&&p.hl<=2, ordinary=p.hl<=(gf?5:7);
+ const act=(call,sub,next=true)=>choice(q,call,'strong-nt-'+sub,next?{continuation:'strong-nt'}:{});
+ if(!tail){
+  // Stayman/Texas even when responder is weak after a GF opening.
+  // After FI, a very weak hand without a 5+ major can stop at 2NT.
+  if(weak&&!five)return act('PASS','weak-stop',false);
+  if(weak&&five)return act(five==='H'?'3D':'3H','major-transfer');
+  if(!game&&!five)return null; // borderline 3 H/HL merits judgment
+  if(twoMajors&&ordinary)return act('3C','stayman');
+  if(five&&ordinary)return act(five==='H'?'3D':'3H','major-transfer');
+  if(major.length===1&&ordinary)return act('3C','stayman');
+  if(!major.length&&ordinary&&game&&(balanced||Math.max(L('C'),L('D'))<=6))return act('3NT','natural-game',false);
+ }
+ if(tail==='3C'&&opener){
+  // 3SA shows both four-card majors; 3D denies both.
+  return act(major.length===2?'3NT':major.length===1?'3'+major[0]:'3D','stayman-response');
+ }
+ if(/^3C 3[DHS]$/.test(tail)&&ordinary&&game){
+  const ans=tail.at(-1);
+  if(ans==='D'){
+   if(twoMajors&&five&&L(five)===5)return act(five==='H'?'3S':'3H','crossed-major');
+   if(!five)return act('3NT','stayman-no-fit',false);
+  }else if(L(ans)>=4)return act('4'+ans,'stayman-fit',false);
+  else if(!five)return act('3NT','stayman-misfit',false);
+ }
+ if(tail==='3C 3NT'&&ordinary&&game){
+  const m=major.sort((a,b)=>L(b)-L(a)||[...p.h[b]].reduce((n,r)=>n+({A:4,K:3,Q:2,J:1}[r]||0),0)-[...p.h[a]].reduce((n,r)=>n+({A:4,K:3,Q:2,J:1}[r]||0),0))[0];
+  if(m)return act(m==='H'?'4C':'4D','stayman-both-transfer');
+ }
+ if(/^3C 3NT 4[CD]$/.test(tail)&&opener&&twoMajors)return act(tail.endsWith('C')?'4H':'4S','stayman-both-rectify',false);
+ if(/^3C 3D 3[HS]$/.test(tail)&&opener){
+  const m=tail.endsWith('H')?'S':'H';
+  return act(L(m)>=3?'4'+m:'3NT','crossed-conclusion',false);
+ }
+ if(['3D','3H'].includes(tail)&&opener){
+  const m=tail==='3D'?'H':'S';
+  // Standard simple Texas: ensure 3M remains available for weak FI responders.
+  return act('3'+m,'major-rectification');
+ }
+ if(/^3D 3H$|^3H 3S$/.test(tail)&&ordinary){
+  const m=tail.at(-1);
+  if(L(m)>=5){
+   if(weak)return act('PASS','transfer-weak-stop',false);
+   if(game&&L(m)>=6)return act('4'+m,'transfer-six-game',false);
+   if(game&&L(m)===5)return act('3NT','transfer-five-choice',false);
+  }
+ }
+ if(/^3D 3H 3NT$|^3H 3S 3NT$/.test(tail)&&opener){
+  const m=tail[4];
+  return act(L(m)>=3?'4'+m:'PASS','transfer-five-conclusion',false);
+ }
+ if(opener&&/(?:3NT|4[HS])$/.test(tail)&&!/^3C 3NT$/.test(tail)&&!/^3C 3D 3[HS]$/.test(tail)){
+  // Do not reopen an ordinary responder's game sign-off on 22–23.
+  // For 24+ even slam-interest may remain: leave high-strength judgment open.
+  if(!gf||p.points<=26)return act('PASS','game-stop',false);
+ }
+ return null;
+}
+
+// Strong 2D: the CRM reply is artificial, but opener's rebid is natural.
+// Source: FFB first-cycle course 19. Bounded game-only and natural rebid
+// decisions; rare exceptional distributions and precise slam exploration
+// intentionally remain unresolved instead of pretending all sequences work.
+const crmCount={'2H':0,'2NT':0,'2S':1,'3C':1,'3D':1,'3H':2,'3S':2,'3NT':2,'4NT':3};
+export function strongGameForceNaturalDecision(q){
+ const p=parse(q?.hand),seq=sequence(q);if(!p||seq===null)return null;
+ const m=/^2D (2H|2S|2NT|3C|3D|3H|3S|3NT|4NT)(?: (.+))?$/.exec(seq);if(!m)return null;
+ const reply=m[1],tail=m[2]||'',n=crmCount[reply],L=s=>p.h[s].length,balanced=['4333','4432','5332'].includes(p.shape);
+ const strength=strongOpeningClassification(q.hand)?.kind==='game-forcing';
+ const act=(call,sub,next=true)=>choice(q,call,'strong-gf-'+sub,next?{continuation:'strong-game-force'}:{});
+ if(!tail&&strength){
+  const missing=4-p.aces.length-n;if(missing<0)return null;
+  if(balanced){
+   if(['2H','2S'].includes(reply))return act('2NT','natural-nt');
+   // 3NT remains natural at the next available level, not a gratuitous
+   // Blackwood. In the slam zone, retain uncertainty for separate policy.
+   if(['2NT','3C','3D','3H','3S'].includes(reply)&&p.points<=26)
+    return act('3NT','natural-high-nt');
+  }else{
+   const sorted=[...suits].sort((a,b)=>L(b)-L(a)||[...p.h[b]].reduce((k,r)=>k+({A:4,K:3,Q:2,J:1}[r]||0),0)-[...p.h[a]].reduce((k,r)=>k+({A:4,K:3,Q:2,J:1}[r]||0),0));
+   const suit=sorted[0];
+   if(L(suit)<5)return null;
+   // A jump to game is a sign-off only with two missing aces and a
+   // self-sufficient, long major. Do not equate 5-card length with a fit.
+   if(missing>=2&&'HS'.includes(suit)&&L(suit)>=7&&/[AK]/.test(p.h[suit])&&/[QJ]/.test(p.h[suit]))
+    return act('4'+suit,'major-game-two-aces-missing',false);
+   for(let level=2;level<=4;level++){
+    const call=level+suit;
+    if(isCallLegal(q.history,call,q.seat))return act(call,'natural-suit');
+   }
+  }
+ }
+ if(/^2[HS]$|^3[CDHS]$/.test(tail)){
+  const suit=tail.at(-1);
+  // An unequivocally weak partner can select the game after a natural
+  // major promise. Other suit/NT/slam choices need a complete state tree.
+  if('HS'.includes(suit)&&L(suit)>=3&&p.points<=5&&p.hl<=6)return act('4'+suit,'weak-major-fit',false);
+  if('HS'.includes(suit)&&balanced&&L(suit)<=2&&p.points<=5&&p.hl<=6&&[...suits].filter(s=>s!==suit).every(s=>/[AK]/.test(p.h[s])||(/Q/.test(p.h[s])&&L(s)>=3)))return act('3NT','weak-no-fit-stoppers',false);
+ }
+ if(/^3NT$/.test(tail)&&p.points<=5&&p.hl<=6&&L('H')<4&&L('S')<4&&balanced)
+  return act('PASS','weak-nt-stop',false);
+ if(/^4[HS]$/.test(tail)&&p.points<=7)return act('PASS','partner-game-stop',false);
+ if(/^([23][CDHS]) 4[HS]$/.test(tail)&&strength&&tail[1]===tail.at(-1)){
+  if(p.aces.length+n<=2||p.points<=25)return act('PASS','opener-game-stop',false);
+ }
+ return null;
+}
+
+// Minimal repairs to avoid weak-2D native semantics in unmistakable cases.
+// Keep other native natural calls, not an all-purpose artificial rank mask.
+// Quantitative 4NT is only accepted after a natural NT description and with
+// no agreed trump. This branch is tested separately, never auto-deployed.
+export function strongSelectiveDecision(q){
+ const p=parse(q?.hand),seq=sequence(q);if(!p||seq===null)return null;
+ const m=/^2D (2H|2S|2NT|3C|3D|3H|3S|3NT|4NT)(?: (.+))?$/.exec(seq);if(!m)return null;
+ const n=crmCount[m[1]],tail=m[2]||'',L=s=>p.h[s].length,balanced=['4333','4432','5332'].includes(p.shape);
+ const strength=strongOpeningClassification(q.hand)?.kind==='game-forcing',missing=4-p.aces.length-n;
+ const act=(call,sub,next=true)=>choice(q,call,'strong-selective-'+sub,next?{continuation:'strong-game-force'}:{});
+ if(strength&&missing>=0&&!tail){
+  // If the native model treats 2D as weak and responds with a meaningless
+  // direct 4NT/5NT, replace only that ambiguous rebid.
+  if(/^(PASS|[4567]NT)$/.test(q.nativeCall||'')){
+   if(balanced){
+    if(['2H','2S'].includes(m[1]))return act('2NT','natural-nt');
+    if(['2NT','3C','3D','3H','3S'].includes(m[1]))return act('3NT','natural-high-nt');
+   }else{
+    const ss=[...suits].sort((a,b)=>L(b)-L(a)||[...p.h[b]].reduce((k,r)=>k+({A:4,K:3,Q:2,J:1}[r]||0),0)-[...p.h[a]].reduce((k,r)=>k+({A:4,K:3,Q:2,J:1}[r]||0),0));
+    if(L(ss[0])>=5)for(let level=2;level<=4;level++){const c=level+ss[0];if(isCallLegal(q.history,c,q.seat))return act(c,'natural-suit');}
+   }
+  }
+ }
+ // Game forcing does not mean slam forcing. Opener has exact ace count
+ // from CRM. With two absent aces and no void, a game sign-off must stop.
+ if(strength&&missing>=2&&[...suits].every(s=>L(s)>0)&&/(?:^| )(3NT|4[HS]|5[CD])$/.test(tail)&&!/^2NT 3C 3NT$/.test(tail))
+  return act('PASS','two-aces-missing-stop',false);
+ // Quantitative NT invitations with a balanced hand but no agreed fit:
+ // 24+ regular opposite 8H makes the 33H target plausible.
+ if(balanced&&p.points>=8&&L('H')<4&&L('S')<4&&(/^(2NT|3NT)$/.test(tail)||/^2NT 3C 3D$/.test(tail)))
+  return act('4NT','quantitative-invite');
+ if(strength&&balanced&&/^(2NT|3NT|2NT 3C 3D) 4NT$/.test(tail)){
+  if(missing>=2||p.points===24)return act('PASS','quantitative-decline',false);
+  if(p.points>=25&&missing<=1)return act('6NT','quantitative-accept',false);
+ }
  return null;
 }
