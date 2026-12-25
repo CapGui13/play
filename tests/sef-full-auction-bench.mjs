@@ -7,13 +7,14 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {encode,legalCalls} from '../creole/v1/feature-encoder.mjs';
 import {experimentalSefDecision,multiLandyProposal} from '../creole/v1/sef-conventions.mjs';
+import {roudiDecision,strongOpeningDecision} from '../creole/v1/sef-opening-conventions.mjs';
 import {projectFrenchToGib,acceptProjectedDecision} from '../creole/v1/sef-semantic-projection.mjs';
 import {isCallLegal,isAuctionOver,currentTurnSeat,determineContract} from '../creole/v1/play-rules.mjs';
 const root=fileURLToPath(new URL('../creole/v1/',import.meta.url));
 const ortDir=process.env.CREOLE_ORT_DIR||path.join(root,'node_modules/onnxruntime-web/dist');
 const modelPath=process.env.CREOLE_MODEL||path.join(root,'creole-bids-half-storage.onnx');
 const input=process.argv[2]||'top16',outfile=process.argv[3]||'full-auction-bench.json';
-const guardReserved=process.env.SEF_RAW_FALLBACK!=='1';
+const guardReserved=process.env.SEF_RAW_FALLBACK!=='1',extendedOpenings=process.env.SEF_EXTENDED==='1';
 const ort=await import(pathToFileURL(path.join(ortDir,'ort.wasm.min.mjs')).href);
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const model=fs.readFileSync(modelPath),wasm=fs.readFileSync(path.join(ortDir,'ort-wasm-simd-threaded.wasm'));
@@ -58,6 +59,8 @@ function reservedCallConflict(history,seat,base,hand){
  const bids=history.filter(x=>x.call!=='PASS');
  const c=bids.map(x=>x.call).join(' '),own=x=>'NS'.includes(x)=== 'NS'.includes(seat);
  if(!bids.length&&base==='2D')return 'opening-2D';
+ if(extendedOpenings&&!bids.length&&base==='2C')return 'opening-2C-uncertain';
+ if(extendedOpenings&&/^1[CD] 1[HS] 1NT$/.test(c)&&own(bids[0].seat)&&['2C','2D'].includes(base))return 'roudi-ambiguous-native-relay';
  if(c==='1NT'&&own(bids[0].seat)&&['2S','2NT','3C','3D'].includes(base))return 'nt-response-reserved';
  if(c==='1NT'&&!own(bids[0].seat)&&['X','2C','2D','2H','2S'].includes(base))return 'multi-landy-reserved';
  if(/^1[HS]$/.test(c)&&own(bids[0].seat)&&['2NT','3'+c[1]].includes(base))return 'major-support-reserved';
@@ -71,7 +74,7 @@ async function auction(b,table,candidateSide){
   let call=base,rule=null;
   if(side===candidateSide&&!profileBlocked){
    const q={dealer:b.dealer,seat,history,hand:b.hands[seat],nativeCall:base};
-   const direct=experimentalSefDecision(q);
+   const direct=(extendedOpenings?(strongOpeningDecision(q,{twoAcesScheme:'color-rank'})||roudiDecision(q)):null)||experimentalSefDecision(q);
    const landy=direct?null:multiLandyProposal(q);
    // Multi-Landy initial intervention needs judgment: preserve a native pass;
    // only reinterpret an active conventional intervention at this palier.
@@ -107,5 +110,5 @@ for(let i=0;i<boards.length;i++){
 }
 await session.release();
 const family={};for(const b of results){const x=family[b.family]??={boards:0,imp:0,changed:0,uncovered:0,reserved:0};x.boards++;x.imp+=b.imp;x.changed+=Number(b.ns.overrides.length||b.ew.overrides.length)>0?1:0;x.uncovered+=Number(!!(b.ns.uncovered.length||b.ew.uncovered.length));x.reserved+=Number(!!(b.ns.reservedConflicts.length||b.ew.reservedConflicts.length));}
-const summary={boards:results.length,guardReserved,family,inferences:inference,imp:results.reduce((a,x)=>a+x.imp,0),wins:results.filter(x=>x.imp>0).length,losses:results.filter(x=>x.imp<0).length,ties:results.filter(x=>!x.imp).length,changedBoards:results.filter(x=>x.ns.overrides.length||x.ew.overrides.length).length,uncoveredBoards:results.filter(x=>x.ns.uncovered.length||x.ew.uncovered.length).length,reservedConflictsBoards:results.filter(x=>x.ns.reservedConflicts.length||x.ew.reservedConflicts.length).length};
+const summary={boards:results.length,guardReserved,extendedOpenings,family,inferences:inference,imp:results.reduce((a,x)=>a+x.imp,0),wins:results.filter(x=>x.imp>0).length,losses:results.filter(x=>x.imp<0).length,ties:results.filter(x=>!x.imp).length,changedBoards:results.filter(x=>x.ns.overrides.length||x.ew.overrides.length).length,uncoveredBoards:results.filter(x=>x.ns.uncovered.length||x.ew.uncovered.length).length,reservedConflictsBoards:results.filter(x=>x.ns.reservedConflicts.length||x.ew.reservedConflicts.length).length};
 fs.writeFileSync(outfile,JSON.stringify({summary,results},null,2));console.log(JSON.stringify(summary));

@@ -38,4 +38,9 @@ assert.equal(decide(pos(['1NT','2C','2NT','4S'],'AQ83.KQJ9.A54.87'))?.call,'PASS
 assert.equal(decide(pos(['1NT','2C','3C','3NT'],'AK83.KQJ9.A54.87'))?.call,'PASS');
 assert.equal(multiLandyProposal(pos(['1NT','2C','PASS','2D','PASS','2H','PASS'],'KJ8.Q72.9872.872','N',true))?.call,'PASS');
 assert.equal(multiLandyProposal(pos(['1NT','2D','PASS','2H','PASS','2S','PASS'],'KJ83.72.A72.9872','N',true))?.call,'PASS');
-console.log(JSON.stringify({pass:true,projectionContexts:16,negativeContexts:5,nativeJudgmentAndContinuations:11,rotation:'NESW'}));
+assert.equal(decide({...pos(['1NT'],'3.T6.KQT97543.Q3'),nativeCall:'3NT'}),null,'running long minor preserves native natural game');
+assert.equal(decide({...pos(['1NT'],'832.T7.65.AQJ732'),nativeCall:'2C'})?.call,'2C','quality length invitation');
+assert.equal(decide(pos(['1NT','2C','2H'],'832.T7.65.AQJ732'))?.call,'2NT','length invitation continuation');
+assert.equal(multiLandyOptions('8754.KQ.AT97652.').some(x=>x.call==='X'),true);
+assert.equal(multiLandyProposal({...pos(['1NT'],'8754.KQ.AT97652.','N',true),nativeCall:'2C'}),null,'non-equivalent artificial double deferred');
+console.log(JSON.stringify({pass:true,projectionContexts:16,negativeContexts:5,nativeJudgmentAndContinuations:16,rotation:'NESW'}));

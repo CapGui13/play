@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import {roudiDecision,strongOpeningClassification,strongAceResponse,strongOpeningDecision} from '../creole/v1/sef-opening-conventions.mjs';
+function pos(bids,hand,dealer='N',full=false){const seats='NESW',i=seats.indexOf(dealer),calls=full?bids:bids.flatMap(c=>[c,'PASS']);return {dealer,seat:seats[(i+calls.length)%4],history:calls.map((call,j)=>({seat:seats[(i+j)%4],call})),hand};}
+const rows=[
+ ['R01',['1C','1S','1NT'],'KQJ83.72.AJ73.82','2C'],['R02',['1D','1S','1NT'],'KQJ83.72.82.AJ73','2C'],
+ ['R03',['1D','1S','1NT','2C'],'A83.KQ7.KJ87.952','2H'],['R04',['1D','1S','1NT','2C'],'A83.KQ7.AJ87.952','2S'],
+ ['Roudi-2fit',['1C','1S','1NT','2C'],'A8.KQ7.AJ87.9523','2D'],
+ ['Roudi-weak-C',['1C','1S','1NT'],'J964.4.Q6.KJ9753','2C'],
+ ['Roudi-weak-C-return',['1C','1S','1NT','2C','2H'],'J964.4.Q6.KJ9753','3C'],
+ ['Roudi-weak-C-opener-stop',['1C','1S','1NT','2C','2H','3C'],'A83.KQ7.KJ87.952','PASS'],
+ ['Roudi-no-fit-NT-invite',['1C','1S','1NT','2C','2D'],'AQ962.Q4.K95.764','2NT'],
+ ['Roudi-six-invite',['1D','1S','1NT','2C','2D'],'KQT963.3.A94.974','3S'],
+ ['Roudi-six-fit-game',['1D','1S','1NT','2C','2H'],'KQT963.3.A94.974','4S'],
+ ['Roudi-fit-max-game',['1C','1H','1NT','2C','2S'],'K7.AK862.QJ6.542','4H'],
+ ['Roudi-min-stop',['1C','1H','1NT','2C','2H'],'K7.KQ862.QJ6.542','PASS'],
+ ['Roudi-strong-no-fit-game',['1D','1H','1NT','2C','2D'],'K7.KQT82.AJ6.542','3NT'],
+ ['Roudi-other-major',['1C','1S','1NT','2C','2D'],'AQ975.KJ54.9.875','2H']
+];
+for(const [id,bids,hand,wanted] of rows)for(const d of 'NESW')assert.equal(roudiDecision(pos(bids,hand,d))?.call,wanted,id+' '+d);
+for(const [hand,wanted] of [['AKJ3.KQ7.AK87.K5','2C'],['AKQ3.KQ7.AK87.K5','2D'],['AKQJ83.AK7.AK7.5','2D'],['AQ3.KQ7.AK87.Q52','2NT']])assert.equal(strongOpeningClassification(hand)?.call,wanted,hand);
+assert.equal(strongOpeningDecision({...pos([],'83.72.KQJT83.852'),nativeCall:'2D'})?.call,'PASS');
+assert.equal(strongOpeningDecision(pos(['2C'],'83.72.KQJT83.852'))?.call,'2D');
+assert.equal(strongOpeningDecision(pos(['2C','2D'],'AKJ3.KQ7.AK87.K5'))?.call,'2NT');
+assert.equal(strongOpeningDecision(pos(['2D','2H'],'AKQ3.KQ7.AK87.K5'))?.call,'2NT');
+assert.equal(strongAceResponse('K83.72.QT983.852'),'2H');
+assert.equal(strongAceResponse('K83.K2.T9873.852'),'2NT');
+assert.equal(strongAceResponse('A83.72.QT983.852'),'2S');
+assert.equal(strongAceResponse('K83.72.AT983.852'),'3D');
+assert.equal(strongAceResponse('K83.72.QT983.A52'),'3C');
+assert.equal(strongAceResponse('A83.72.AT983.852'),null);
+assert.equal(strongAceResponse('A83.72.AT983.852','simple-3NT'),'3NT');
+assert.equal(strongAceResponse('A83.A2.QT983.852','color-rank'),'3S');
+assert.equal(strongAceResponse('K83.A2.AT983.852','color-rank'),'3H');
+assert.equal(strongAceResponse('A83.72.QT983.A52','color-rank'),'3H');
+assert.equal(strongAceResponse('A83.72.AT983.852','color-rank'),'3NT');
+assert.equal(strongAceResponse('K83.72.AT983.A52','color-rank'),'3S');
+assert.equal(strongAceResponse('K83.A2.QT983.A52','color-rank'),'3NT');
+assert.equal(strongAceResponse('A83.A2.AT983.852','color-rank'),'4NT');
+assert.equal(strongAceResponse('A83.A2.AT983.A52','color-rank'),null);
+console.log(JSON.stringify({pass:true,roudiCases:rows.length,rotated:rows.length*4,strongCases:23}));

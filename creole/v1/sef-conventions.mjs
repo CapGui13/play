@@ -92,7 +92,10 @@ export function multiLandyProposal({dealer,seat,history,hand,nativeCall}={}){
    const semantic=nativeCall==='2D'?'both-majors':nativeCall==='2C'?'single-major':/^[2][HS]$/.test(nativeCall)?'major-minor':null;
    const exact=options?.find(o=>o.kind===semantic&&(o.kind!=='major-minor'||o.call===nativeCall));
    if(exact)f=exact;
-   else if(nativeCall==='X')return null;
+   else if(nativeCall==='X'||f?.kind==='minor-major')return null;
+   // An artificial minor/major double is not semantically interchangeable
+   // with a GIB penalty double or one-suit intervention. Classify it but do
+   // not activate it in a partial policy before its continuation is complete.
    // Other shape-valid translations remain proposals requiring judgment.
   }
   return f?.call&&isCallLegal(a.history,f.call,seat)?{...f,judgmentRequired:true,continuation:'multi-landy'}:null;
@@ -164,7 +167,10 @@ export function interpretRKCB3041(hand,trump,call){
 export function experimentalSefDecision({dealer,seat,history,hand,nativeCall}={}){
  const h=readHand(hand),a=cleanAuction(dealer,seat,history);if(!h||!a)return null;
  const c=a.calls.join(' '),p=h.points,L=s=>h.cards[s].length;
- const ntInvite=p>=8&&p<=9&&L('H')<4&&L('S')<4&&Math.max(L('C'),L('D'))<=5&&!(L('C')===5&&L('D')===5);
+ const qualityMinor=['C','D'].find(m=>L(m)>=5&&(/[AK]/.test(h.cards[m])||(/Q/.test(h.cards[m])&&/J/.test(h.cards[m]))));
+ const hl=p+(qualityMinor?Math.max(0,L(qualityMinor)-4):0);
+ const upgradedMinorInvite=!!qualityMinor&&L(qualityMinor)>=6&&p<=7&&hl>=8&&hl<=9;
+ const ntInvite=L('H')<4&&L('S')<4&&!(L('C')>=5&&L('D')>=5)&&((p>=8&&p<=9&&Math.max(L('C'),L('D'))<=5)||upgradedMinorInvite);
  const passedBeforeOpening=a.history.slice(0,a.history.findIndex(x=>x.call!=='PASS')).some(x=>x.seat===seat);
  const result=(call,rule,details={})=>isCallLegal(a.history,call,seat)?{call,rule,details}:null;
  const trump=agreedTrumpRKCB(a.calls);
@@ -185,7 +191,13 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall}={}
  // Confirmed minor Texas: separate initial weak hand, opener's positive/neutral
  // modulation, and weak responder's required return to the minor or pass.
  const weakMinor=['C','D'].find(m=>p<=7&&L(m)>=6&&L('H')<4&&L('S')<4&&L(m==='C'?'D':'C')<5);
- if(c==='1NT'&&weakMinor)return result(weakMinor==='C'?'2S':'2NT','weak-minor-transfer',{trump:weakMinor,continuation:'minor-transfer'});
+ if(c==='1NT'&&weakMinor){
+  // The natural 3NT game call has the same meaning in both profiles.
+  // Don't downgrade a running, very long minor simply because HCP <= 7.
+  if(nativeCall==='3NT'||(/^5[CD]$/.test(nativeCall||'')&&nativeCall.endsWith(weakMinor)))return null;
+  if(upgradedMinorInvite&&nativeCall==='2C')return result('2C','stayman-length-adjusted-invitation',{trump:weakMinor,continuation:'stayman-invitation'});
+  return result(weakMinor==='C'?'2S':'2NT','weak-minor-transfer',{trump:weakMinor,continuation:'minor-transfer'});
+ }
  if(c==='1NT 2S'||c==='1NT 2NT'){
   const m=c.endsWith('2S')?'C':'D',positive=minorTransferPositive(hand,m);
   const call=m==='C'?(positive?'2NT':'3C'):(positive?'3C':'3D');
@@ -197,7 +209,7 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall}={}
  // a sign-off. The opener must stop, not treat it as a new GIB natural suit.
  if(c==='1NT 2S 2NT 3C'||c==='1NT 2NT 3C 3D')return result('PASS','minor-transfer-opener-stop',{trump:c.at(-1)});
 
- if(c==='1NT 2C 2NT'&&p===8&&ntInvite)return result('PASS','stayman-both-minimum-invitation-stop');
+ if(c==='1NT 2C 2NT'&&(p===8||upgradedMinorInvite)&&ntInvite)return result('PASS','stayman-both-minimum-invitation-stop');
  if(c==='1NT 2C 3C'&&ntInvite)return result('3NT','stayman-both-maximum-invitation-game');
  if((c==='1NT 2C 2NT'||c==='1NT 2C 3C')&&p>=8&&p<=14){
   const majors=['H','S'].filter(m=>L(m)>=4).sort((a,b)=>L(b)-L(a)||[...h.cards[b]].reduce((n,r)=>n+({A:4,K:3,Q:2,J:1}[r]||0),0)-[...h.cards[a]].reduce((n,r)=>n+({A:4,K:3,Q:2,J:1}[r]||0),0));

@@ -32,7 +32,8 @@ const hcp=h=>[...h].reduce((n,r)=>n+({A:4,K:3,Q:2,J:1}[r]||0),0),len=(h,s)=>h.sp
 const shape=h=>h.split('.').map(x=>x.length).sort((a,b)=>b-a).join('');
 const nt=h=>hcp(h)>=15&&hcp(h)<=17&&['4333','4432','5332'].includes(shape(h));
 const major=h=>hcp(h)>=12&&hcp(h)<=17&&Math.max(len(h,'H'),len(h,'S'))>=5;
-const f=[...['random','nt-invite','minor-texas','double-stayman','major-limit-or-gf','multi-landy','slam-fit']].map(name=>({name,n:name==='random'?150:50}));
+const randomOnly=Number(process.env.SEF_RANDOM_ONLY||0);assert(Number.isInteger(randomOnly)&&randomOnly>=0&&randomOnly<=5000);
+const openingStress=process.env.SEF_OPENING_STRESS==='1';const f=randomOnly?[{name:'random',n:randomOnly}]:openingStress?['roudi-five','roudi-weak-club','strong-22-23','strong-24-plus','weak-6D','strong-20-21-control'].map(name=>({name,n:50})):['random','nt-invite','minor-texas','double-stayman','major-limit-or-gf','multi-landy','slam-fit'].map(name=>({name,n:name==='random'?150:50}));
 const cond={
  random:()=>true,
  'nt-invite':(o,p)=>nt(o)&&hcp(p)>=8&&hcp(p)<=9&&Math.max(len(p,'H'),len(p,'S'))<4,
@@ -40,7 +41,13 @@ const cond={
  'double-stayman':(o,p)=>nt(o)&&hcp(p)>=10&&hcp(p)<=15&&['4333','4432'].includes(shape(p))&&Math.min(len(p,'H'),len(p,'S'))>=3&&!(len(p,'H')===4&&len(p,'S')===4),
  'major-limit-or-gf':(o,p)=>major(o)&&['H','S'].some(s=>{const x=fitEvaluation(p,s,5);return len(o,s)>=5&&x&&x.trumps>=3&&x.trumps<=4&&x.hld>=11&&x.hld<=16;}),
  'multi-landy':(o,p,e)=>nt(o)&&hcp(e)>=8&&hcp(e)<=16&&!!multiLandyShape(e)?.call,
- 'slam-fit':(o,p)=>hcp(o)+hcp(p)>=29&&['H','S'].some(s=>len(o,s)>=5&&len(p,s)>=3)&&hcp(o)>=12&&hcp(p)>=11
+ 'slam-fit':(o,p)=>hcp(o)+hcp(p)>=29&&['H','S'].some(s=>len(o,s)>=5&&len(p,s)>=3)&&hcp(o)>=12&&hcp(p)>=11,
+ 'roudi-five':(o,p)=>hcp(o)>=12&&hcp(o)<=14&&['4333','4432','5332'].includes(shape(o))&&Math.max(len(o,'H'),len(o,'S'))<5&&hcp(p)>=10&&hcp(p)<=14&&Math.max(len(p,'H'),len(p,'S'))===5,
+ 'roudi-weak-club':(o,p)=>hcp(o)>=12&&hcp(o)<=14&&['4333','4432','5332'].includes(shape(o))&&Math.max(len(o,'H'),len(o,'S'))<5&&hcp(p)>=5&&hcp(p)<=9&&Math.max(len(p,'H'),len(p,'S'))===4&&len(p,'C')>=6,
+ 'strong-22-23':o=>hcp(o)>=22&&hcp(o)<=23&&['4333','4432','5332'].includes(shape(o)),
+ 'strong-24-plus':o=>hcp(o)>=24,
+ 'weak-6D':o=>hcp(o)>=6&&hcp(o)<=10&&len(o,'D')===6&&Math.max(len(o,'H'),len(o,'S'))<4,
+ 'strong-20-21-control':o=>hcp(o)>=20&&hcp(o)<=21&&['4333','4432','5332'].includes(shape(o))
 };
 const vulPattern=['None','NS','EW','All','NS','EW','All','None','EW','All','None','NS','All','None','NS','EW'];
 const out=[],tables=[];const used=new Set;let attempts=0;
@@ -52,7 +59,7 @@ for(const group of f){
   if(!cond[group.name](hands[dealer],hands[seats[(i+2)%4]],hands[seats[(i+1)%4]]))continue;
   const key=JSON.stringify(hands);if(used.has(key))continue;used.add(key);
   const b={id,dealer,vul:vulPattern[(id-1)%16],hands,family:group.name};
-  out.push(b);tables.push(solve(b));got++;
+  out.push(b);tables.push(solve(b));got++;if(randomOnly&&got%100===0)console.log(group.name,got,'of',group.n);
  }
  console.log(group.name,got,'cumulative',out.length,'attempts',attempts);
 }
