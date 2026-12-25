@@ -1,6 +1,6 @@
 import {isAuctionOver,isCallLegal,currentTurnSeat} from './play-rules.mjs';
 const seats='NESW';
-export function createCreoleEngine({workerFactory=()=>new Worker(new URL('./creole-worker.mjs',import.meta.url),{type:'module'}),timeout=20000,initTimeout=120000,onProgress=()=>{},freshAssets=false}={}){
+export function createCreoleEngine({workerFactory=()=>new Worker(new URL('./creole-worker.mjs',import.meta.url),{type:'module'}),timeout=20000,initTimeout=120000,onProgress=()=>{},freshAssets=false,cachedOnly=false}={}){
  let worker,sequence=0,waiters=new Map(),initial,ready=false;
  function destroy(reason='worker reset'){
   const old=worker;worker=undefined;initial=undefined;ready=false;
@@ -29,7 +29,7 @@ export function createCreoleEngine({workerFactory=()=>new Worker(new URL('./creo
    const instance=worker,id=++sequence;
    const timer=setTimeout(()=>{if(worker===instance&&waiters.has(id))destroy(kind==='init'?'worker-init-timeout':'worker-bid-timeout');},kind==='init'?initTimeout:timeout);
    waiters.set(id,{resolve,reject,timer,kind});
-   try{instance.postMessage({id,kind,position,freshAssets:kind==='init'&&freshAssets});}
+   try{instance.postMessage({id,kind,position,freshAssets:kind==='init'&&freshAssets,cachedOnly});}
    catch(error){destroy('worker-message-error');}
   });
  }
