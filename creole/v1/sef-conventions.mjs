@@ -222,6 +222,9 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall}={}
    if(f.kind==='forcing-game'){
     const other=[...SUITS].filter(x=>x!==m&&L(x)>=4).sort((a,b)=>L(b)-L(a)||'SHDC'.indexOf(a)-'SHDC'.indexOf(b));
     if(other.length){const suit=other[0],call=(m==='H'&&suit==='S'?'1':'2')+suit;return result(call,'major-forcing-change',{...f,trump:m,continuation:'major-delayed-fit'});}
+    // The target profile explicitly allows 2C d'attente, even on a doubleton,
+    // with an adequate game-forcing hand and no genuine natural new suit.
+    if(L('C')>=2)return result('2C','major-forcing-catchall',{...f,trump:m,continuation:'major-delayed-fit',catchall:true});
    }
   }
  }
@@ -257,7 +260,16 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall}={}
  const delayed=/^1([HS]) ([12])([CDHS]) ([12][CDHS]|[123]NT)$/.exec(c);
  if(delayed&&!passedBeforeOpening&&delayed[3]!==delayed[1]&&a.bids[1].seat===seat){
   const m=delayed[1],f=majorSupportClass(hand,m);
-  if(f?.kind==='forcing-game'&&L(delayed[3])>=4)return result(f.delayedLevel+m,'major-delayed-fit',{...f,trump:m,continuation:f.delayedLevel===3?'slam-interest':'game'});
+  const genuine=L(delayed[3])>=4,catchall=delayed[2]==='2'&&delayed[3]==='C'&&L('C')>=2&&[...SUITS].every(x=>x===m||L(x)<4);
+  if(f?.kind==='forcing-game'&&(genuine||catchall)){
+   let level=f.delayedLevel;
+   // 1M-1X-2NT is the documented 18–19 jump. With this additional
+   // information, 14+ HLD can justify exploring slam; on a 13-HLD border,
+   // keep the native model's 3M invitation when it chooses one.
+   const knownStrong=delayed[2]==='1'&&delayed[4]==='2NT';
+   if(knownStrong&&(f.hld>=14||(f.hld>=13&&nativeCall==='3'+m)))level=3;
+   return result(level+m,'major-delayed-fit',{...f,trump:m,catchall,knownStrong,continuation:level===3?'slam-interest':'game'});
+  }
  }
  if(c==='1NT 2C'&&L('S')===4&&L('H')===4&&h.shape==='4432'&&p>=15&&p<=17)
   return result(p===17?'3C':'2NT','stayman-both-majors',{points:p,continuation:'stayman-both-majors'});

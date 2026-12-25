@@ -34,3 +34,6 @@ Nouvelle mesure sur corpus de travail 2026122601 puis corpus indépendant 202612
 
 ### Résultat de la passe 3, même corpus (diagnostic réutilisé)
 +108 IMP (27 gains, 14 pertes, 409 égalités), 6 142 inférences distinctes. 192 donnes avec modification, 140 avec suites non couvertes, 12 avec appels réservés non couverts. Par strate : aléatoires −5, invitations +3, Texas mineurs +9, Double Stayman +2, soutiens +42, Multi-Landy +24, chelems +33. Intervalle bootstrap descriptif [+0,011 ; +0,469] IMP/donne, **non interprétable comme test indépendant** après les corrections guidées par ce corpus. Les 12 chemins à appel natif réservé sont laissés en GIB pour le diagnostic, sans réinterprétation. Les autres suites non couvertes restent à résoudre. Attendre la seconde graine indépendante avant de juger.
+
+## Passe 4 — deux clarifications avant lecture du holdout
+Avec fit FM et aucune autre couleur naturelle valable, 2♣ d'attente est possible même avec un doubleton. Après le saut de l'ouvreur à 2SA (18–19 H), la recherche de chelem peut justifier le fit à 3M même sous 16 HLD : règle prudente 14+ HLD, seuil 13 HLD au jugement du modèle. La règle ne suppose pas que 1M-2X-2SA montre nécessairement 18–19 H. Tests ciblés mis à jour. Ces changements sont arrêtés avant consultation des résultats de la deuxième graine ; les passes 3 et 4 seront comparées sur ce holdout.
