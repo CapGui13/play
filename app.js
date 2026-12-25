@@ -1113,6 +1113,7 @@ function updateRobotEngineOptionUi() {
             ? 'Variante PONS : ouverture de 1SA faible 12-14H'
             : 'La variante 1SA faible est disponible avec PONS uniquement.';
     }
+    updateCreoleLobbyStatus();
 }
 
 async function ensureBrlClientReady(engine = robotEngine) {
@@ -1123,11 +1124,151 @@ async function ensureBrlClientReady(engine = robotEngine) {
     return window.BrlEngine.ensureReady(model);
 }
 
-// Creole: option live, modèle local chargé uniquement lorsqu'il est sélectionné.
+// Creole: option live. Unique tentative active, progrès réels et échéances bornées.
 let creoleEngine = null;
 let creoleModulePromise = null;
-// A first visit can select Creole before the PWA controller claims this page.
-// Wait briefly only on selection so every optional model asset can enter the runtime cache.
+let creoleModuleRetry = 0;
+let creoleLoadPromise = null;
+let creoleBootAttempt = null;
+let creoleLoadState = 'idle';
+let creoleLoadStage = '';
+let creoleFailureText = '';
+let creoleFreshNext = false;
+let creoleAutoPreloadRoom = null;
+const CREOLE_BOOT_TOTAL_MS = 120000;
+const CREOLE_STAGE_MS = {
+    sw: 5500, module: 25000, 'worker-start': 25000, 'worker-ready': 10000,
+    'wasm-download': 30000, 'model-download': 30000, 'session-init': 45000
+};
+const CREOLE_STAGE_LABELS = {
+    sw: 'Préparation du cache local',
+    module: 'Chargement des composants Creole',
+    'worker-start': 'Démarrage du moteur en arrière-plan',
+    'worker-ready': 'Moteur en arrière-plan démarré',
+    'wasm-download': 'Téléchargement de WebAssembly',
+    'model-download': 'Téléchargement du modèle',
+    'session-init': 'Compilation WebAssembly et initialisation du modèle',
+    ready: 'Moteur prêt'
+};
+function updateCreoleLobbyStatus() {
+    const el = document.getElementById('creoleEngineStatus');
+    const pons = document.getElementById('ponsEngineStatus');
+    const diag = document.getElementById('creoleEngineDiagnostic');
+    const selected = myRole === 'host' && robotEngine === 'creole';
+    if (pons) pons.style.display = selected ? 'none' : '';
+    if (diag) diag.hidden = !selected || creoleLoadState !== 'error';
+    if (!el) return;
+    el.hidden = !selected;
+    if (!selected) return;
+    const state = robotBiddingMode === 'passOnly' ? 'off' :
+        creoleEngine?.isReady() ? 'ready' : (creoleLoadState === 'ready' ? 'idle' : creoleLoadState);
+    const messages = {
+        off: 'Robots désactivés.',
+        idle: 'Creole : prêt à charger (~64 Mio au premier chargement).',
+        loading: 'Creole : ' + (creoleLoadStage || 'préparation…'),
+        ready: 'Creole : moteur prêt.',
+        error: 'Creole : ' + creoleFailureText + ' Relance pour réessayer.'
+    };
+    el.className = `wbridge-status ${state === 'ready' ? 'is-online' : 'is-offline'}`;
+    el.textContent = messages[state] || messages.idle;
+}
+function creoleStageLabel(stage, loaded, total) {
+    const label = CREOLE_STAGE_LABELS[stage] || 'Préparation Creole';
+    if (!(Number.isFinite(loaded) && Number.isFinite(total) && total > 0)) return label;
+    const percent = Math.floor(Math.max(0, Math.min(1, loaded / total)) * 100);
+    return `${label} : ${percent} % (${(loaded / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} Mio)`;
+}
+function clearCreoleAttemptTimers(a) {
+    clearTimeout(a.totalTimer); clearTimeout(a.stageTimer);
+    document.removeEventListener('visibilitychange', a.onVisibility);
+}
+function settleCreoleAttempt(a, error = null, cancelled = false) {
+    if (creoleBootAttempt !== a) return;
+    creoleBootAttempt = null;
+    creoleLoadPromise = null;
+    clearCreoleAttemptTimers(a);
+    if (!error) {
+        creoleEngine = a.engine; creoleLoadState = 'ready'; creoleLoadStage = 'Moteur prêt';
+        creoleFreshNext = false;
+        recordPlayPerfMilestone('creole-ready');
+        updateCreoleLobbyStatus(); a.resolve(creoleEngine);
+        return;
+    }
+    if (a.engine) a.engine.destroy(cancelled ? 'boot-cancelled' : 'boot-failed');
+    if (creoleEngine === a.engine) creoleEngine = null;
+    const code = String(error.code || 'boot-error').replace(/[^a-z0-9-]/gi, '').slice(0, 40) || 'boot-error';
+    const stage = a.stage || 'module';
+    if (cancelled) {
+        creoleLoadState = 'idle'; creoleLoadStage = '';
+        recordPlayPerfMilestone('creole-cancelled-' + stage);
+    } else {
+        creoleLoadState = 'error';
+        const timedOut = code.includes('timeout');
+        creoleFailureText = timedOut ? 'Délai dépassé : ' + (CREOLE_STAGE_LABELS[stage] || 'chargement') + '.'
+            : 'Échec : ' + (CREOLE_STAGE_LABELS[stage] || 'chargement') + '.';
+        if (stage === 'module' && timedOut) creoleFailureText += ' Si le composant reste bloqué, recharge la page.';
+        // Reprendre une entrée en cache existante après un simple délai/une annulation.
+        // Si un asset ou la session a échoué, une retentative explicite revalide les gros fichiers.
+        if (!timedOut && (/^(wasm|model)-/.test(code) || stage === 'session-init')) creoleFreshNext = true;
+        recordPlayPerfMilestone('creole-failed-' + code + '-' + stage);
+    }
+    updateCreoleLobbyStatus(); a.reject(error);
+}
+function checkCreoleDeadline(a) {
+    if (creoleBootAttempt !== a) return false;
+    const now = Date.now();
+    const code = now >= a.deadline ? 'total-timeout' : now >= a.stageDeadline ? 'stage-timeout' : '';
+    if (code) {
+        settleCreoleAttempt(a, Object.assign(Error(code), { code }));
+        return false;
+    }
+    return true;
+}
+function setCreoleStage(a, stage, loaded, total) {
+    if (!checkCreoleDeadline(a) || !(stage in CREOLE_STAGE_MS)) return;
+    const changed = a.stage !== stage;
+    const hasBytes = Number.isFinite(loaded) && Number.isFinite(total) && total > 0;
+    if (!changed && hasBytes && loaded < a.loaded) return;
+    const advances = changed || (hasBytes && loaded > a.loaded);
+    if (changed) {
+        a.stage = stage; a.loaded = 0; a.bucket = -1;
+        recordPlayPerfMilestone('creole-stage-' + stage);
+    }
+    if (hasBytes) {
+        a.loaded = loaded;
+        const bucket = Math.floor(Math.min(100, loaded / total * 100) / 10) * 10;
+        if (bucket > a.bucket) {
+            a.bucket = bucket;
+            recordPlayPerfMilestone('creole-' + stage + '-' + bucket + 'pct');
+        }
+    }
+    if (advances) {
+        a.stageDeadline = Math.min(a.deadline, Date.now() + CREOLE_STAGE_MS[stage]);
+        clearTimeout(a.stageTimer);
+        a.stageTimer = setTimeout(() => checkCreoleDeadline(a), Math.max(0, a.stageDeadline - Date.now()));
+    }
+    creoleLoadStage = creoleStageLabel(stage, loaded, total);
+    if (robotEngine === 'creole') updatePlayLoadingStage('engine', creoleLoadStage);
+    updateCreoleLobbyStatus();
+}
+function cancelCreoleBoot() {
+    const a = creoleBootAttempt;
+    if (a) settleCreoleAttempt(a, Object.assign(Error('boot-cancelled'), { code: 'boot-cancelled' }), true);
+}
+// A saved preference expresses intent. Never download for guests/landing, all-human
+// tables, offline devices, Save-Data or constrained networks without an explicit action.
+function scheduleCreoleLobbyPreload(explicit = false) {
+    if (myRole !== 'host' || robotEngine !== 'creole' || robotBiddingMode === 'passOnly') return;
+    if (!explicit) {
+        if (!currentRoomCode || navigator.onLine === false || isConstrainedNetworkForPreload() ||
+            creoleAutoPreloadRoom === currentRoomCode || !SEATS.some(seat => !seatAssignment[seat])) return;
+        creoleAutoPreloadRoom = currentRoomCode;
+    }
+    ensureCreoleClientReady().catch(error => {
+        if (error.code !== 'boot-cancelled') console.warn('[PLAY/Creole] préparation interrompue', error.code || 'boot-error');
+    });
+}
+// Wait briefly for the cache controller only on selection.
 async function waitForCreoleServiceWorker() {
     if (!('serviceWorker' in navigator) || navigator.serviceWorker.controller) return;
     await new Promise(resolve => {
@@ -1138,18 +1279,65 @@ async function waitForCreoleServiceWorker() {
         if (navigator.serviceWorker.controller) finish();
     });
 }
-async function ensureCreoleClientReady() {
+// Native import() cannot be aborted; timeout detaches the attempt, without starting
+// a second import or worker. A retry joins an unresolved import, or uses a new URL
+// after a definitive rejection. If the import is stuck, the UI recommends a reload.
+function importCreoleAdapter() {
+    const url = new URL('./creole/v1/play-adapter.mjs', document.baseURI);
+    if (creoleModuleRetry) url.searchParams.set('boot', String(creoleModuleRetry));
+    return import(url.href);
+}
+function getCreoleAdapter() {
     if (!creoleModulePromise) {
-        await waitForCreoleServiceWorker();
+        const promise = importCreoleAdapter().catch(error => {
+            if (creoleModulePromise === promise) { creoleModulePromise = null; creoleModuleRetry++; }
+            throw Object.assign(Error('module-import'), { code: 'module-import' });
+        });
+        creoleModulePromise = promise;
     }
-    if (!creoleModulePromise) {
-        creoleModulePromise = import(new URL('./creole/v1/play-adapter.mjs', document.baseURI).href)
-            .catch(error => { creoleModulePromise = null; throw error; });
-    }
-    const m = await creoleModulePromise;
-    if (!creoleEngine) creoleEngine = m.createCreoleEngine();
-    await creoleEngine.preload();
-    return creoleEngine;
+    return creoleModulePromise;
+}
+function ensureCreoleClientReady() {
+    if (creoleEngine?.isReady()) return Promise.resolve(creoleEngine);
+    if (creoleLoadPromise) return creoleLoadPromise;
+    if (creoleEngine) { creoleEngine.destroy(); creoleEngine = null; }
+    const a = { deadline: Date.now() + CREOLE_BOOT_TOTAL_MS, stageDeadline: Infinity };
+    a.onVisibility = () => {
+        if (creoleBootAttempt !== a) return;
+        recordPlayPerfMilestone(document.visibilityState === 'visible' ? 'creole-visible' : 'creole-hidden');
+        checkCreoleDeadline(a);
+    };
+    creoleBootAttempt = a;
+    creoleLoadPromise = new Promise((resolve, reject) => { a.resolve = resolve; a.reject = reject; });
+    const output = creoleLoadPromise;
+    creoleLoadState = 'loading'; creoleLoadStage = '';
+    recordPlayPerfMilestone('creole-start');
+    recordPlayPerfMilestone(document.visibilityState === 'visible' ? 'creole-visible' : 'creole-hidden');
+    if (creoleFreshNext) recordPlayPerfMilestone('creole-fresh-assets');
+    a.totalTimer = setTimeout(() => checkCreoleDeadline(a), CREOLE_BOOT_TOTAL_MS);
+    document.addEventListener('visibilitychange', a.onVisibility);
+    // Side task may settle late after cancellation; identity and wall-clock guards
+    // forbid any side effects (worker startup, ready state, room launch).
+    (async () => {
+        if (!creoleModulePromise) {
+            setCreoleStage(a, 'sw');
+            await waitForCreoleServiceWorker();
+            if (!checkCreoleDeadline(a)) return;
+        }
+        setCreoleStage(a, 'module');
+        const m = await getCreoleAdapter();
+        if (!checkCreoleDeadline(a)) return;
+        setCreoleStage(a, 'worker-start');
+        a.engine = m.createCreoleEngine({
+            freshAssets: creoleFreshNext,
+            onProgress: data => setCreoleStage(a, data.stage, data.loaded, data.total)
+        });
+        await a.engine.preload();
+        if (checkCreoleDeadline(a)) settleCreoleAttempt(a);
+    })().catch(error => {
+        if (checkCreoleDeadline(a)) settleCreoleAttempt(a, error);
+    });
+    return output;
 }
 
 async function ensureConfiguredRobotEngineReady() {
@@ -8698,6 +8886,7 @@ function enterLobbyScreen() {
     document.getElementById('hostRobotEngineGroup').style.display = myRole === 'host' ? 'flex' : 'none';
     document.getElementById('hostShortNtModeGroup').style.display = myRole === 'host' ? 'flex' : 'none';
     document.getElementById('guestWaitingNote').style.display = myRole === 'host' ? 'none' : 'block';
+    if (myRole !== 'host') { cancelCreoleBoot(); updateCreoleLobbyStatus(); }
 
     // Voir échange avec Guillaume : reprend la préférence persistée (voir
     // robotBiddingMode/loadBoolPref) — sans ça, la case reviendrait toujours décochée par
@@ -8714,6 +8903,7 @@ function enterLobbyScreen() {
         const robotModeCheckbox = document.getElementById('robotBiddingModeCheckbox');
         if (robotModeCheckbox) robotModeCheckbox.checked = robotBiddingMode === 'smart';
         updateRobotEngineOptionUi();
+        scheduleCreoleLobbyPreload();
     }
 
     const nameInput = document.getElementById('myNameInput');
@@ -9524,11 +9714,13 @@ function uiSetRobotBiddingMode(robotsActive) {
     robotBiddingMode = robotsActive ? 'smart' : 'passOnly';
     saveBoolPref('bridgeBidRobotPassOnly', !robotsActive);
     updateRobotEngineOptionUi();
+    if (robotsActive) scheduleCreoleLobbyPreload(true); else cancelCreoleBoot();
 }
 
 function uiSetRobotEngine(engine) {
     if (myRole !== 'host') return;
     robotEngine = normalizeRobotEngine(engine);
+    if (robotEngine !== 'creole') cancelCreoleBoot();
     saveStringPref('bridgeBidRobotEngine', robotEngine);
     updateRobotEngineOptionUi();
     if (robotBiddingMode === 'passOnly') return;
@@ -9537,7 +9729,7 @@ function uiSetRobotEngine(engine) {
         setPonsClientLoadingStatus('🧠 PONS : prêt à charger au besoin');
         schedulePonsClientPreload();
     } else if (robotEngine === 'creole') {
-        ensureCreoleClientReady().catch(err => console.warn('[PLAY/Creole] préchargement impossible', err));
+        scheduleCreoleLobbyPreload(true);
     } else {
         const model = robotEngine === 'brl-sl' ? 'sl' : 'rl-fsp';
         if (window.BrlEngine && typeof window.BrlEngine.ensureReady === 'function') {
@@ -10601,9 +10793,11 @@ async function startGameAsHostOnce(actionToken) {
     if (needsRobotEngineAtLaunch) {
         const engineLabel = robotEngineLabel();
         let launchCancelled = false;
+        const launchEngine = robotEngine;
         const op = showConnectingOverlay(`Préparation du moteur ${engineLabel}…`, {
-            kind: 'engine', stage: robotEngine === 'pons' ? (describePlayLoadingStage('pons-stage', ponsLoadStage) || 'Chargement du moteur') : 'Initialisation du moteur',
-            cancel: () => { launchCancelled = true; setHostSetupMessage('Lancement annulé. Tu peux réessayer.', true); releaseAndRefreshPlayAction(actionToken); }
+            kind: 'engine', stage: launchEngine === 'pons' ? (describePlayLoadingStage('pons-stage', ponsLoadStage) || 'Chargement du moteur')
+                : launchEngine === 'creole' ? (creoleLoadStage || 'Préparation de Creole') : 'Initialisation du moteur',
+            cancel: () => { launchCancelled = true; if (launchEngine === 'creole') cancelCreoleBoot(); setHostSetupMessage('Lancement annulé. Tu peux réessayer.', true); releaseAndRefreshPlayAction(actionToken); }
         });
         try {
             if (robotEngine === 'pons') {
@@ -10619,6 +10813,8 @@ async function startGameAsHostOnce(actionToken) {
                 ponsLastLoadError = err;
                 setHostSetupMessage('Le moteur PONS n’a pas pu être chargé. Le diagnostic ci-dessous indique maintenant l’étape exacte.', false);
                 showPonsFailureDiagnostic();
+            } else if (launchEngine === 'creole') {
+                setHostSetupMessage('Creole : ' + (creoleFailureText || 'Préparation interrompue.') + ' Relance pour réessayer, ou copie le diagnostic.', false);
             } else {
                 setHostSetupMessage(`Le moteur ${engineLabel} n’a pas pu être chargé. Vérifiez la connexion Internet puis réessayez.`, false);
             }

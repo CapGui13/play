@@ -8,7 +8,7 @@
 // distribué ici n'embarque pas de workflow GitHub Actions qui la réécrive : elle doit donc
 // changer à chaque nouvelle release pour forcer l'installation du nouveau cache chez les
 // utilisateurs déjà passés par le Service Worker.
-const CACHE_NAME = 'bridge-encheres-brl-r145-20260921-statpar-resilience-20261023-seat-palette-turn-clock-20261214-incidents-20261223-statpar-stock-overlap-creole-beta-v1';
+const CACHE_NAME = 'bridge-encheres-brl-r145-20260921-statpar-resilience-20261023-seat-palette-turn-clock-20261214-incidents-20261223-statpar-stock-overlap-creole-beta-v2-boot';
 
 // Ressources de la même origine : mises en cache de façon fiable via cache.addAll (un seul
 // échec fait échouer toute l'installation, ce qui est le comportement voulu ici — ce sont
@@ -149,6 +149,66 @@ function shouldNeverCache(url) {
     }
 }
 
+// The two immutable large Creole assets share one in-flight network/cache operation
+// per URL, even if a worker is cancelled and retried. Never cache partial responses.
+// Optional loads are not part of install. A definitive fresh retry overwrites the
+// canonical cache entry rather than accumulating query variants.
+const creoleHeavyLoads = new Map();
+const CREOLE_HEAVY_TIMEOUT_MS = 125000;
+async function respondCreoleHeavy(request, requestUrl, setCacheWrite) {
+    const fresh = requestUrl.searchParams.has('__creole_fresh');
+    const keyUrl = new URL(requestUrl.href);
+    keyUrl.searchParams.delete('__creole_fresh');
+    const key = keyUrl.href;
+    const cache = await caches.open(CACHE_NAME);
+    if (!fresh) {
+        const cached = await cache.match(key);
+        if (cached) return cached;
+    }
+    // A prior worker may have disappeared while its cache write is active.
+    // Wait for that one download to finish, never start a second in parallel.
+    while (creoleHeavyLoads.has(key)) {
+        await creoleHeavyLoads.get(key).done;
+        if (request.signal?.aborted) throw new DOMException('Creole request cancelled', 'AbortError');
+        if (!fresh) {
+            const cached = await cache.match(key);
+            if (cached) return cached;
+        }
+    }
+    if (request.signal?.aborted) throw new DOMException('Creole request cancelled', 'AbortError');
+    const controller = new AbortController();
+    const entry = {};
+    let release, timeoutResolve, timer, finished = false;
+    entry.done = new Promise(resolve => { release = resolve; });
+    const deadline = new Promise(resolve => { timeoutResolve = resolve; });
+    creoleHeavyLoads.set(key, entry);
+    const abort = () => { controller.abort(); timeoutResolve(); };
+    const finish = () => {
+        if (finished) return;
+        finished = true; clearTimeout(timer);
+        request.signal?.removeEventListener('abort', abort);
+        if (creoleHeavyLoads.get(key) === entry) creoleHeavyLoads.delete(key);
+        release();
+    };
+    request.signal?.addEventListener('abort', abort, { once: true });
+    timer = setTimeout(abort, CREOLE_HEAVY_TIMEOUT_MS);
+    try {
+        const network = fetch(request, { signal: controller.signal, ...(fresh ? {cache:'reload'} : {}) });
+        const response = await Promise.race([network, deadline.then(() => { throw new DOMException('Creole asset timeout','AbortError'); })]);
+        if (response.status !== 200 || !response.ok) { finish(); return response; }
+        // Cache storage consumes the cloned stream. A failed quota/write leaves
+        // the foreground download usable and the next attempt free to retry.
+        const write = cache.put(key, response.clone()).catch(() => {});
+        const completion = Promise.race([write, deadline]).then(finish, finish);
+        setCacheWrite(completion);
+        return response;
+    } catch (error) {
+        controller.abort();
+        finish();
+        throw error;
+    }
+}
+
 self.addEventListener('fetch', (event) => {
     const { request } = event;
     if (request.method !== 'GET') return;
@@ -180,6 +240,15 @@ self.addEventListener('fetch', (event) => {
     })();
     // Creole is optional: cache only when requested, not during install.
     // Extend the event lifetime to finish writing versioned JS/WASM/model assets.
+    if (isSameOrigin && requestUrl.pathname.includes('/creole/v1/') &&
+            (requestUrl.pathname.endsWith('/creole-bids-half-storage.onnx') ||
+             requestUrl.pathname.endsWith('/ort-wasm-simd-threaded.wasm'))) {
+        let cacheWrite = Promise.resolve();
+        const responsePromise = respondCreoleHeavy(request, requestUrl, completion => { cacheWrite = completion; });
+        event.respondWith(responsePromise);
+        event.waitUntil(responsePromise.then(() => cacheWrite).catch(() => {}));
+        return;
+    }
     if (isSameOrigin && requestUrl.pathname.includes('/creole/v1/')) {
         let cacheWrite = Promise.resolve();
         const responsePromise = (async () => {
