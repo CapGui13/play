@@ -951,7 +951,8 @@ const PLAY_PROTOCOL_CAPABILITIES = Object.freeze([
     'contract-chance-sync-v1',
     'contract-chance-collab-v1',
     'contract-chance-adaptive-v1',
-    'contract-chance-declarer-split-v1'
+    'contract-chance-declarer-split-v1',
+    'creole-server-live-v1'
 ]);
 
 let hostPeerProtocolInfo = null;
@@ -1088,12 +1089,13 @@ let robotShortNtMode = loadBoolPref('bridgeBidRobotShortNT', false);
 // désactivé dans PLAY : toute ancienne préférence qui le sélectionnait est migrée vers BRL-SL.
 function normalizeRobotEngine(value) {
     if (value === 'brl-rl-fsp') return 'brl-sl';
-    return ['pons', 'brl-sl', 'creole'].includes(value) ? value : 'pons';
+    return ['pons', 'brl-sl', 'creole', 'creole-server'].includes(value) ? value : 'pons';
 }
 let robotEngine = normalizeRobotEngine(loadStringPref('bridgeBidRobotEngine', 'pons'));
 
 function robotEngineLabel(engine = robotEngine) {
-    if (engine === 'creole') return 'Creole (bêta)';
+    if (engine === 'creole') return 'Creole (local)';
+    if (engine === 'creole-server') return 'Creole (serveur)';
     if (engine === 'brl-sl') return 'BRL-SL';
     if (engine === 'brl-rl-fsp') return 'BRL-RL-FSP';
     return 'PONS';
@@ -1154,12 +1156,20 @@ function updateCreoleLobbyStatus() {
     const el = document.getElementById('creoleEngineStatus');
     const pons = document.getElementById('ponsEngineStatus');
     const diag = document.getElementById('creoleEngineDiagnostic');
-    const selected = myRole === 'host' && robotEngine === 'creole';
+    const serverSelected = myRole === 'host' && robotEngine === 'creole-server';
+    const selected = myRole === 'host' && (robotEngine === 'creole' || serverSelected);
     if (pons) pons.style.display = selected ? 'none' : '';
     if (diag) diag.hidden = !selected || creoleLoadState !== 'error';
     if (!el) return;
     el.hidden = !selected;
     if (!selected) return;
+    if (serverSelected) {
+        const text = robotBiddingMode === 'passOnly' ? 'Robots désactivés.' : remoteCreoleFailure || remoteCreoleStage || 'Aucun téléchargement du modèle. Solo ou live : l’hôte doit rester connecté ; invités sur cette bêta.';
+        el.textContent = 'Creole serveur : ' + text;
+        el.className = 'wbridge-status ' + (remoteCreoleEngine?.isReady() ? 'is-online' : 'is-offline');
+        if(diag) diag.hidden=true;
+        return;
+    }
     const state = robotBiddingMode === 'passOnly' ? 'off' :
         creoleEngine?.isReady() ? 'ready' : (creoleLoadState === 'ready' ? 'idle' : creoleLoadState);
     const messages = {
@@ -1340,14 +1350,85 @@ function ensureCreoleClientReady() {
     return output;
 }
 
+// Creole serveur : uniquement l'hôte live, aucune requête depuis les invités.
+let creoleServerRoom = false;
+let remoteCreoleEngine = null, remoteCreoleModule = null, remoteCreoleBoot = null, remoteCreoleEpoch = 0;
+let remoteCreoleStage = '', remoteCreoleFailure = '', remoteCreoleTimer = null;
+const remoteRobotFailures = new Map(), remoteRobotScheduled = new Map();
+function isRemoteCreoleRoom() { return creoleServerRoom === true; }
+function remoteErrorText(err) { return err?.code==='host-required'?'L’autorité hôte n’est plus disponible.':remoteCreoleModule?.remoteCreoleMessage(err) || 'Creole serveur indisponible.'; }
+function cancelServerCreole() {
+    remoteCreoleEpoch++; remoteCreoleEngine?.destroy(); remoteCreoleEngine = null; remoteCreoleBoot = null;
+    remoteCreoleStage = ''; remoteCreoleFailure = ''; remoteRobotFailures.clear(); remoteRobotScheduled.clear();
+    if (remoteCreoleTimer) { clearInterval(remoteCreoleTimer); remoteCreoleTimer = null; }
+}
+function ensureServerCreoleReady() {
+    if (myRole !== 'host' || robotEngine !== 'creole-server') return Promise.reject(Object.assign(Error('hôte live requis'), {code:'host-required'}));
+    if (remoteCreoleEngine?.isReady()) return Promise.resolve(remoteCreoleEngine);
+    if (remoteCreoleBoot) return remoteCreoleBoot;
+    const epoch = remoteCreoleEpoch;
+    const check = () => { if (epoch !== remoteCreoleEpoch || myRole !== 'host' || robotEngine !== 'creole-server') throw Object.assign(Error('cancelled'), {code:'cancelled'}); };
+    const p = (async () => {
+        remoteCreoleFailure = ''; remoteCreoleStage = 'Connexion au serveur…'; updateCreoleLobbyStatus();
+        if (!remoteCreoleModule) {
+            let timer; try { remoteCreoleModule = await Promise.race([import(new URL('./creole/v1/server-adapter.mjs', document.baseURI).href),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error('timeout'),{code:'timeout'})),15000);})]); } finally {clearTimeout(timer);}
+        }
+        check();
+        if (!remoteCreoleEngine) remoteCreoleEngine = remoteCreoleModule.createRemoteCreoleEngine({onState: stage => {
+            if (epoch !== remoteCreoleEpoch) return; remoteCreoleStage=stage; updatePlayLoadingStage('engine',stage); updateCreoleLobbyStatus();
+        }});
+        await remoteCreoleEngine.preload(); check(); remoteCreoleStage='Moteur prêt.'; updateCreoleLobbyStatus(); return remoteCreoleEngine;
+    })().catch(err=>{if(epoch===remoteCreoleEpoch){remoteCreoleFailure=remoteErrorText(err);remoteCreoleStage='';updateCreoleLobbyStatus();}throw err;}).finally(()=>{if(remoteCreoleBoot===p)remoteCreoleBoot=null;});
+    remoteCreoleBoot=p; return p;
+}
+function remoteRobotKey(idx) {
+    const d=deals?.[idx], h=d?.auctionHistory || []; if(!d || isAuctionOver(h))return null;
+    const seat=currentTurnSeat(d.dealer,h); if(!autoPassSeats?.includes(seat))return null;
+    return JSON.stringify([currentRoomCode,idx,d.dealer,d.vulnerable,seat,d.hands?.[seat],h.map(x=>[x.seat,x.call])]);
+}
+function currentRemoteFailure(idx) {
+    const f=remoteRobotFailures.get(idx); if(!f)return null;
+    if(f.key!==remoteRobotKey(idx)){remoteRobotFailures.delete(idx);return null;}return f;
+}
+function setRemoteRobotFailure(idx,key,err) {
+    if(!creoleServerRoom||robotEngine!=='creole-server'||key!==remoteRobotKey(idx))return;
+    remoteRobotFailures.set(idx,{key,err});renderRemoteCreoleStatus();
+}
+function firstRemoteFailure() {
+    const here=currentRemoteFailure(boardIndex);if(here)return [boardIndex,here];
+    for(const idx of remoteRobotFailures.keys()){const f=currentRemoteFailure(idx);if(f)return [idx,f];}return null;
+}
+function renderRemoteCreoleStatus() {
+    const wrap=document.getElementById('remoteCreoleStatus'),message=document.getElementById('remoteCreoleStatusText'),retry=document.getElementById('remoteCreoleRetry');
+    if(!wrap||!message||!retry)return;
+    const f=creoleServerRoom&&myRole==='host'?firstRemoteFailure():null;
+    const blocked=creoleServerRoom&&myRole==='guest'&&(!peerConn||!peerConn.isConnected());
+    wrap.hidden=!f&&!blocked;retry.hidden=!f;
+    if(blocked)message.textContent='Creole serveur : l’hôte doit rester connecté. Reconnectez-vous pour continuer ; aucun repli PONS automatique.';
+    const wait=f?(remoteCreoleEngine?.waitTime()||0):0;
+    if(f){message.textContent='Donne '+(f[0]+1)+' : '+remoteErrorText(f[1].err)+(wait?' Attends '+wait+' s.':' Tu peux réessayer manuellement.')+' Aucune annonce ajoutée.';retry.disabled=wait>0;}
+    if(wait&&!remoteCreoleTimer)remoteCreoleTimer=setInterval(renderRemoteCreoleStatus,1000);
+    if(!wait&&remoteCreoleTimer){clearInterval(remoteCreoleTimer);remoteCreoleTimer=null;}
+}
+function uiRetryCreoleServer() {
+    if(myRole!=='host'||!creoleServerRoom||robotEngine!=='creole-server'||remoteCreoleEngine?.waitTime())return;
+    const f=firstRemoteFailure();if(!f)return;remoteRobotFailures.delete(f[0]);renderRemoteCreoleStatus();
+    if(f[0]===boardIndex)maybeRobotBid();else continueRobotBidsOnBoardInBackground(f[0]);
+}
+
 async function ensureConfiguredRobotEngineReady() {
     if (robotBiddingMode === 'passOnly') return null;
     if (robotEngine === 'pons') return ensurePonsClientReady();
     if (robotEngine === 'creole') return ensureCreoleClientReady();
+    if (robotEngine === 'creole-server') return ensureServerCreoleReady();
     return ensureBrlClientReady(robotEngine);
 }
 
 async function decideConfiguredRobotCall(turnSeat, deal, hist, robotSeats) {
+    if (robotEngine === 'creole-server') {
+        const engine = await ensureServerCreoleReady();
+        return engine.decideRobotCallForApp(turnSeat, deal, hist, {system:'gib_bbo'});
+    }
     if (robotEngine === 'creole') {
         const creole = await ensureCreoleClientReady();
         return creole.decideRobotCallForApp(turnSeat, deal, hist, { system: 'gib_bbo' });
@@ -6767,6 +6848,8 @@ function defaultParticipantName(pid) {
 // ===== Navigation entre écrans =====
 
 function showScreen(id) {
+    if(id==='screen-landing'){cancelServerCreole();creoleServerRoom=false;}
+    else if(id==='screen-lobby'&&!deals){creoleServerRoom=false;remoteRobotFailures.clear();remoteRobotScheduled.clear();}
     document.querySelectorAll('.app-home-btn').forEach(btn => {
         btn.href = currentAppHomeUrl();
     });
@@ -7884,6 +7967,11 @@ function buildHostHandlers(onOpenExtra) {
                 return;
             }
 
+            if (creoleServerRoom && !playProtocolAllowsCapability(remoteProtocol,'creole-server-live-v1',false)) {
+                rejectPeerProtocolMessage({type:'identity'},guestIndex,'Creole serveur : ouvrir cette version bêta de PLAY.');
+                peerConn.send({type:'identity-rejected',reason:'creole-server-beta-required'},guestIndex);
+                const badConn=peerConn.conns&&peerConn.conns[guestIndex]; setTimeout(()=>{try{if(badConn)badConn.close();}catch(e){}},80);return;
+            }
             // Seulement APRÈS authentification : une reconnexion valide peut remplacer une
             // ancienne DataConnection fantôme portant la même identité publique.
             guestPeerProtocolInfoByParticipantId.set(token, remoteProtocol);
@@ -7969,7 +8057,7 @@ function buildHostHandlers(onOpenExtra) {
                     type: 'resync',
                     deals, boardIndex, auctionHistory,
                     yourSeats: seatsForThisGuest,
-                    botSeats: autoPassSeats,
+                    botSeats: autoPassSeats, ...(creoleServerRoom?{creoleServerRoom:true}:{}),
                     // Voir ARCHITECTURE-P2P-SERVEUR.md (étape 4) : jeton de l'hôte
                     // actuel, toujours utile pour qu'un invité identifie correctement
                     // l'hôte dans ses propres échanges avec le serveur (voir
@@ -8886,7 +8974,7 @@ function enterLobbyScreen() {
     document.getElementById('hostRobotEngineGroup').style.display = myRole === 'host' ? 'flex' : 'none';
     document.getElementById('hostShortNtModeGroup').style.display = myRole === 'host' ? 'flex' : 'none';
     document.getElementById('guestWaitingNote').style.display = myRole === 'host' ? 'none' : 'block';
-    if (myRole !== 'host') { cancelCreoleBoot(); updateCreoleLobbyStatus(); }
+    if (myRole !== 'host') { cancelCreoleBoot(); cancelServerCreole(); updateCreoleLobbyStatus(); }
 
     // Voir échange avec Guillaume : reprend la préférence persistée (voir
     // robotBiddingMode/loadBoolPref) — sans ça, la case reviendrait toujours décochée par
@@ -9714,13 +9802,14 @@ function uiSetRobotBiddingMode(robotsActive) {
     robotBiddingMode = robotsActive ? 'smart' : 'passOnly';
     saveBoolPref('bridgeBidRobotPassOnly', !robotsActive);
     updateRobotEngineOptionUi();
-    if (robotsActive) scheduleCreoleLobbyPreload(true); else cancelCreoleBoot();
+    if (robotsActive) scheduleCreoleLobbyPreload(true); else { cancelCreoleBoot(); cancelServerCreole(); }
 }
 
 function uiSetRobotEngine(engine) {
     if (myRole !== 'host') return;
     robotEngine = normalizeRobotEngine(engine);
     if (robotEngine !== 'creole') cancelCreoleBoot();
+    if (robotEngine !== 'creole-server') cancelServerCreole();
     saveStringPref('bridgeBidRobotEngine', robotEngine);
     updateRobotEngineOptionUi();
     if (robotBiddingMode === 'passOnly') return;
@@ -9730,6 +9819,9 @@ function uiSetRobotEngine(engine) {
         schedulePonsClientPreload();
     } else if (robotEngine === 'creole') {
         scheduleCreoleLobbyPreload(true);
+    } else if (robotEngine === 'creole-server') {
+        // Le choix seul n'éveille pas Railway. Connexion au lancement, uniquement si robots.
+        updateCreoleLobbyStatus();
     } else {
         const model = robotEngine === 'brl-sl' ? 'sl' : 'rl-fsp';
         if (window.BrlEngine && typeof window.BrlEngine.ensureReady === 'function') {
@@ -10787,6 +10879,10 @@ async function startGameAsHostOnce(actionToken) {
         return;
     }
 
+    if (robotEngine === 'creole-server' && hasRobotSeatsAtLaunch && robotBiddingMode !== 'passOnly' && participants.some(p=>p.id!=='host' && !p.disconnected && !guestPlayProtocolAllowsCapability(p.id,'creole-server-live-v1',false))) {
+        setHostSetupMessage('Creole serveur : chaque invité connecté doit ouvrir cette version bêta de PLAY. Rechargez la même page ou choisissez un autre moteur.',false); return;
+    }
+
     // Le chargement différé ne doit JAMAIS changer silencieusement le moteur choisi :
     // quand un siège robot existe, on attend le moteur sélectionné avant de lancer.
     const needsRobotEngineAtLaunch = robotBiddingMode !== 'passOnly' && hasRobotSeatsAtLaunch;
@@ -10796,8 +10892,8 @@ async function startGameAsHostOnce(actionToken) {
         const launchEngine = robotEngine;
         const op = showConnectingOverlay(`Préparation du moteur ${engineLabel}…`, {
             kind: 'engine', stage: launchEngine === 'pons' ? (describePlayLoadingStage('pons-stage', ponsLoadStage) || 'Chargement du moteur')
-                : launchEngine === 'creole' ? (creoleLoadStage || 'Préparation de Creole') : 'Initialisation du moteur',
-            cancel: () => { launchCancelled = true; if (launchEngine === 'creole') cancelCreoleBoot(); setHostSetupMessage('Lancement annulé. Tu peux réessayer.', true); releaseAndRefreshPlayAction(actionToken); }
+                : launchEngine === 'creole' ? (creoleLoadStage || 'Préparation de Creole') : launchEngine === 'creole-server' ? (remoteCreoleStage || 'Connexion Creole serveur') : 'Initialisation du moteur',
+            cancel: () => { launchCancelled = true; if (launchEngine === 'creole') cancelCreoleBoot(); if(launchEngine==='creole-server')cancelServerCreole(); setHostSetupMessage('Lancement annulé. Tu peux réessayer.', true); releaseAndRefreshPlayAction(actionToken); }
         });
         try {
             if (robotEngine === 'pons') {
@@ -10813,6 +10909,8 @@ async function startGameAsHostOnce(actionToken) {
                 ponsLastLoadError = err;
                 setHostSetupMessage('Le moteur PONS n’a pas pu être chargé. Le diagnostic ci-dessous indique maintenant l’étape exacte.', false);
                 showPonsFailureDiagnostic();
+            } else if (launchEngine === 'creole-server') {
+                setHostSetupMessage('Creole serveur : '+remoteErrorText(err)+' Relance pour réessayer, ou choisis explicitement PONS / Creole local.',false);
             } else if (launchEngine === 'creole') {
                 setHostSetupMessage('Creole : ' + (creoleFailureText || 'Préparation interrompue.') + ' Relance pour réessayer, ou copie le diagnostic.', false);
             } else {
@@ -10887,6 +10985,8 @@ async function startGameAsHostOnce(actionToken) {
 
         const botSeats = SEATS.filter(seat => !seatAssignment[seat]);
         autoPassSeats = botSeats;
+        creoleServerRoom = robotEngine==='creole-server' && robotBiddingMode!=='passOnly' && botSeats.length>0;
+        remoteRobotFailures.clear(); remoteRobotScheduled.clear();
         deferredRoomMode = SEATS.some(seat => seatAssignment[seat] === SEAT_PENDING);
         if (deferredRoomMode) ensureDeferredInviteCredentialRegistered(currentRoomCode);
         if (currentRoomCode) updateShareLinkForRoom(currentRoomCode);
@@ -10905,7 +11005,7 @@ async function startGameAsHostOnce(actionToken) {
         // Ainsi, par exemple, avec Sud humain et Est donneur à la donne 6, l'annonce
         // d'Est existe déjà lorsque la partie apparaît — ouvrir la donne 6 ou cliquer sur
         // fast-forward ne doit jamais être ce qui déclenche cette première annonce.
-        if (autoPassSeats.length > 0) {
+        if (autoPassSeats.length > 0 && !creoleServerRoom) {
             showConnectingOverlay('Préparation des enchères robots…', { kind: 'robots', stage: 'Calcul des enchères avant lancement' });
             try {
                 await resolveAllOtherRobotBoards(boardIndex, { quiet: true });
@@ -10937,7 +11037,7 @@ async function startGameAsHostOnce(actionToken) {
                 const seatsForThisGuest = SEATS.filter(seat => seatAssignment[seat] === p.id);
                 peerConn.send({
                     type: 'start-game',
-                    deals, yourSeats: seatsForThisGuest, botSeats,
+                    deals, yourSeats: seatsForThisGuest, botSeats, ...(creoleServerRoom?{creoleServerRoom:true}:{}),
                     hostReconnectToken: getReconnectToken(),
                     roomCreatorName,
                     deferredRoomMode
@@ -11545,6 +11645,7 @@ function handlePeerData(msg, guestIndex) {
             deals = msg.deals;
             mySeats = msg.yourSeats;
             autoPassSeats = msg.botSeats || [];
+            creoleServerRoom = msg.creoleServerRoom === true;
             boardIndex = 0;
             if (!deals[0].auctionHistory) deals[0].auctionHistory = [];
             auctionHistory = deals[0].auctionHistory;
@@ -11582,6 +11683,7 @@ function handlePeerData(msg, guestIndex) {
             deals = msg.deals;
             mySeats = msg.yourSeats;
             autoPassSeats = msg.botSeats || [];
+            creoleServerRoom = msg.creoleServerRoom === true;
             if (typeof msg.deferredRoomMode === 'boolean') deferredRoomMode = msg.deferredRoomMode;
             if (deferredRoomMode) {
                 boardIndex = msg.isNewJoiner || !hadLocalGameBeforeResync
@@ -12026,6 +12128,7 @@ async function resolveRobotBoardInBackground(idx, generation = robotBackgroundGe
     if (!deals || !deals[idx] || generation !== robotBackgroundGeneration) return;
     if (!autoPassSeats || autoPassSeats.length === 0) return;
     if (robotBoardsResolving.has(idx)) return;
+    if (creoleServerRoom && (currentRemoteFailure(idx)||remoteRobotScheduled.has(idx))) return;
 
     const deal = deals[idx];
     if (!deal.auctionHistory) deal.auctionHistory = [];
@@ -12042,6 +12145,7 @@ async function resolveRobotBoardInBackground(idx, generation = robotBackgroundGe
             if (!autoPassSeats.includes(turnSeat)) return; // premier humain atteint
 
             const historyLengthBeforeDecision = hist.length;
+            const serverKey=creoleServerRoom?remoteRobotKey(idx):null;
             let call, explanation;
             if (robotBiddingMode === 'passOnly') {
                 call = 'PASS';
@@ -12050,7 +12154,8 @@ async function resolveRobotBoardInBackground(idx, generation = robotBackgroundGe
                 try {
                     ({ call, explanation } = await decideConfiguredRobotCall(turnSeat, deal, hist, autoPassSeats));
                 } catch (err) {
-                    console.error(`[PLAY/${robotEngineLabel()}] calcul robot arrière-plan arrêté : moteur indisponible`, err);
+                    if(creoleServerRoom)setRemoteRobotFailure(idx,serverKey,err);
+                    else console.error(`[PLAY/${robotEngineLabel()}] calcul robot arrière-plan arrêté : moteur indisponible`, err);
                     return;
                 }
             }
@@ -12058,10 +12163,11 @@ async function resolveRobotBoardInBackground(idx, generation = robotBackgroundGe
             // Une annonce humaine, un undo ou une resynchronisation cloud a pu modifier
             // l'historique pendant le calcul WASM : jeter ce résultat devenu obsolète.
             if (generation !== robotBackgroundGeneration || !deals || deals[idx] !== deal) return;
-            if (hist.length !== historyLengthBeforeDecision) continue;
+            if (hist.length !== historyLengthBeforeDecision || (creoleServerRoom&&serverKey!==remoteRobotKey(idx))) continue;
             if (isAuctionOver(hist) || currentTurnSeat(deal.dealer, hist) !== turnSeat) continue;
 
             if (!isCallLegal(hist, call, turnSeat)) {
+                if(creoleServerRoom){setRemoteRobotFailure(idx,serverKey,Object.assign(Error('illegal-call'),{code:'illegal-call'}));return;}
                 console.warn(`[Robot ${robotEngineLabel()} arrière-plan] annonce illégale reçue, repli Passe`, call);
                 call = 'PASS';
                 explanation = `${explanation || 'Moteur robot'} · annonce illégale rejetée par PLAY`;
@@ -12106,6 +12212,7 @@ function continueRobotBidsOnBoardInBackground(idx) {
 }
 
 async function resolveAllOtherRobotBoards(excludeIdx, options = {}) {
+    if(creoleServerRoom)return; // Pas de pré-calcul distant de toutes les donnes.
     if (!deals || !autoPassSeats || autoPassSeats.length === 0) return;
     const generation = ++robotBackgroundGeneration;
     for (let idx = 0; idx < deals.length; idx++) {
@@ -12120,6 +12227,7 @@ async function resolveAllOtherRobotBoards(excludeIdx, options = {}) {
 // est asynchrone et séquentiel pour ne pas lancer des dizaines d'inférences concurrentes.
 // En passOnly, le même resolver est immédiat mais on garde une seule sémantique commune.
 function advanceRobotBidsOnAllBoards(excludeIdx) {
+    if(creoleServerRoom)return; // La donne visible sera traitée par maybeRobotBid.
     if (myRole !== 'host') return;
     if (!deals || !autoPassSeats || autoPassSeats.length === 0) return;
     if (robotBiddingMode !== 'passOnly') {
@@ -12283,6 +12391,7 @@ function scheduleStartupLegacyRobotPrecalc(excludeIdx) {
 }
 
 function maybeRobotBid() {
+    renderRemoteCreoleStatus();
     if (allPassInProgress) return;
     if (myRole !== 'host') return;
     if (robotBoardsResolving.has(boardIndex)) return;
@@ -12292,6 +12401,8 @@ function maybeRobotBid() {
     const deal = currentDeal();
     const turnSeat = currentTurnSeat(deal.dealer, auctionHistory);
     if (!autoPassSeats.includes(turnSeat)) return;
+    const serverKey=creoleServerRoom?remoteRobotKey(boardIndex):null;
+    if(creoleServerRoom&&(currentRemoteFailure(boardIndex)||remoteRobotScheduled.get(boardIndex)===serverKey))return;
 
     // Autorité PONS serveur en mode relais/différé : un client qui n'a PAS la capacité
     // d'écriture host mais possède une preuve participant ne calcule plus l'annonce robot
@@ -12302,6 +12413,7 @@ function maybeRobotBid() {
     const hasHostCloudAuthority = typeof getSessionHostWriteKey === 'function'
         && !!getSessionHostWriteKey(currentRoomCode);
     if (relayCredential && !hasHostCloudAuthority) {
+        if(creoleServerRoom){setRemoteRobotFailure(boardIndex,serverKey,Object.assign(Error('host-required'),{code:'host-required'}));return;}
         pushDebugLog(`Tour robot ${turnSeat} : décision déléguée à l'autorité PONS serveur.`);
         pushCloudGameState();
         return;
@@ -12309,8 +12421,11 @@ function maybeRobotBid() {
 
     const boardAtSchedule = boardIndex;
     const historyLengthAtSchedule = auctionHistory.length;
+    if(creoleServerRoom)remoteRobotScheduled.set(boardAtSchedule,serverKey);
 
     setTimeout(async () => {
+      try {
+        if(serverKey&&serverKey!==remoteRobotKey(boardAtSchedule))return;
         if (allPassInProgress) return;
         if (boardIndex !== boardAtSchedule) return;
         if (auctionHistory.length !== historyLengthAtSchedule) return;
@@ -12326,7 +12441,8 @@ function maybeRobotBid() {
             try {
                 ({ call, explanation } = await decideConfiguredRobotCall(turnSeat, currentDeal(), auctionHistory, autoPassSeats));
             } catch (err) {
-                console.error(`[PLAY/${robotEngineLabel()}] robot bloqué : moteur indisponible`, err);
+                if(serverKey)setRemoteRobotFailure(boardAtSchedule,serverKey,err);
+                else console.error(`[PLAY/${robotEngineLabel()}] robot bloqué : moteur indisponible`, err);
                 return;
             }
         }
@@ -12337,7 +12453,9 @@ function maybeRobotBid() {
         if (auctionHistory.length !== historyLengthAtSchedule) return;
         if (isAuctionOver(auctionHistory)) return;
         if (currentTurnSeat(currentDeal().dealer, auctionHistory) !== turnSeat) return;
+        if(serverKey&&serverKey!==remoteRobotKey(boardAtSchedule))return;
         if (!isCallLegal(auctionHistory, call, turnSeat)) {
+            if(serverKey){setRemoteRobotFailure(boardAtSchedule,serverKey,Object.assign(Error('illegal-call'),{code:'illegal-call'}));return;}
             console.warn(`[Robot ${robotEngineLabel()}] annonce illégale reçue, repli Passe`, call);
             call = 'PASS';
             explanation = `${explanation || 'Moteur robot'} · annonce illégale rejetée par PLAY`;
@@ -12345,6 +12463,7 @@ function maybeRobotBid() {
 
         applyCall(turnSeat, call, explanation);
         peerConn.send({ type: 'call', boardIndex, seat: turnSeat, call, explanation });
+      } finally { if(serverKey&&remoteRobotScheduled.get(boardAtSchedule)===serverKey)remoteRobotScheduled.delete(boardAtSchedule);renderRemoteCreoleStatus(); }
     }, 300);
 }
 
@@ -13053,6 +13172,7 @@ function uiSendChatMessage() {
     input.focus();
     const text = input.value.trim().slice(0, 500);
     if (!text) return;
+    if(creoleServerRoom&&myRole==='guest'&&(!peerConn||!peerConn.isConnected())){renderRemoteCreoleStatus();return;} // texte conservé, pas de chat fantôme via cloud
     input.value = '';
 
     const me = participants.find(p => p.id === myParticipantId);
@@ -14447,7 +14567,8 @@ function renderBiddingBox() {
     const turnSeat = currentTurnSeat(deal.dealer, auctionHistory);
     // Voir ARCHITECTURE-P2P-SERVEUR.md (étape 3) : ne gèle plus la boîte d'enchères
     // pour un invité déconnecté de l'hôte — uiMakeCall peut utiliser le relais serveur.
-    const myTurn = mySeats && mySeats.includes(turnSeat) && !participantServerCallInFlight;
+    const remoteGuestBlocked=creoleServerRoom&&myRole==='guest'&&(!peerConn||!peerConn.isConnected());
+    const myTurn = mySeats && mySeats.includes(turnSeat) && !participantServerCallInFlight && !remoteGuestBlocked;
 
     // Nouveau joueur à l'enchère = nouvelle sélection. C'est important même si le même
     // utilisateur contrôle deux sièges consécutifs : `myTurn` resterait vrai, mais le palier
@@ -14462,7 +14583,8 @@ function renderBiddingBox() {
     const ownerDisconnected = !!(turnOwner && turnOwner.disconnected);
 
     const showBlockingDisconnectedTurn = ownerDisconnected && !deferredRoomMode;
-    if (myTurn) {
+    if(remoteGuestBlocked){turnPanel.textContent='Creole serveur : reconnectez-vous à l’hôte.';}
+    else if (myTurn) {
         turnPanel.textContent = `À vous d'enchérir (${seatFullName(turnSeat)})`;
     } else if (showBlockingDisconnectedTurn) {
         turnPanel.textContent = `🔌 En attente que ${turnOwner.name} se reconnecte (${seatFullName(turnSeat)})...`;
@@ -14555,6 +14677,7 @@ function uiMakeCall(call) {
 
     const p2pConnected = !!(peerConn && peerConn.isConnected());
     const usesServerAuthority = myRole === 'guest' && (deferredRoomMode || !p2pConnected);
+    if(creoleServerRoom&&usesServerAuthority){renderRemoteCreoleStatus();return;}
     selectedBiddingLevel = null;
 
     if (usesServerAuthority) {
@@ -15934,6 +16057,7 @@ function deliverToParticipant(pid, msg) {
 }
 
 function uiRequestUndo() {
+    if(creoleServerRoom&&myRole==='guest'&&(!peerConn||!peerConn.isConnected())){renderRemoteCreoleStatus();return;}
     if (!canControlBoard() || !deals || auctionHistory.length === 0) return;
     if (undoRequestPending || pendingUndoAsk) return;
 
@@ -16016,6 +16140,7 @@ async function dispatchGuestUndoRequest(msg, requestedUndoTarget = null) {
 // soit localement — une annulation est plus délicate à défaire proprement qu'une simple
 // enchère de trop si jamais elle s'avérait invalide entre-temps.
 async function pushUndoViaServerFallback(targetBoardIndex = boardIndex, requestedUndoTarget = null) {
+    if(creoleServerRoom){renderRemoteCreoleStatus();return;}
     const done = () => { undoRequestPending = false; renderUndoControls(); };
 
     if (!currentRoomCode || typeof pullSessionState !== 'function' || typeof pushSessionState !== 'function') {
@@ -16830,6 +16955,7 @@ async function uiFastForwardToMyTurn() {
         // clique très vite sur avance rapide, attendre/terminer le préfixe robot de cette
         // donne avant de décider si elle attend réellement une annonce humaine.
         await ensureRobotPrefixReadyOnBoard(idx);
+        if(creoleServerRoom&&currentRemoteFailure(idx)){renderRemoteCreoleStatus();return;}
         const hist = deals[idx].auctionHistory || [];
         if (isAuctionOver(hist)) continue;
         const turnSeat = currentTurnSeat(deals[idx].dealer, hist);
@@ -17228,6 +17354,7 @@ function saveHostGameStateToStorage() {
     const payload = {
         roomCode: currentRoomCode,
         deals, boardIndex, seatAssignment, participants, autoPassSeats,
+        ...(creoleServerRoom?{creoleServerRoom:true}:{}),
         roomCreatorName, roomCreatorToken, deferredRoomMode,
         // Voir échange avec Guillaume (session du 23 juillet — "sauve aussi le chat") :
         // sans ça, la conversation repartait de zéro à chaque reprise, même s'il y
@@ -17576,6 +17703,8 @@ async function uiResumeHostSession(roomCode) {
         if (own) { own.disconnected = false; own.disconnectedAt = null; }
     }
     autoPassSeats = saved.autoPassSeats || [];
+    creoleServerRoom = saved.creoleServerRoom === true;
+    if(creoleServerRoom){robotEngine='creole-server';robotBiddingMode='smart';}else if(robotEngine==='creole-server')robotEngine='pons';
     // Voir échange avec Guillaume (session du 23 juillet — "sauve aussi le chat") :
     // restaure la conversation telle qu'elle était juste avant la fermeture de l'onglet.
     chatMessages = saved.chatMessages || [];
@@ -18041,6 +18170,7 @@ function buildCloudStatePayload() {
         // R21 — sérialisation canonique : aucun marqueur UI local ne doit entrer dans
         // Redis/Pusher ni influencer les comparaisons de synchro.
         deals: cloneDealsForCloudPayload(deals), boardIndex, seatAssignment, participants, autoPassSeats, chatMessages,
+        ...(creoleServerRoom?{creoleServerRoom:true}:{}),
         roomCreatorName, deferredRoomMode,
         // Voir ARCHITECTURE-P2P-SERVEUR.md (étape 3) : roomCreatorToken n'est jamais
         // renseigné localement côté invité (variable réservée à l'hôte) — l'utiliser
@@ -18065,6 +18195,7 @@ function buildCloudStatePayload() {
 // (expectedVersion/409) que pour tout le monde, aucun traitement de faveur ici.
 function pushCloudGameState() {
     if (!deals || !currentRoomCode) return;
+    if (creoleServerRoom&&myRole!=='host')return;
     if (typeof pushSessionState !== 'function') return;
 
     const ctx = captureCloudSyncContext(currentRoomCode);
@@ -18249,6 +18380,7 @@ async function nudgeDeferredRobotContinuationViaServer(authoritative, targetBoar
 }
 
 async function pushCallViaServerFallback(targetBoardIndex, seat, call, explanation) {
+    if(creoleServerRoom){renderRemoteCreoleStatus();return;}
     if (!currentRoomCode || typeof pullSessionState !== 'function' || typeof pushSessionState !== 'function') {
         pushDebugLog(`Annonce ${call} (${seat}) : impossible de tenter le relais serveur (currentRoomCode ou fonctions cloud manquantes).`);
         return;
@@ -18635,6 +18767,7 @@ function applyCloudUpdate(result, options = {}) {
     participants = st.participants || participants;
     deferredRoomMode = st.deferredRoomMode === true || deferredRoomMode || SEATS.some(seat => seatAssignment[seat] === SEAT_PENDING);
     autoPassSeats = SEATS.filter(seat => !seatAssignment[seat]);
+    if(st.creoleServerRoom===true)creoleServerRoom=true;
     st.chatMessages = stabilizeDeferredOptimisticChatMessages(st.chatMessages || []);
     chatMessages = st.chatMessages || [];
     // Voir échange avec Guillaume : la sauvegarde qu'on vient de lire reflète le point de
@@ -18921,6 +19054,8 @@ function uiResumeFromCloud() {
     const hostToken = getReconnectToken();
     const creatorToken = st.roomCreatorToken || st.hostReconnectToken || null;
     const isCreatorResume = !!creatorToken && hostToken === creatorToken;
+    creoleServerRoom = st.creoleServerRoom===true;
+    if(isCreatorResume&&creoleServerRoom){robotEngine='creole-server';robotBiddingMode='smart';}else if(isCreatorResume&&robotEngine==='creole-server')robotEngine='pons';
 
     const guestCredential = isCreatorResume ? null : getGuestRoomCredential(codeToReclaim, true);
     const myToken = isCreatorResume ? hostToken : (guestCredential ? guestCredential.participantId : null);

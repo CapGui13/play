@@ -18,6 +18,8 @@ const CORE_ASSETS = [
     './index.html',
     './styles.css',
     './app.js',
+    './creole/v1/server-adapter.mjs',
+    './creole/v1/play-rules.mjs',
     './statistical-par-runtime-patch.js',
     './ui-events.js',
     './bidding-rules.js',
