@@ -35,7 +35,7 @@ for(const [bids,hand] of [
  [['1NT','2C'],'AK7.KQJ9.A54.873'],[['1NT','2C'],'AJ83.KQ7.AJ7.842'],
  [['1NT'],'AJ95.T97.Q972.82'],[['1NT'],'83.72.KQJ98.A852'],
  [['1S','1NT'],'AKJ83.Q72.AK4.92'],[['1S','1NT'],'AKJ83.Q72.KQ84.2'],
- [['1S','2S','4NT'],'AKJ83.87.KJ7.A83'],[['1S','2NT','4NT','5C'],'AKJ83.87.KJ7.A83']
+ [['1S','2S','4NT'],'AKJ83.87.KJ7.A83'],[['1S','2NT','4NT','5D'],'AKJ83.87.KJ7.A83']
 ])assert.equal(decide(pos(bids,hand)),null,bids.join(' '));
 const wrong=pos(['1S','2NT','4NT'],rows[0][1]);assert.equal(decide({...wrong,seat:'N'}),null);
 const competitive=structuredClone(wrong);competitive.history[1].call='X';assert.equal(decide(competitive),null);

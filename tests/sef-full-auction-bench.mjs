@@ -12,6 +12,7 @@ const root=fileURLToPath(new URL('../creole/v1/',import.meta.url));
 const ortDir=process.env.CREOLE_ORT_DIR||path.join(root,'node_modules/onnxruntime-web/dist');
 const modelPath=process.env.CREOLE_MODEL||path.join(root,'creole-bids-half-storage.onnx');
 const input=process.argv[2]||'top16',outfile=process.argv[3]||'full-auction-bench.json';
+const guardReserved=process.env.SEF_RAW_FALLBACK!=='1';
 const ort=await import(pathToFileURL(path.join(ortDir,'ort.wasm.min.mjs')).href);
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const model=fs.readFileSync(modelPath),wasm=fs.readFileSync(path.join(ortDir,'ort-wasm-simd-threaded.wasm'));
@@ -62,12 +63,12 @@ function reservedCallConflict(history,seat,base,hand){
  return null;
 }
 async function auction(b,table,candidateSide){
- const history=[],overrides=[],uncovered=[],activations=[],reservedConflicts=[],ruleKinds=new Set();let pending=false;
+ const history=[],overrides=[],uncovered=[],activations=[],reservedConflicts=[],ruleKinds=new Set();let pending=false,profileBlocked=false;
  while(!isAuctionOver(history)&&history.length<55){
   const seat=currentTurnSeat(b.dealer,history),side='NS'.includes(seat)?'NS':'EW';
   const base=await native(b,history,seat);
   let call=base,rule=null;
-  if(side===candidateSide){
+  if(side===candidateSide&&!profileBlocked){
    const q={dealer:b.dealer,seat,history,hand:b.hands[seat],nativeCall:base};
    const direct=experimentalSefDecision(q);
    const landy=direct?null:multiLandyProposal(q);
@@ -82,7 +83,7 @@ async function auction(b,table,candidateSide){
     if(/^([34567](H|S|C|D|NT)|PASS)$/.test(call)&&!proposal.details?.continuation)pending=false;
    }else {
     if(pending)uncovered.push({at:history.length,seat,call,history:history.map(x=>x.call)});
-    const conflict=reservedCallConflict(history,seat,base,q.hand);if(conflict)reservedConflicts.push({at:history.length,seat,call,conflict,history:history.map(x=>x.call)});
+    const conflict=reservedCallConflict(history,seat,base,q.hand);if(conflict){reservedConflicts.push({at:history.length,seat,call,conflict,history:history.map(x=>x.call)});if(guardReserved)profileBlocked=true;}
    }
   }
   assert(isCallLegal(history,call,seat),JSON.stringify({b:b.id,history,call,seat,rule}));
@@ -91,7 +92,7 @@ async function auction(b,table,candidateSide){
  assert(isAuctionOver(history),'undetermined auction');
  const contract=determineContract(history);let ns=0, tricks=null;
  if(contract){tricks=table[contract.strain==='NT'?'N':contract.strain][contract.declarer];assert(Number.isInteger(tricks));ns=score(contract,tricks,b.vul)*('NS'.includes(contract.declarer)?1:-1);}
- return {history,contract,ns,tricks,overrides,uncovered,activations,ruleKinds:[...ruleKinds],reservedConflicts};
+ return {history,contract,ns,tricks,overrides,uncovered,activations,ruleKinds:[...ruleKinds],reservedConflicts,profileBlocked};
 }
 const results=[];
 for(let i=0;i<boards.length;i++){
@@ -104,5 +105,5 @@ for(let i=0;i<boards.length;i++){
 }
 await session.release();
 const family={};for(const b of results){const x=family[b.family]??={boards:0,imp:0,changed:0,uncovered:0,reserved:0};x.boards++;x.imp+=b.imp;x.changed+=Number(b.ns.overrides.length||b.ew.overrides.length)>0?1:0;x.uncovered+=Number(!!(b.ns.uncovered.length||b.ew.uncovered.length));x.reserved+=Number(!!(b.ns.reservedConflicts.length||b.ew.reservedConflicts.length));}
-const summary={boards:results.length,family,inferences:inference,imp:results.reduce((a,x)=>a+x.imp,0),wins:results.filter(x=>x.imp>0).length,losses:results.filter(x=>x.imp<0).length,ties:results.filter(x=>!x.imp).length,changedBoards:results.filter(x=>x.ns.overrides.length||x.ew.overrides.length).length,uncoveredBoards:results.filter(x=>x.ns.uncovered.length||x.ew.uncovered.length).length,reservedConflictsBoards:results.filter(x=>x.ns.reservedConflicts.length||x.ew.reservedConflicts.length).length};
+const summary={boards:results.length,guardReserved,family,inferences:inference,imp:results.reduce((a,x)=>a+x.imp,0),wins:results.filter(x=>x.imp>0).length,losses:results.filter(x=>x.imp<0).length,ties:results.filter(x=>!x.imp).length,changedBoards:results.filter(x=>x.ns.overrides.length||x.ew.overrides.length).length,uncoveredBoards:results.filter(x=>x.ns.uncovered.length||x.ew.uncovered.length).length,reservedConflictsBoards:results.filter(x=>x.ns.reservedConflicts.length||x.ew.reservedConflicts.length).length};
 fs.writeFileSync(outfile,JSON.stringify({summary,results},null,2));console.log(JSON.stringify(summary));

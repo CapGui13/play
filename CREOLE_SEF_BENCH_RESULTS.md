@@ -1,0 +1,36 @@
+# Profil Creole français — résultats provisoires de force en enchères
+Aucun résultat ci-dessous ne justifie à lui seul un déploiement. Le moteur expérimental reste hors interface. On mesure l'effet de modifications partielles et les dangers de la cohabitation avec un historique GIB non traduit.
+
+## Méthode
+- Modèle Creole et ORT Web exacts, aucun appel Railway/FFB. Trois parcours d'enchères par donne : Creole GIB contre lui-même (diagnostic), candidat en NS contre GIB, candidat en EW contre GIB. Le score de chaque parcours vient du contrat effectivement atteint (déclarant, contre, vulnérabilité), évalué en double mort. IMP du duel = conversion du score NS table candidat NS moins score NS table candidat EW.
+- Donnes à 52 cartes distinctes. L'archive des 96 donnes Top 16 ne contient aucune reconstruction des deux tables humaines manquantes : seules les distributions et DDS préexistants sont utilisés. 450 donnes synthétiques indépendantes du premier Top16 : 150 tirages uniformes, 6×50 strates ciblées par critères de distribution/force **avant** toute enchère. Graine 2026122601, DDS officiel WASM ; concordance sur cinq tables Top16 connues avant génération. SHA256 corpus 94d5abc886d183bf4264ec75e79d119857f175b796d782895854d64407288119 ; DDS 4cf8bc2de1d1dab32e22fbe40308e2bd51275baf59fefe8160b5db1d2e65fab6.
+- Les strates ciblées ne représentent pas la fréquence réelle des conventions. C'est un test de stress. Les intervalles bootstrap par donne (5 000 rééchantillonnages) sont descriptifs, ne démontrent ni supériorité ni non-infériorité.
+
+## Passe 2
+Sur Top16 après corrections de l'exploration initiale : +11 IMP (1 gain, 0 perte, 95 égalités ; 5 donnes avec modification, 5 suites non couvertes). Top16 est devenu un corpus de diagnostic, pas un holdout.
+
+Sur le corpus indépendant 450 (6 176 inférences distinctes) : +40 IMP, 30 gains, 27 pertes, 393 égalités ; 192 donnes avec au moins une annonce modifiée, 142 avec au moins une suite non couverte, 12 avec appel natif réservé à un autre sens. Moyenne +0,089 IMP/donne, intervalle bootstrap 95 % [−0,180 ; +0,358]. On ne peut pas exclure une régression.
+
+| Strate | Donnes | IMP | Modifiées | Suites non couvertes |
+|---|---:|---:|---:|---:|
+| Aléatoires | 150 | -5 | 8 | 6 |
+| Invitation SA | 50 | -10 | 11 | 29 |
+| Texas mineurs | 50 | -18 | 41 | 15 |
+| Double Stayman | 50 | +15 | 48 | 2 |
+| Soutien majeur limite/FM | 50 | +42 | 33 | 26 |
+| Multi-Landy | 50 | +18 | 18 | 22 |
+| Fit et perspectives chelem | 50 | -2 | 33 | 42 |
+| Total | 450 | +40 | 192 | 142 |
+
+### Enseignements causaux
+- Texas mineurs : des 3NT chutants apparaissent lorsque la rectification faible finale est interprétée comme une enchère naturelle par GIB. Le profil cible doit explicitement faire passer l'ouvreur. Exemples 218, 234, 239.
+- Appels réservés incompatibles : un 2S natif signifiant Stayman mineur, ou un 2NT natif Jacoby, est parfois émis car la main n'est pas couverte par la nouvelle règle. Le réinterpréter ensuite comme Texas ou 2NT limité fausse toute la séquence (157, 432).
+- Fits et chelems : la différence de signification du 2NT peut provoquer une redemande native de 5NT et un mauvais grand chelem (409). Les tours de Blackwood après le fit naturel ou une nouvelle couleur doivent être analysés dans le contexte du fit agréé, non par simple dernier appel. Les mains fortes sans autre couleur quatrième et le fit différé après 18–19 régulier requièrent un arbitrage.
+- Ces erreurs sont précisément la raison de ne pas remplacer le moteur public malgré le résultat agrégé positif.
+
+## Passe 3 (en cours)
+Rectification faible terminale complète ; garde contre une réinterprétation d'un appel réservé brut, en conservant la suite native dans le test seulement ; exploration naturelle de l'ouvreur très fort sur 2NT limite dans les cas clairs ; RKCB sur fit réaffirmé et arrêt mathématique possible si deux clés manquent dans toutes les interprétations. Ces changements agrandissent la couverture mais **le retour au GIB brut reste un marqueur d'incomplétude, jamais une solution de production au milieu d'une séquence française**.
+Nouvelle mesure sur corpus de travail 2026122601 puis corpus indépendant 2026122602. À terme une non-infériorité doit être préspécifiée sur un échantillon beaucoup plus grand, avec couverture suffisante et borne inférieure acceptable ; ne pas choisir la marge après avoir vu les scores.
+
+### Résultat de la passe 3, même corpus (diagnostic réutilisé)
++108 IMP (27 gains, 14 pertes, 409 égalités), 6 142 inférences distinctes. 192 donnes avec modification, 140 avec suites non couvertes, 12 avec appels réservés non couverts. Par strate : aléatoires −5, invitations +3, Texas mineurs +9, Double Stayman +2, soutiens +42, Multi-Landy +24, chelems +33. Intervalle bootstrap descriptif [+0,011 ; +0,469] IMP/donne, **non interprétable comme test indépendant** après les corrections guidées par ce corpus. Les 12 chemins à appel natif réservé sont laissés en GIB pour le diagnostic, sans réinterprétation. Les autres suites non couvertes restent à résoudre. Attendre la seconde graine indépendante avant de juger.

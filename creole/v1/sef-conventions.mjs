@@ -105,7 +105,22 @@ function agreedTrumpRKCB(calls){
  let m=/^1([HS]) 2NT 4NT$/.exec(calls.join(' '));
  if(m)return m[1];
  m=/^1([HS]) 2C 2D 2\1 4NT$/.exec(calls.join(' '));
- return m?.[1]||null;
+ if(m)return m[1];
+ // A confirmed target 2NT fit, followed by a natural/control bid and a
+ // return to that major before 4NT, still specifies trump. The same holds
+ // after a natural change then a delayed 3M/4M fit. No ambiguous new fit or NT.
+ const opening=/^1([HS])$/.exec(calls[0]);
+ if(!opening||calls.at(-1)!=='4NT')return null;
+ const trump=opening[1],prefix=calls.slice(1,-1);
+ if(prefix.some(x=>x.endsWith('NT')&&x!=='2NT'))return null;
+ if(!new RegExp('^[34]'+trump+'$').test(prefix.at(-1)))return null;
+ const limitFit=prefix[0]==='2NT';
+ const delayedFit=/^[12][CDHS]$/.test(prefix[0]||'')&&prefix[0].slice(-1)!==trump&&prefix.slice(1).some(x=>new RegExp('^[34]'+trump+'$').test(x));
+ if(!limitFit&&!delayedFit)return null;
+ // Only one named side suit before the final agreed major; if two sides
+ // have named the same alternative suit then trump agreement is ambiguous.
+ const seen=new Set();for(const x of prefix){const suit=x.slice(-1);if(suit===trump||x.endsWith('NT'))continue;if(seen.has(suit))return null;seen.add(suit);}
+ return trump;
 }
 export function countKeycards(hand,trump){
  const h=readHand(hand);
@@ -120,6 +135,13 @@ export function encodeRKCB3041(keycards,queen){
 export function decodeRKCB3041(call){
  return ({'5C':{counts:[0,3],queen:null},'5D':{counts:[1,4],queen:null},'5H':{counts:[2],queen:false},'5S':{counts:[2],queen:true}})[call]||null;
 }
+export function interpretRKCB3041(hand,trump,call){
+ const own=countKeycards(hand,trump),reply=decodeRKCB3041(call);if(!own||!reply)return null;
+ if(reply.queen===true&&own.queen)return null;
+ const possible=reply.counts.filter(n=>n+own.keycards<=5).map(n=>n+own.keycards);
+ if(!possible.length)return null;
+ return {trump,possibleCombined:possible,queenKnown:own.queen||reply.queen===true,own,reply};
+}
 export function experimentalSefDecision({dealer,seat,history,hand,nativeCall}={}){
  const h=readHand(hand),a=cleanAuction(dealer,seat,history);if(!h||!a)return null;
  const c=a.calls.join(' '),p=h.points,L=s=>h.cards[s].length;
@@ -130,6 +152,16 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall}={}
  if(trump){
   const k=countKeycards(hand,trump),call=encodeRKCB3041(k.keycards,k.queen);
   return call?result(call,'rkcb-3041',{trump,...k,continuation:'rkcb-3041'}):null;
+ }
+ if(/^5[CDHS]$/.test(a.calls.at(-1)||'')){
+  const agreed=agreedTrumpRKCB(a.calls.slice(0,-1));
+  if(agreed&&a.bids.at(-2)?.seat===seat){
+   const info=interpretRKCB3041(hand,agreed,a.calls.at(-1));
+   // With two or more missing keys in every feasible interpretation, slam
+   // cannot be justified through this Blackwood. Do not pass an artificial
+   // response; sign off in the agreed trump if that call is still legal.
+   if(info&&Math.max(...info.possibleCombined)<=3)return result('5'+agreed,'rkcb-insufficient-keys-signoff',info);
+  }
  }
  // Confirmed minor Texas: separate initial weak hand, opener's positive/neutral
  // modulation, and weak responder's required return to the minor or pass.
@@ -142,6 +174,10 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall}={}
  }
  if(weakMinor&&c===('1NT '+(weakMinor==='C'?'2S 2NT':'2NT 3C')))return result('3'+weakMinor,'minor-transfer-weak-rectify',{trump:weakMinor});
  if(weakMinor&&c===('1NT '+(weakMinor==='C'?'2S 3C':'2NT 3D')))return result('PASS','minor-transfer-weak-pass',{trump:weakMinor});
+ // Responder's return to the minor after the positive intermediate step is
+ // a sign-off. The opener must stop, not treat it as a new GIB natural suit.
+ if(c==='1NT 2S 2NT 3C'||c==='1NT 2NT 3C 3D')return result('PASS','minor-transfer-opener-stop',{trump:c.at(-1)});
+
  if(c==='1NT 2C 2NT'&&p===8&&ntInvite)return result('PASS','stayman-both-minimum-invitation-stop');
  if(c==='1NT 2C 3C'&&ntInvite)return result('3NT','stayman-both-maximum-invitation-game');
  if(/^1NT 2C 2[HSD]$/.test(c)&&ntInvite)return result('2NT','stayman-invitation-rebid',{continuation:'nt-invitation'});
@@ -195,7 +231,24 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall}={}
   const m=limit[1],f=fitEvaluation(hand,m,limit[2]==='2NT'?3:4);
   if(f&&f.hld<=14)return result(limit[2]==='2NT'?'3'+m:'PASS','major-limit-decline',f);
   if(f&&f.hld>=16&&f.hld<=19)return result('4'+m,'major-limit-accept',f);
-  // 15 HLD and strong slam-seeking hands need judgment; not encoded as automatic.
+  if(f&&limit[2]==='2NT'&&f.hld>=20){
+   const long=[...SUITS].filter(x=>x!==m&&L(x)>=4).sort((a,b)=>L(b)-L(a)||'CDHS'.indexOf(a)-'CDHS'.indexOf(b));
+   if(long.length){
+    const proposed=/^[34][CDHS]$/.test(nativeCall||'')&&long.includes(nativeCall.slice(-1))?nativeCall:'3'+long[0];
+    if(isCallLegal(a.history,proposed,seat))return result(proposed,'major-limit-slam-natural',{...f,trump:m,continuation:'limit-slam-natural'});
+   }
+  }
+  // 15 HLD and strong regular hands without a natural side suit need judgment.
+
+ }
+ const limitExplore=/^1([HS]) 2NT ([34])([CDHS])$/.exec(c);
+ if(limitExplore&&limitExplore[1]!==limitExplore[3]){
+  const m=limitExplore[1],f=majorSupportClass(hand,m);
+  // Retain known limit. In the clear case of no side fit, return to agreed
+  // trump; side fits or control exploration remain explicitly uncovered.
+  if(f?.kind==='limit-three'&&L(limitExplore[3])<=2){
+   const call='3'+m;return result(isCallLegal(a.history,call,seat)?call:'4'+m,'major-limit-return-trump',{...f,trump:m,continuation:'limit-slam-natural'});
+  }
  }
  const minRect=/^1([HS]) 2NT 3\1$/.exec(c);
  if(minRect&&majorSupportClass(hand,minRect[1])?.kind==='limit-three')return result('PASS','major-limit-stop');

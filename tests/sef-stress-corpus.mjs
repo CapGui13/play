@@ -5,9 +5,14 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {fitEvaluation,multiLandyShape} from '../creole/v1/sef-conventions.mjs';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 const require=createRequire(import.meta.url),ddsRoot=process.env.DDS_ROOT||path.resolve('dds');
-const factory=require(path.join(ddsRoot,'dds_web_wasm.js'));
-const module=await factory({wasmBinary:fs.readFileSync(path.join(ddsRoot,'dds_web_wasm.wasm'))});
+const jsPath=path.join(ddsRoot,'dds_web_wasm.js'),wasm=fs.readFileSync(path.join(ddsRoot,'dds_web_wasm.wasm'));
+const hash=b=>createHash('sha256').update(b).digest('hex');
+assert.equal(hash(fs.readFileSync(jsPath)),'e9387e1c6fbde116199ca0d41bbdeff7e3ba35e927cca19da1c026ddfbd95066');
+assert.equal(hash(wasm),'064b7f7b08a05b52e4f9afab3ab8d37d1969cb00ba5cffef48726652aea13061');
+const factory=require(jsPath);
+const module=await factory({wasmBinary:wasm});
 const ptr=module._malloc(80);assert(ptr);
 function solve(b){
  const pbn='N:'+[...'NESW'].map(s=>b.hands[s]).join(' ');
@@ -17,7 +22,7 @@ function solve(b){
 }
 const old=JSON.parse(fs.readFileSync('top16/tables-top16.json')).boards,oldDDS=JSON.parse(fs.readFileSync('top16/dds-top16.json'));
 for(let i=0;i<5;i++)for(const suit of 'SHDCN')assert.deepEqual(solve(old[i])[suit],oldDDS[i][suit]);
-let seed=2026122601;const rng=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return (seed>>>0)/2**32;};
+const initialSeed=Number(process.env.SEF_CORPUS_SEED||2026122601);assert(Number.isInteger(initialSeed)&&initialSeed>0&&initialSeed<=0xffffffff);let seed=initialSeed;const rng=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return (seed>>>0)/2**32;};
 const suits='SHDC',seats='NESW',ranks='AKQJT98765432',deck=[...suits].flatMap(s=>[...ranks].map(r=>s+r));
 function random(){
  const a=[...deck];for(let i=51;i>0;i--){const j=Math.floor(rng()*(i+1));[a[i],a[j]]=[a[j],a[i]];}
@@ -52,4 +57,4 @@ for(const group of f){
  console.log(group.name,got,'cumulative',out.length,'attempts',attempts);
 }
 const dest=process.argv[2]||'stress-corpus';fs.mkdirSync(dest,{recursive:true});fs.writeFileSync(path.join(dest,'tables-top16.json'),JSON.stringify({boards:out}));fs.writeFileSync(path.join(dest,'dds-top16.json'),JSON.stringify(tables));module._free(ptr);
-console.log(JSON.stringify({boards:out.length,attempts,seed:2026122601,ddsVerified:5}));
+console.log(JSON.stringify({boards:out.length,attempts,seed:initialSeed,ddsVerified:5}));
