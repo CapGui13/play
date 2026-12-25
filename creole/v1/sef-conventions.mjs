@@ -164,7 +164,7 @@ export function interpretRKCB3041(hand,trump,call){
  if(!possible.length)return null;
  return {trump,possibleCombined:possible,queenKnown:own.queen||reply.queen===true,own,reply};
 }
-export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,openingJudgment}={}){
+export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,openingJudgment,userAgreementV13}={}){
  const h=readHand(hand),a=cleanAuction(dealer,seat,history);if(!h||!a)return null;
  const c=a.calls.join(' '),p=h.points,L=s=>h.cards[s].length;
  const qualityMinor=['C','D'].find(m=>L(m)>=5&&(/[AK]/.test(h.cards[m])||(/Q/.test(h.cards[m])&&/J/.test(h.cards[m]))));
@@ -242,10 +242,10 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,ope
   if(L('H')<4&&L('S')<4&&['4333','4432'].includes(h.shape))return result('3NT','double-stayman-no-four');
  }
  if(/^1NT 3C 3D 3[HS]$/.test(c)&&p>=15&&p<=17&&Math.max(L('H'),L('S'))<5){
-  const major=c.endsWith('H')?'S':'H';return result(L(major)===4?'4'+major:'3NT','double-stayman-fit',{trump:major});
+  const major=c.endsWith('H')?'S':'H';const keepNT=userAgreementV13&&nativeCall==='3NT'&&['4333','4432','5332'].includes(h.shape);return result(L(major)===4&&!keepNT?'4'+major:'3NT','double-stayman-fit',{trump:major,keepNT});
  }
  if(/^1NT 3C 3[HS]$/.test(c)&&p>=10&&p<=15&&['4333','4432','5332'].includes(h.shape)){
-  const m=c.slice(-1);return result(L(m)>=3?'4'+m:'3NT','double-stayman-five',{trump:m});
+  const m=c.slice(-1);const keepNT=userAgreementV13&&nativeCall==='3NT'&&['4333','4432'].includes(h.shape);return result(L(m)>=3&&!keepNT?'4'+m:'3NT','double-stayman-five',{trump:m,keepNT});
  }
  // 3D is a game-forcing 5-5 minor hand, not a substitute for weak Texas.
  if(c==='1NT'&&p>=10&&L('C')>=5&&L('D')>=5)return result('3D','game-forcing-minors',{continuation:'game-forcing-minors'});
@@ -254,6 +254,11 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,ope
   const m=firstMajor[1],f=majorSupportClass(hand,m);
   // Preserve passed-hand Drury: distinguish the actual opening seat and our prior pass.
   if(f&&!passedBeforeOpening){
+   // User confirmed direct SEF splinters: preserve the native equivalent
+   // with four+ trumps, a singleton/void in the named side suit, 13–15 HLD.
+   // No artificial conversion of an ambiguous native jump.
+   if(userAgreementV13&&f.trumps>=4&&f.hld>=13&&f.hld<=15&&((m==='H'&&nativeCall==='3S')||/^4[CD]$/.test(nativeCall||'')||(m==='S'&&nativeCall==='4H'))&&L(nativeCall.at(-1))<=1)
+    return result(nativeCall,'major-splinter-equivalent',{...f,trump:m,shortness:nativeCall.at(-1)});
    if(f.call)return result(f.call,'major-limit-support',{...f,trump:m,continuation:'major-limit-support'});
    // For game-forcing support use only an available natural new suit >=4.
    // Where a balanced hand has no such suit, mark the classification, not a fake bid.

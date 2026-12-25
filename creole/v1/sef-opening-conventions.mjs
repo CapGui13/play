@@ -277,3 +277,16 @@ export function strongSelectiveDecision(q){
  }
  return null;
 }
+
+// GC: retain Creole's native strong 2C, but route a natural 3NT opening
+// (25–26 balanced observed) through 2C. Native 2D remains weak. On the
+// waiting response, keep the native natural rebid unless it would show
+// the lower nonforcing notrump range; then prefer natural 3NT.
+export function nativeStrong3NTRouting(q){
+ const p=parse(q?.hand),seq=sequence(q);if(!p||seq===null)return null;
+ const balanced=['4333','4432','5332'].includes(p.shape);
+ if(!balanced||p.points<25)return null;
+ if(!seq&&q.nativeCall==='3NT')return choice(q,'2C','native-strong-3nt-route');
+ if(seq==='2C 2D'&&q.nativeCall==='2NT')return choice(q,'3NT','native-strong-3nt-rebid');
+ return null;
+}
