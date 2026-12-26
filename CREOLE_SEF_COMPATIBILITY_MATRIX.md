@@ -129,3 +129,8 @@ Références : **GC** = dossier d'arbitrage annoté et précisions des 25–26/1
 
 ### Accord complémentaire GC 01h08–01h10
 M03 : après 1♠–2SA, 3♥ naturel 4 cartes (forcing de manche), recherche de double-fit et meilleure manche ; après 1M–2SA, 3SA 5332 souvent 18–19 H, proposition naturelle malgré fit. Ne pas traiter 3♥ comme une courte Jacoby ni 3SA comme une obligation de passer. Tester ces branches en V17.
+
+Contre-épreuve V18 : −37 IMP appariés sur nouvelle strate 350 (dont −42 double fit), égalité exacte sur 1000 uniformes (+14 contre GIB chacun) ; coverage 108→50 sur ciblées. Les M03/M07 restent partiels. V16 conservée comme référence de contrôle, pas de publication.
+
+C03–C07 : V19 essai X mineur-majeur, 56 rotations ; 82/87 réponses faibles/partielles non contestées terminées, +101 vs laisser jouer 1SA, mais en enchères intégrales −46 IMP appariés et 51 donnes qualité non couvertes. Deux strates contrôle identiques. Ne pas activer le contre tant que surcontre et interventions adverses manquants ; accords à préciser.
+V20 contre-épreuve indépendante : +13 appariés dans la strate double fit, −124 pour la proposition 3SA en 18–19 5332 ; conserver l'accord mais éviter le déclenchement systématique. V16 reste référence stable ; pas de déploiement.

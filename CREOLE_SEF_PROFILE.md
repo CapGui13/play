@@ -66,3 +66,7 @@ GC confirme à 01h08–01h10 : 1♠–2SA–3♥ naturel 4 cartes, forcing de ma
 
 ## V17/V18 : choix de manches sur 2SA limite
 V17 teste les accords 3♥/3SA. Sur 350 inédites structurées, V17 −242 contre V16 −214 : ne pas la retenir sans améliorer le jugement, même si les significations sont fixées. V18 expérimente la redemande 3SA naturelle sur 5332 18–19 H, plutôt que suivre un 4SA natif qui lit à tort Jacoby FM, et réserve 3♥ à un jeu réellement de manche avec quatre cœurs de qualité ou cinq cœurs. Options SEF_LIMIT_NATURAL_CHOICES + SEF_LIMIT_CHOICE_REFINEMENT. Recette indépendante engagée ; aucun branchement runtime.
+
+### V19 / V20 (recherche isolée)
+V19 : contre mineure-majeure, 2♣ passe/corrige, 2♦ demande majeure, 2SA replis si mauvais fit, passe punitif possible avec force ; aucune activation de cette variante hors banc. Accord détaillé non encore validé par GC, comportement après intervention adverse encore à définir. La référence V16 conservée telle quelle.
+V20 : essai de jugement sur deuxième fit, sans modifier le sens validé de 3♥ naturel 4+ et forcing de manche. Ne pas proposer 3♥ sur six piques avec soutien de trois connu ; répondant choisit 4♥ avec cinq cœurs ou quatre cœurs suffisamment honorés et soutien à pique faible. Seuils exploratoires figés avant le nouveau corpus 2026122617 ; variante non activée.

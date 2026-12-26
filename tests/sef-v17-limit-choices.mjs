@@ -25,3 +25,12 @@ for(const d of 'NESW'){
  assert.notEqual(decide({...strong,limitNaturalChoices:false,limitChoiceRefinement:true})?.call,'3NT');
 }
 console.log(JSON.stringify({pass:true,refinementRotations:12}));
+for(const d of 'NESW'){
+ const own='NS'.includes(d)?'NS':'EW';
+ const newpos=(b,h,n)=>({...pos(b,h,d,n,own),limitChoiceRefinement:true,limitSecondFitJudgment:true});
+ // 6-card spade suit is a nine-card known fit; avoid forcing heart strain on mere 4-card support.
+ assert.equal(decide(newpos(['1S','2NT'],'AK9863.KT98..J76','4S'))?.call,'4S');
+ assert.equal(decide(newpos(['1S','2NT','3H'],'AQ5.9762.K3.K873','4H'))?.call,'4S');
+ assert.equal(decide(newpos(['1S','2NT','3H'],'JT8.A962.A6.J962','4S'))?.call,'4H');
+}
+console.log('12 second-fit discrimination rotations passed');

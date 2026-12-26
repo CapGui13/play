@@ -164,7 +164,7 @@ export function interpretRKCB3041(hand,trump,call){
  if(!possible.length)return null;
  return {trump,possibleCombined:possible,queenKnown:own.queen||reply.queen===true,own,reply};
 }
-export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,openingJudgment,userAgreementV13,completionStops,limitCalibration,vul,limitNaturalChoices,limitChoiceRefinement}={}){
+export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,openingJudgment,userAgreementV13,completionStops,limitCalibration,vul,limitNaturalChoices,limitChoiceRefinement,limitSecondFitJudgment}={}){
  const h=readHand(hand),a=cleanAuction(dealer,seat,history);if(!h||!a)return null;
  const c=a.calls.join(' '),p=h.points,L=s=>h.cards[s].length;
  const qualityMinor=['C','D'].find(m=>L(m)>=5&&(/[AK]/.test(h.cards[m])||(/Q/.test(h.cards[m])&&/J/.test(h.cards[m]))));
@@ -301,7 +301,7 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,ope
    // game, not a short-suit slam try. Only enter with game values.
    const ownVul=vul==='All'||vul==='Both'||vul===('NS'.includes(seat)?'NS':'EW');
    const gameValues=f.hld>=16||(limitCalibration&&f.hld===15&&ownVul);
-   if(m==='S'&&L('H')>=4&&gameValues&&(!limitChoiceRefinement||(f.hld>=16&&(L('H')>=5||/[AKQ]/.test(h.cards.H)))))
+   if(m==='S'&&L('H')>=4&&gameValues&&(!limitSecondFitJudgment||L('S')===5)&&(!limitChoiceRefinement||(f.hld>=16&&(L('H')>=5||/[AKQ]/.test(h.cards.H)))))
     return result('3H','major-limit-natural-hearts',{...f,continuation:'limit-natural-hearts'});
    // GC confirmed natural 3NT proposition on 5332, typically 18–19.
    // Preserve the model's natural choice in that range and do not
@@ -337,7 +337,10 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,ope
  if(limitNaturalChoices&&c==='1S 2NT 3H'&&majorSupportClass(hand,'S')?.kind==='limit-three'){
   // GC: opener already forces game. A genuine 4-4 heart fit is an
   // attractive second game; without it, return to agreed spades.
-  return result(L('H')>=4?'4H':'4S','major-limit-choose-major',{continuation:'limit-game'});
+  const heartsValue=[...h.cards.H].reduce((n,r)=>n+({A:4,K:3,Q:2,J:1}[r]||0),0);
+  const spadesValue=[...h.cards.S].reduce((n,r)=>n+({A:4,K:3,Q:2,J:1}[r]||0),0);
+  const heartFit=limitSecondFitJudgment?(L('H')>=5||(L('H')===4&&heartsValue>=3&&spadesValue<=2)):L('H')>=4;
+  return result(heartFit?'4H':'4S','major-limit-choose-major',{continuation:'limit-game'});
  }
  if(limitNaturalChoices&&/^1S 2NT 3H 4[HS]$/.test(c)&&a.bids[0]?.seat===seat){
   const f=fitEvaluation(hand,'S',3);if(f&&p<=17&&f.hld<=19)return result('PASS','major-limit-second-fit-game-stop');
