@@ -7284,6 +7284,7 @@ function describePlayLoadingStage(name, detail) {
         'create-attempt-start': 'Réservation du code de salle',
         'reserve-start': 'Réservation du code de salle',
         'reserve-response': 'Code de salle reçu',
+        'reserve-idempotent-retry': 'Nouvelle tentative de réservation du même code',
         'create-signaling-retry': 'Nouvelle tentative de signalisation',
         'peer-signaling-transport-open': 'Signalisation ouverte, préparation du relais',
         'create-room-code-ready': 'Code de salle réservé',

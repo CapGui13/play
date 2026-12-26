@@ -679,7 +679,7 @@ class BridgePeerConnection {
         const existingCode = this._forcedRoomCode || this._pendingRoomCode;
         const roomCodePromise = existingCode
             ? Promise.resolve(existingCode)
-            : (typeof reserveFreshRoomCode === 'function' ? reserveFreshRoomCode() : Promise.resolve(makeRoomCode()));
+            : (typeof reserveFreshRoomCode === 'function' ? reserveFreshRoomCode(() => generation === this._roomCreateGeneration) : Promise.resolve(makeRoomCode()));
         let nextRoomCode;
         try {
             [nextRoomCode] = await Promise.all([roomCodePromise.catch(cause => { throw {type:'room-code-reservation-failed',cause}; }), peerReadyPromise]);
