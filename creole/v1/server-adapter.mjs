@@ -1,4 +1,5 @@
 import {isAuctionOver,isCallLegal,currentTurnSeat} from './play-rules.mjs';
+import {nativeStrong3NTRouting} from './sef-opening-conventions.mjs';
 const VERSION='creole-onnx-1.31.1-e0ce3c26',ENDPOINT='https://play-creole-public-production.up.railway.app/api/ask',seats='NESW';
 const error=(code,retryAfter=0)=>Object.assign(Error(code),{code,retryAfter});
 const messages={offline:'Connexion indisponible.',network:'Connexion au serveur interrompue.',timeout:'Le serveur n’a pas répondu dans le délai prévu.',busy:'Le serveur est occupé.', 'rate-limited':'Limitation temporaire de fréquence du serveur.', 'login-required':'La session serveur a expiré ou le serveur a redémarré.', 'engine-unavailable':'Le moteur serveur est indisponible.', disabled:'Le moteur serveur n’est pas encore accessible.', origin:'Cette version de PLAY n’est pas encore autorisée par le serveur.', replay:'Cette tentative a déjà été reçue.', 'invalid-position':'Position refusée par le moteur.', 'illegal-call':'Annonce serveur invalide ; aucune annonce jouée.', 'bad-response':'Réponse serveur invalide.', cancelled:'Calcul annulé.', 'wrong-position':'Donne ou tour robot invalide.'};
@@ -31,12 +32,12 @@ export function createRemoteCreoleEngine({fetchFn=fetch,endpoint=ENDPOINT,now=Da
   })().catch(e=>{if(mine===epoch){ready=false;startStatus(remoteCreoleMessage(e));}throw e;}).finally(()=>{if(boot===p)boot=null;});boot=p;return p;
  }
  function destroy(){epoch++;for(const a of controllers)a.abort();controllers.clear();pending.clear();boot=null;tail=Promise.resolve();token='';expiresAt=0;ready=false;}
- async function decideRobotCallForApp(seat,deal,history,{system='gib_bbo',theirSystem=system}={}){
+ async function decideRobotCallForApp(seat,deal,history,{system='gib_bbo',theirSystem=system,nativeStrongRoute=false}={}){
   if(!seats.includes(seat)||!seats.includes(deal?.dealer)||currentTurnSeat(deal.dealer,history)!==seat||isAuctionOver(history))throw error('wrong-position');const h=deal.hands?.[seat];if(!h)throw error('wrong-position');
   // Whitelist only the robot at the current turn. No room ID, human/other robot hand, explanations or save state.
   const position={hand:['S','H','D','C'].map(s=>Array.isArray(h[s])?h[s].join(''):String(h[s]||'')).join('.'),dealer:deal.dealer,vul:deal.vulnerable,history:history.map(x=>x.call),system,theirSystem};
-  const key=JSON.stringify(position);if(pending.has(key))return pending.get(key);const mine=epoch;const legalHistory=history.map(x=>({seat:x.seat,call:x.call}));
-  const run=async()=>{guard(mine);await preload();guard(mine);const r=await request({action:'bid',position},true,mine,bidTimeout);const call=/^[1-7]N$/.test(r.call)?r.call+'T':r.call;if(typeof call!=='string'||!isCallLegal(legalHistory,call,seat))throw error('illegal-call');return {call,explanation:'Creole · modèle neuronal (serveur)',engine:'creole-server',computeMs:Number.isFinite(r.computeMs)?r.computeMs:undefined};};
+  const key=JSON.stringify({position,nativeStrongRoute:nativeStrongRoute===true});if(pending.has(key))return pending.get(key);const mine=epoch;const legalHistory=history.map(x=>({seat:x.seat,call:x.call}));
+  const run=async()=>{guard(mine);await preload();guard(mine);const r=await request({action:'bid',position},true,mine,bidTimeout);const nativeCall=/^[1-7]N$/.test(r.call)?r.call+'T':r.call;if(typeof nativeCall!=='string'||!isCallLegal(legalHistory,nativeCall,seat))throw error('illegal-call');const routed=nativeStrongRoute===true&&system==='gib_bbo'?nativeStrong3NTRouting({dealer:position.dealer,seat,history:legalHistory,hand:position.hand,nativeCall}):null;const call=routed?.call??nativeCall;if(!isCallLegal(legalHistory,call,seat))throw error('illegal-call');return {call,explanation:routed?'Creole · 2♣ fort / SA fort (serveur)':'Creole · modèle neuronal (serveur)',engine:'creole-server',computeMs:Number.isFinite(r.computeMs)?r.computeMs:undefined};};
   const p=tail.then(run);tail=p.catch(()=>{});pending.set(key,p);try{return await p;}finally{if(pending.get(key)===p)pending.delete(key);}
  }
  return {isReady:()=>ready&&valid(),preload,decideRobotCallForApp,destroy,waitTime};

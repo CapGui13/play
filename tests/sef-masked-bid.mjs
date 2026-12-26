@@ -1,0 +1,5 @@
+import assert from 'node:assert/strict';import {selectMaskedBid} from '../creole/v1/sef-masked-bid.mjs';
+const h=['1NT','PASS','2C','PASS','2S','PASS','3S','PASS'],x=Float32Array.from({length:38},()=>-20);x[14]=8;x[18]=7;x[35]=1;x[0]=100;
+assert.equal(selectMaskedBid(x,h).call,'3NT');assert.equal(selectMaskedBid(x,h,['PASS','3NT','4S']).call,'3NT');assert.equal(selectMaskedBid(x,h,['PASS','4S']).call,'4S');
+assert.throws(()=>selectMaskedBid(x,h,['PASS','1C']),e=>e.code==='invalid-allowed-calls');assert.throws(()=>selectMaskedBid(x,h,['PASS','PASS']),e=>e.code==='invalid-allowed-calls');assert.throws(()=>selectMaskedBid(x,h,[]),e=>e.code==='invalid-allowed-calls');assert.throws(()=>selectMaskedBid(x,h,['3N']),e=>e.code==='invalid-allowed-calls');
+x[14]=x[18];assert.equal(selectMaskedBid(x,h,['3NT','4S']).call,'3NT');x[14]=NaN;assert.equal(selectMaskedBid(x,h,['3NT','4S']).call,'4S');x[18]=Infinity;assert.throws(()=>selectMaskedBid(x,h,['3NT','4S']),e=>e.code==='no-valid-model-decision');console.log('PASS 10 assertions: legality, mask, native tie-break, non-finite logits');

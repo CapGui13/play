@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import {gcMinor54,gcMinor55,gcDelayedHeartFit,gcMultiLandyDouble,gcMinor54Refined,gcMinor55Refined,gcDirectHeartBlackwood,gcHeartForcingContinuation,gcMinor54View,gcMinor54Projected,gcMinor54ViewRefined,gcMinor54ProjectedRefined,gcMinor54SlamView,gcMinor54SlamProjected} from '../creole/v1/sef-confirmed-v38.mjs';
+import {currentTurnSeat} from '../creole/v1/play-rules.mjs';
+let n=0;
+for(const dealer of 'NESW'){
+ const q=(calls,hand,nativeCall='PASS',vul='None')=>{const history=calls.reduce((h,call)=>[...h,{call,seat:currentTurnSeat(dealer,h)}],[]);return {dealer,seat:currentTurnSeat(dealer,history),history,hand,nativeCall,vul};};
+ const t=(fn,calls,hand,native,expected)=>{assert.equal(fn(q(calls,hand,native))?.call,expected,JSON.stringify({dealer,calls,hand,native,expected}));n++;};
+ t(gcMinor54,['1NT','PASS'],'9.T52.AKT93.K862','2S','3S');
+ t(gcMinor54,['1NT','PASS'],'T52.9.AKT93.K862','2S','3H');
+ t(gcMinor54,['1NT','PASS'],'97.T5.AKT93.K862','2S',undefined);
+ t(gcMinor54,['1NT','X'],'9.T52.AKT93.K862','2S',undefined);
+ t(gcMinor54,['1NT','PASS','3S','PASS'],'AJ854.A83.Q5.A73','3NT','3NT');
+ t(gcMinor54,['1NT','PASS','3S','PASS','3NT','PASS'],'9.T52.AKT93.K862','4H','PASS');
+ t(gcMinor54Refined,['1NT','PASS','3S','PASS','3NT','PASS'],'A.T52.AKJ93.Q862','4NT','PASS');
+ t(gcMinor54Refined,['1NT','PASS','3H','PASS'],'A74.Q5.AQ2.AJ965','3NT','5C');
+ t(gcMinor55Refined,['1NT','PASS','3D','PASS'],'A74.Q5.AQ2.AJ965','3NT',undefined);
+ t(gcMinor55Refined,['1NT','PASS','3D','PASS'],'AQJ8.974.AT4.A63','4H','3S');
+ t(gcMinor55Refined,['1NT','PASS','3D','PASS','3S','PASS'],'7.A6.KQ953.QJ852','4S','3NT');
+ t(gcMinor55,['1NT','PASS','3D','PASS'],'AQJ8.974.AT4.A63','4H','3S');
+ t(gcMinor55,['1NT','PASS','3D','PASS','3S','PASS'],'7.A6.KQ953.QJ852','4S','3NT');
+ t(gcMinor55,['1NT','PASS','3D','PASS','3S','PASS'],'7.Q6.KQ953.QJ852','5D','5D');
+ t(gcMinor55,['1NT','PASS','3D','PASS','3S','PASS','5D','PASS'],'AQJ8.974.AT4.A63','6D','PASS');
+ t(gcDelayedHeartFit,['1H','PASS','1S','PASS','2H','PASS'],'AKJ8.KQ7.AT94.62','3D','3D');
+ t(gcDelayedHeartFit,['1H','PASS','1S','PASS','2H','PASS','3D','PASS','3C','PASS'],'AKJ8.KQ7.AT94.62','4H',undefined); // illegal history
+ t(gcDelayedHeartFit,['1H','PASS','1S','PASS','2H','PASS','3C','PASS','3D','PASS'],'AKJ8.KQ7.62.AT94','4H','3H');
+ t(gcDirectHeartBlackwood,['1H','PASS'],'AJT6.AQT7.AJ32.K','1S','4NT');
+ t(gcDirectHeartBlackwood,['1H','PASS','1S','PASS','2H','PASS'],'AJT6.AQT7.AJ32.K','4NT',undefined);
+ t(gcDirectHeartBlackwood,['1H','PASS','4NT','PASS'],'Q.KJ9853.KQ6.J32','5C','5D');
+ t(gcDirectHeartBlackwood,['1H','PASS','4NT','PASS','5D','PASS'],'AJT6.AQT7.AJ32.K','5H','6H');
+ t(gcDirectHeartBlackwood,['1H','PASS','4NT','PASS','5C','PASS'],'AJT6.AQT7.AJ32.K','6H','5H');
+ t(gcDirectHeartBlackwood,['1H','PASS','4NT','PASS','5D','PASS','6H','PASS'],'Q.KJ9853.KQ6.J32','7H','PASS');
+ t(gcDirectHeartBlackwood,['1H','PASS'],'KQJT3.QJT2.AK76.','4NT',undefined);
+ const prior=['1H','PASS','1S','PASS','2H','PASS','3C','PASS','3NT','PASS','4H','PASS'];
+ t(gcHeartForcingContinuation,prior,'A.Q76532.AK6.Q97','PASS','4S');
+ t(gcHeartForcingContinuation,[...prior,'4S','PASS'],'KQ95.AJT.J3.AK83','PASS','5C');
+ t(gcHeartForcingContinuation,[...prior,'4S','PASS','5C','PASS'],'A.Q76532.AK6.Q97','PASS','5D');
+ t(gcHeartForcingContinuation,[...prior,'4S','PASS','5C','PASS','5D','PASS'],'KQ95.AJT.J3.AK83','6H','6H');
+ t(gcHeartForcingContinuation,[...prior,'4S','PASS','5C','PASS','5D','PASS','6H','PASS'],'A.Q76532.AK6.Q97','7H','PASS');
+ t(gcHeartForcingContinuation,['1H','PASS','1S','PASS','2H','PASS','4H','PASS'],'A.Q76532.AK6.Q97','PASS',undefined);
+ const v=gcMinor54View(q(['1NT','PASS','3H','PASS'],'A74.Q5.AQ2.AJ965','PASS'));
+ assert.deepEqual(v.history.map(x=>x.call),['1NT','PASS','2S','PASS','3C','PASS','3H','PASS']);n++;
+ assert.deepEqual(v.allowed,['4C','5C']);n++;
+ const w=gcMinor54View(q(['1NT','PASS','3S','PASS','4D','PASS'],'9.T52.AKT93.K862','PASS'));
+ assert.deepEqual(w.history.map(x=>x.call),['1NT','PASS','2S','PASS','3D','PASS','3S','PASS','4D','PASS']);n++;
+ assert.deepEqual(w.allowed,['4NT','5D','6D']);n++;
+ assert.equal(gcMinor54View(q(['1NT','PASS','3S','X'],'AJ854.A83.Q5.A73','PASS')),null);n++;
+ t(gcMinor54Projected,['1NT','PASS','3S','PASS','3NT','PASS'],'9.T52.AKT93.K862','4H','PASS');
+ const cv=gcMinor54ViewRefined(q(['1NT','PASS','3H','4H'],'AQ2.K3.AKJ5.T874','4S'));
+ assert.deepEqual(cv.history.map(x=>x.call),['1NT','PASS','2S','PASS','3D','PASS','3H','4H']);n++;
+ assert.ok(cv.allowed.includes('X')&&!cv.allowed.includes('4S'));n++;
+ const dx=gcMinor54ViewRefined(q(['1NT','PASS','3S','X'],'AQ4.KJ72.AJ85.J6','4H'));
+ assert.equal(dx.history.at(-1).call,'X');n++;
+ const nv=gcMinor54ViewRefined(q(['1NT','PASS','3S','PASS','3NT','PASS'],'A.T52.AKJ93.Q862','PASS'));
+ assert.deepEqual(nv.history.map(x=>x.call),['1NT','PASS','2S','PASS','2NT','PASS','3S','PASS','3NT','PASS']);n++;
+ assert.ok(nv.allowed.includes('4NT')&&nv.allowed.includes('4D'));n++;
+ const sv=gcMinor54SlamView(q(['1NT','PASS','3H','PASS'],'A74.Q5.AQ2.AJ965','3NT'));
+ assert.deepEqual(sv.allowed,['4C']);n++;
+ const ctl=gcMinor54SlamView(q(['1NT','PASS','3H','PASS','4D','PASS'],'AT2.A.QT754.QJ63','5D'));
+ assert.ok(ctl.allowed.includes('4S')&&ctl.allowed.includes('5D'));n++;
+ t(gcMinor54SlamProjected,['1NT','PASS','3H','PASS','4D','PASS','4NT','PASS'],'K743.83.AKJ8.A97','5H','5C');
+ t(gcMinor54SlamProjected,['1NT','PASS','3H','PASS','4D','PASS','5D','PASS'],'K743.83.AKJ8.A97','6D','PASS');
+
+
+
+ t(gcMultiLandyDouble,['1NT'],'652.A987.9.AK754','PASS',undefined);
+ t(gcMultiLandyDouble,['1NT'],'652.A987.9.AK754','2C','X');
+ t(gcMultiLandyDouble,['1NT','X','PASS'],'QT84.KJ64.652.T9','2D','2D');
+ t(gcMultiLandyDouble,['1NT','X','XX'],'QT84.KJ64.652.T9','PASS','2D');
+ t(gcMultiLandyDouble,['1NT','X','XX'],'QT8.6.KT652.T632','PASS','2C');
+ t(gcMultiLandyDouble,['1NT','X','XX'],'KJT984.6.965.876','PASS','2S');
+ t(gcMultiLandyDouble,['1NT','X','XX','2C','PASS'],'652.A987.9.AK754','2D','PASS');
+ t(gcMultiLandyDouble,['1NT','X','XX','2D','PASS'],'652.A987.9.AK754','2S','2H');
+ t(gcMultiLandyDouble,['1NT','X','XX','2S','PASS'],'652.A987.9.AK754','3C','PASS');
+}
+console.log('PASS',n,'rotations and guards');
