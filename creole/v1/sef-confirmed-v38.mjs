@@ -534,3 +534,26 @@ export function gcMinorOvercallDecision(q){
  // Natural overcall, not a new artificial relay.
  return h.r(q.nativeCall,'gc-minor-overcall-native',true);
 }
+
+// GC confirmed Drury after a prior pass for limit support with three or four
+// trumps. Native GIB Reverse Drury uses the same initial 2C. Only the initial
+// bid is mapped in this diagnostic; subsequent responses are not newly assumed.
+export function gcPassedDruryDecision(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {a,b,c,r}=h,m=/^1([HS])$/.exec(c);
+ if(!m||b[0].seat===q.seat)return null;
+ const opening=a.findIndex(x=>x.call!=='PASS');
+ if(opening<2||!a.slice(0,opening).some(x=>x.seat===q.seat&&x.call==='PASS'))return null;
+ const f=fitEvaluation(q.hand,m[1],5);
+ if(!f||![3,4].includes(f.trumps)||f.hld<11||f.hld>12)return null;
+ // GIB already understands 2C as Reverse Drury. Mark this initial answer
+ // explicit, but retain the native continuation while GC clarifies replies.
+ return r('2C','gc-drury-limit',true);
+}
+
+// GC: no dedicated defence against weak 1NT for now; pass with a balanced
+// hand and values. The same guard is used regardless of assumed NT range.
+export function gcRegularDefensePass(q){
+ const h=inspect(q);if(!h||h.c!=='1NT'||same(h.b[0].seat,q.seat)||!h.reg)return null;
+ return h.r('PASS','gc-regular-nt-defense-pass',true);
+}
