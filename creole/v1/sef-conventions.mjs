@@ -130,7 +130,7 @@ export function multiLandyProposal({dealer,seat,history,hand,nativeCall,landyNoP
  }
  return null;
 }
-function agreedTrumpRKCB(calls){
+export function agreedTrumpRKCB(calls){
  // Whitelist only the two exact documented sequences and their major mirrors.
  // 4NT after natural NT, intervention, ambiguous fit or other auctions is not guessed.
  let m=/^1([HS]) 2NT 4NT$/.exec(calls.join(' '));

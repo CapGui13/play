@@ -1,7 +1,7 @@
 // Research only. GC agreements 2026-12-26 11:02-11:06.
 // Keep a single native query; these opt-in decisions are tested separately.
 import {isAuctionOver,isCallLegal,currentTurnSeat} from './play-rules.mjs';
-import {fitEvaluation,countKeycards,encodeRKCB3041,interpretRKCB3041} from './sef-conventions.mjs';
+import {fitEvaluation,countKeycards,encodeRKCB3041,interpretRKCB3041,agreedTrumpRKCB} from './sef-conventions.mjs';
 import {doubleShape,doubleIntervene} from './sef-multilandy-double.mjs';
 const S='SHDC',SEATS='NESW',H={A:4,K:3,Q:2,J:1};
 const same=(a,b)=>SEATS.indexOf(a)%2===SEATS.indexOf(b)%2;
@@ -623,5 +623,24 @@ export function gcNaturalResolvedMulti(q){
  if(later.some(x=>same(x.seat,q.seat)&&x.call!=='PASS'&&!new RegExp('^[2345]'+m+'$').test(x.call)))return null;
  if(q.nativeCall==='PASS')return r('PASS','gc-natural-resolved-multi-pass',true);
  if(new RegExp('^[34]'+m+'$').test(q.nativeCall||'')&&(intervenor?L(m)>=6:L(m)>=2))return r(q.nativeCall,'gc-natural-resolved-multi-raise',true);
+ return null;
+}
+
+
+// Coverage-only after an already recognised RKCB 30–41 response with an
+// agreed trump. A direct natural contract in that trump and the ensuing
+// Pass are not artificial. Queen/king inquiries, void replies and doubles
+// remain unclassified; do not treat them as equivalent by assumption.
+export function gcNaturalKeycardStop(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,c,r,L}=h,idx=b.map(x=>x.call).lastIndexOf('4NT');if(idx<0)return null;
+ const trump=agreedTrumpRKCB(b.slice(0,idx+1).map(x=>x.call));if(!trump)return null;
+ const tail=b.slice(idx+1),ask=b[idx].seat,base=q.nativeCall;
+ if(!tail.length||!/^5[CDHS]$/.test(tail[0].call)||tail[0].seat===ask)return null;
+ if(tail.length===1&&q.seat===ask){
+  if(base==='PASS'&&tail[0].call==='5'+trump)return r('PASS','gc-natural-keycard-in-trump-stop',true);
+  if(new RegExp('^[567]'+trump+'$').test(base||'')&&L(trump)>=3)return r(base,'gc-natural-keycard-contract',true);
+ }
+ if(tail.length===2&&q.seat!==ask&&tail[1].seat===ask&&new RegExp('^[567]'+trump+'$').test(tail[1].call)&&base==='PASS'&&L(trump)>=3)return r('PASS','gc-natural-keycard-terminal-pass',true);
  return null;
 }
