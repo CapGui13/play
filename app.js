@@ -6516,6 +6516,17 @@ function syncContractChanceSidecarRows(root) {
     const table = wrapper && wrapper.querySelector('table.dd-table');
     const sidecar = wrapper && wrapper.querySelector('.dd-chance-sidecar');
     if (!wrapper || !table || !sidecar || !sidecar.classList.contains('is-visible')) return;
+    // In the fluid grid, a row can contain several declarer probabilities and wrap.
+    // Match the exact DDS row height to the visible statistics; on compact layouts
+    // statistics form a separate labelled list and must not affect table geometry.
+    const stackedSidecar = window.matchMedia('(max-width: 1000px)').matches;
+    for (const strain of STRAIN_ORDER) {
+        const tableRow=table.querySelector(`tbody tr[data-dd-strain="${strain}"]`);
+        const chanceRow=sidecar.querySelector(`[data-dd-chance-strain="${strain}"]`);
+        if(!tableRow||!chanceRow)continue;
+        const height=stackedSidecar?'':`${Math.ceil(chanceRow.getBoundingClientRect().height+8)}px`;
+        if(tableRow.style.height!==height)tableRow.style.height=height;
+    }
     const tableRect = table.getBoundingClientRect();
     if (!Number.isFinite(tableRect.height) || tableRect.height <= 0) return;
     sidecar.style.height = `${tableRect.height}px`;
@@ -8601,6 +8612,11 @@ function initMobileRoomCodeKeypad() {
     input.setAttribute('inputmode', 'none');
     input.setAttribute('aria-readonly', 'true');
     input.setAttribute('tabindex', '-1');
+    const disclosure=document.getElementById('uxRoomCodeKeypadDisclosure');
+    if(disclosure && !input.dataset.uxKeypadLinked){
+        input.dataset.uxKeypadLinked='true';
+        input.addEventListener('click',()=>{disclosure.open=true;});
+    }
 }
 
 function uiJoinCodeKeypadDigit(digit) {
@@ -8609,6 +8625,10 @@ function uiJoinCodeKeypadDigit(digit) {
     if (!input) return;
     if (input.value.length >= 4) return;
     input.value += String(digit);
+    if(input.value.length===4){
+        const disclosure=document.getElementById('uxRoomCodeKeypadDisclosure');
+        if(disclosure?.open){disclosure.open=false;document.getElementById('joinRoomBtn')?.focus({preventScroll:true});}
+    }
     const error = document.getElementById('landingError');
     if (error) error.style.display = 'none';
 }
@@ -9068,6 +9088,8 @@ function enterLobbyScreen() {
     // côté invité, donc ne pas masquer ce bloc selon le rôle.
     document.getElementById('lobbyRoomCodeBlock').style.display = 'block';
     document.getElementById('hostSetupPanel').style.display = myRole === 'host' ? 'block' : 'none';
+    const launchBar=document.getElementById('uxLobbyLaunch');
+    if(launchBar)launchBar.hidden=myRole!=='host';
     // Voir échange avec Guillaume (session du 23 juillet) : déplacé hors de hostSetupPanel
     // (voir index.html), donc sa visibilité host-only doit être pilotée séparément ici,
     // avec la même condition.
@@ -12973,8 +12995,13 @@ function renderGameHeader() {
     const deal = currentDeal();
     document.getElementById('boardNumberLabel').textContent = `Donne #${deal.board} (${boardIndex + 1}/${deals.length})`;
     const mySeatsLabel = mySeats && mySeats.length > 0 ? mySeats.map(seatFullName).join(' + ') : 'kibbitz';
-    document.getElementById('dealerVulnLabel').textContent =
-        `Donneur : ${seatFullName(deal.dealer)} · ${VULN_LABEL[deal.vulnerable]} · Vous jouez : ${mySeatsLabel}`;
+    const dealerLabel=document.getElementById('dealerVulnLabel');
+    const fullDealerLabel=`Donneur : ${seatFullName(deal.dealer)} · ${VULN_LABEL[deal.vulnerable]} · Vous jouez : ${mySeatsLabel}`;
+    dealerLabel.textContent=fullDealerLabel;
+    // Keep the full label accessible; the compact equivalent saves one line on narrow displays.
+    const shortVuln=({'None':'NV','NS':'NS vuln.','EW':'EO vuln.','Both':'Tous vuln.'})[deal.vulnerable] || VULN_LABEL[deal.vulnerable];
+    dealerLabel.title=fullDealerLabel;
+    dealerLabel.innerHTML='<span class="ux-dealer-full">'+escapeHtml(fullDealerLabel)+'</span><span class="ux-dealer-short" aria-hidden="true">'+escapeHtml(`${seatFullName(deal.dealer)} donneur · ${shortVuln} · Vous : ${mySeatsLabel}`)+'</span>';
     // Voir échange avec Guillaume : le code de salle n'était visible que dans le salon
     // d'attente, plus du tout une fois la partie lancée — utile pourtant en cours de
     // route (inviter quelqu'un en plein milieu, ou simplement s'en souvenir).
@@ -14206,6 +14233,10 @@ function renderAuctionLedger() {
     const mobileLedgerAnchor = captureMobileLedgerViewportAnchor();
     const body = document.getElementById('auctionLedgerBody');
     const previousRowCount = body ? body.children.length : 0;
+    const historyViewport=body?.closest('.ux-auction-history');
+    const keepNewest=historyViewport && (historyViewport.dataset.board!==String(boardIndex) ||
+        historyViewport.scrollHeight-historyViewport.clientHeight-historyViewport.scrollTop<30);
+    if(historyViewport)historyViewport.dataset.board=String(boardIndex);
 
     const deal = currentDeal();
     const header = document.getElementById('auctionLedgerHeader');
@@ -14289,6 +14320,7 @@ function renderAuctionLedger() {
     // Une annonce qui reste dans la même rangée ne change pas la géométrie : aucune
     // correction. La compensation n'intervient qu'à la création/suppression réelle d'une
     // rangée (séquence longue, undo, reset...).
+    if(keepNewest)historyViewport.scrollTop=historyViewport.scrollHeight;
     syncPlayTurnClock();
     if (body.children.length !== previousRowCount) {
         scheduleMobileLedgerViewportRestore(mobileLedgerAnchor);
@@ -14948,60 +14980,10 @@ function renderAllHandsDiagram() {
 // temporairement mesurable (hors flux, invisible) le temps de la mesure, sans jamais
 // l'exposer visuellement ni perturber la mise en page pendant ce court instant.
 function syncHandsPanelMinHeight() {
-    const panel = document.querySelector('.hands-panel');
-    const diagram = document.getElementById('allHandsDiagram');
-    if (!panel || !diagram) return;
-
-    // Voir échange avec Guillaume (session du 23 juillet) : cette réservation de hauteur
-    // n'a de sens qu'en desktop, où .game-body affiche les mains et le panneau d'enchères
-    // côte à côte (voir .game-body, breakpoint 1024px) — aligner leurs hauteurs évite un
-    // décalage visuel entre les deux colonnes. Sur mobile, game-body passe en une seule
-    // colonne empilée : il n'y a plus rien à aligner, et cette hauteur réservée pour le
-    // mode "4 mains" ne faisait que pousser la boîte d'enchères hors écran avec un grand
-    // vide en dessous de la main affichée (constaté en test réel — avant, mains et
-    // enchères tenaient sur le même écran).
-    if (window.innerWidth <= 760) {
-        panel.style.minHeight = '';
-        return;
-    }
-
-    const panelStyles = getComputedStyle(panel);
-    const paddingTop = parseFloat(panelStyles.paddingTop) || 0;
-    const paddingBottom = parseFloat(panelStyles.paddingBottom) || 0;
-    const paddingLeft = parseFloat(panelStyles.paddingLeft) || 0;
-    const paddingRight = parseFloat(panelStyles.paddingRight) || 0;
-
-    const wasHidden = getComputedStyle(diagram).display === 'none';
-    let previousPosition, previousVisibility, previousDisplay, previousWidth;
-    if (wasHidden) {
-        previousPosition = diagram.style.position;
-        previousVisibility = diagram.style.visibility;
-        previousDisplay = diagram.style.display;
-        previousWidth = diagram.style.width;
-        diagram.style.position = 'absolute';
-        diagram.style.visibility = 'hidden';
-        diagram.style.display = 'grid';
-        // Voir échange avec Guillaume : largeur explicitement contrainte à celle du
-        // panneau (moins son padding) — position:absolute seul ne préserve pas la largeur
-        // du flux normal (il se réduit à son contenu par défaut), ce qui pouvait changer
-        // légèrement le retour à la ligne du texte, donc la hauteur mesurée, par rapport
-        // à l'affichage réel en flux normal (petit résidu de 1-2px observé sans ça).
-        diagram.style.width = (panel.getBoundingClientRect().width - paddingLeft - paddingRight) + 'px';
-    }
-
-    const diagramHeight = diagram.getBoundingClientRect().height;
-    // Voir échange avec Guillaume : +4px de marge de sécurité — un écart résiduel de
-    // 1-2px subsiste entre cette mesure (temporairement hors flux) et le rendu réel une
-    // fois véritablement affiché et étiré par .game-content-row (arrondi sous-pixel),
-    // mieux vaut réserver très légèrement plus que pas assez.
-    panel.style.minHeight = Math.ceil(diagramHeight + paddingTop + paddingBottom + 4) + 'px';
-
-    if (wasHidden) {
-        diagram.style.position = previousPosition;
-        diagram.style.visibility = previousVisibility;
-        diagram.style.display = previousDisplay;
-        diagram.style.width = previousWidth;
-    }
+    // The fluid grid follows the content actually displayed. Reserving the height
+    // of an invisible four-hand board pushes bids below the viewport on short displays.
+    const panel=document.querySelector('.hands-panel');
+    if(panel)panel.style.minHeight='';
 }
 
 const STRAIN_ORDER = ['N', 'S', 'H', 'D', 'C']; // N = sans-atout (SA), pas Nord
@@ -16766,8 +16748,8 @@ function positionNextBoardAfterParNavigation() {
         requestAnimationFrame(() => {
             if (!deals) return;
 
-            const target = document.querySelector('#screen-game .hand-display-options')
-                || document.querySelector('#screen-game .game-content-row');
+            const options = document.querySelector('#screen-game .hand-display-options');
+            const target = options?.getClientRects().length ? options : document.querySelector('#screen-game .game-content-row');
             if (!target || !target.isConnected) return;
 
             const connectionBar = document.getElementById('connectionBar');

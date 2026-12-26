@@ -43,7 +43,7 @@
     <!-- Masqué pour l'instant (voir échange avec Guillaume) : le panneau et toute sa
          logique (pushDebugLog, uiToggleDebugPanel, testTurnConnectivity...) restent
          intacts, il suffit de retirer ce commentaire et le style pour le réactiver. -->
-    <!-- <button type="button" class="debug-toggle-btn" data-ui-click="toggle-debug">🐞</button> -->
+    <!-- <button type="button" class="debug-toggle-btn" data-ui-click="toggle-debug">Diagnostic</button> -->
 </div>
 
 <!-- Chat écrit entre tous les participants (voir uiSendChatMessage/handlePeerData dans
@@ -130,9 +130,9 @@
     <!-- Écran d'accueil -->
     <section id="screen-landing" class="screen">
         <div class="felt-hero">
-            <div class="hero-suits">♠ ♥ ♦ ♣</div>
+            <div class="hero-suits" aria-hidden="true">PLAY</div>
             <h1>Table d'enchères</h1>
-            <p class="tagline">Entraînez-vous aux enchères à deux, à distance, sur les donnes que vous avez générées.</p>
+            <p class="tagline">Enchérissez seul ou entre amis, sur vos propres donnes.</p>
         </div>
 
         <!-- Voir échange avec Guillaume (session du 23 juillet — persistance localStorage,
@@ -150,7 +150,7 @@
         <div class="landing-choices">
             <div class="landing-card">
                 <h2>Créer une partie</h2>
-                <p>Vous choisirez qui joue où une fois dans le salon, puis vous chargerez le fichier de donnes (.pbn ou .lin).</p>
+                <p>Choisissez vos joueurs, vos robots et vos donnes.</p>
                 <button id="createRoomBtn" class="btn btn-primary" data-ui-click="create-room">Créer une partie</button>
             </div>
             <div class="landing-card">
@@ -161,6 +161,8 @@
                      ci-dessus non éditable : aucun clavier système iOS/Android ne s'ouvre, donc
                      aucune barre AutoFill (clé / carte / adresse) ne peut venir se superposer.
                      Desktop conserve le champ clavier normal. -->
+                <details class="ux-room-code-keypad" id="uxRoomCodeKeypadDisclosure">
+                    <summary class="btn btn-secondary btn-small">Saisir le code</summary>
                 <div id="mobileRoomCodeKeypad" class="mobile-room-code-keypad" aria-label="Pavé numérique du code de salle">
                     <button type="button" class="mobile-room-code-key" data-ui-click="join-code-digit" data-digit="1">1</button>
                     <button type="button" class="mobile-room-code-key" data-ui-click="join-code-digit" data-digit="2">2</button>
@@ -175,6 +177,7 @@
                     <button type="button" class="mobile-room-code-key" data-ui-click="join-code-digit" data-digit="0">0</button>
                     <button type="button" class="mobile-room-code-key mobile-room-code-key-backspace" data-ui-click="join-code-backspace" aria-label="Effacer le dernier chiffre">⌫</button>
                 </div>
+                </details>
                 <!-- ontouchstart : ferme le clavier virtuel DÈS le début du tap sur ce bouton plutôt
                      qu'au clic — sur mobile, avec le clavier encore ouvert, le premier tap sert
                      souvent juste à le fermer (le navigateur avale le clic), d'où le "il faut
@@ -185,7 +188,7 @@
             </div>
         </div>
         <div id="landingError" class="error-banner" role="alert" style="display:none;"></div>
-        <div style="text-align:center;margin:0.75rem 0"><button type="button" class="btn btn-secondary btn-small" data-ui-click="report-entry-bug" title="Partager les traces locales du dernier incident">🐞 Diagnostic / dernier incident</button></div>
+        <div style="text-align:center;margin:0.75rem 0"><button type="button" class="btn btn-secondary btn-small" data-ui-click="report-entry-bug" title="Partager les traces locales du dernier incident">Aide et diagnostic</button></div>
 
         <!-- Affiché uniquement sur iOS (voir initIosLockScreenWarning dans app.js) : Safari
              suspend WebRTC quand l'app passe en arrière-plan ou que l'écran se verrouille —
@@ -212,15 +215,15 @@
                  maison au milieu, entre le titre et la coccinelle, au lieu de le coller à
                  elle. -->
             <div class="lobby-header-actions">
-                <a href="index.html" class="btn btn-secondary btn-small app-home-btn" title="Retour à l'accueil" aria-label="Retour à l'accueil">🏠</a>
+                <a href="index.html" class="btn btn-secondary btn-small app-home-btn" title="Retour à l'accueil" aria-label="Retour à l'accueil">Accueil</a>
                 <button type="button" class="btn btn-secondary btn-small play-connection-chip" data-ui-click="connection-details" data-connection-state="unknown" aria-haspopup="dialog" aria-controls="connectionDetailsModal" title="État de la connexion"><span class="play-connection-dot" aria-hidden="true"></span><span class="play-connection-label">…</span></button>
-                <button type="button" class="btn btn-secondary btn-small" data-ui-click="report-bug" title="Signaler un bug" aria-label="Signaler un bug">🐞</button>
+                <button type="button" class="btn btn-secondary btn-small" data-ui-click="report-bug" title="Signaler un bug" aria-label="Signaler un bug">Diagnostic</button>
             </div>
         </div>
 
         <div id="lobbyRoomCodeBlock" style="display:none;">
             <input type="text" id="shareLinkInput" class="visually-hidden" readonly tabindex="-1" aria-hidden="true">
-            <button id="copyShareLinkBtn" class="btn btn-primary" data-ui-click="copy-share-link">🔗 Copier lien de connexion</button>
+            <button id="copyShareLinkBtn" class="btn btn-primary" data-ui-click="copy-share-link">Copier le lien</button>
         </div>
 
         <div class="form-group form-group-name">
@@ -248,7 +251,7 @@
                          renderHostTransferWidget() dans app.js uniquement pour l'hôte, dans le
                          salon, quand au moins un autre participant est connecté. -->
                     <div id="hostTransferWidget" class="host-transfer-widget" style="display:none;">
-                        <button type="button" id="hostTransferToggleBtn" class="btn btn-secondary btn-small" data-ui-click="toggle-transfer-menu" aria-controls="transferMenu" aria-expanded="false">👑 Transférer l'hôte ▾</button>
+                        <button type="button" id="hostTransferToggleBtn" class="btn btn-secondary btn-small" data-ui-click="toggle-transfer-menu" aria-controls="transferMenu" aria-expanded="false">Transférer l'hôte ▾</button>
                         <div id="transferMenu" class="transfer-menu" style="display:none;"></div>
                     </div>
                     <!-- Configurable uniquement ici, dans le salon, avant de lancer la
@@ -259,7 +262,7 @@
                     <div class="host-robot-options-row">
                         <div id="hostRobotModeGroup" class="form-group-checkbox form-group-checkbox-left" style="display:none;">
                             <label class="ios-switch-label">
-                                <span>🤖 Robots actifs</span>
+                                <span>Robots actifs</span>
                                 <span class="ios-switch">
                                     <input type="checkbox" id="robotBiddingModeCheckbox" data-ui-change="robot-mode">
                                     <span class="ios-switch-track"><span class="ios-switch-thumb"></span></span>
@@ -287,7 +290,7 @@
 
         <div class="lobby-body">
             <div class="lobby-participants">
-                <h3>👁 Kibbitz</h3>
+                <h3>Spectateurs</h3>
                 <!-- Voir échange avec Guillaume : cette liste EST la liste kibbitz — qui
                      arrive est kibbitz par défaut, et le reste jusqu'à ce que l'hôte lui
                      assigne un siège (voir renderParticipantsList dans app.js, qui filtre
@@ -315,7 +318,7 @@
             <div class="form-group">
                 <label>Importer un fichier .pbn ou .lin</label>
                 <div class="file-picker">
-                    <label for="dealFileInput" class="btn btn-secondary btn-small file-picker-btn">📁 Choisir un fichier</label>
+                    <label for="dealFileInput" class="btn btn-secondary btn-small file-picker-btn">Choisir un fichier</label>
                     <span id="dealFileNameDisplay" class="file-picker-name">Aucun fichier choisi</span>
                     <input type="file" id="dealFileInput" accept=".pbn,.lin,text/plain" class="visually-hidden">
                 </div>
@@ -355,10 +358,10 @@
                     <div class="random-deal-count-row">
                         <input type="number" id="randomDealCount" class="random-deal-count-input" min="1" max="40" value="8" data-ui-select-on-focus>
                         <button type="button" class="btn btn-secondary btn-small random-deal-constraints-toggle" data-ui-click="toggle-random-constraints" id="randomDealConstraintsToggle" aria-controls="randomDealConstraintsPanel" aria-expanded="false">
-                            ⚙️ Contraintes avancées
+                            Contraintes avancées
                         </button>
                     </div>
-                    <button type="button" class="btn btn-secondary btn-small" id="generateRandomDealsBtn" data-ui-click="generate-random-deals">🎲 Générer</button>
+                    <button type="button" class="btn btn-secondary btn-small" id="generateRandomDealsBtn" data-ui-click="generate-random-deals">Générer</button>
                 </div>
                 <!-- Contraintes optionnelles (voir échange avec Guillaume) : fourchette de
                      points H par siège, fourchette de points combinés par ligne (NS/EO), et
@@ -446,12 +449,13 @@
                  dans le second cas, masqué par défaut. -->
             <div id="dealFileInfo" class="deal-file-info is-empty">
                 <span id="dealFileInfoText">Veuillez charger ou générer des donnes</span>
-                <button type="button" id="dealPreviewBtn" class="btn btn-secondary btn-small" style="display:none;" data-ui-click="preview-deals">👁 Prévisualiser</button>
-            </div>
-            <div class="start-game-row">
-                <button id="startGameBtn" class="btn btn-success" data-ui-click="start-game" disabled>Commencer la partie</button>
+                <button type="button" id="dealPreviewBtn" class="btn btn-secondary btn-small" style="display:none;" data-ui-click="preview-deals">Prévisualiser</button>
             </div>
         </div>
+
+            <div class="start-game-row ux-lobby-launch" id="uxLobbyLaunch" hidden>
+                <button id="startGameBtn" class="btn btn-success" data-ui-click="start-game" disabled>Commencer la partie</button>
+            </div>
 
         <div id="guestWaitingNote" class="waiting-status" style="display:none;">⏳ En attente que l'hôte lance la partie...</div>
     </section>
@@ -472,24 +476,6 @@
                     <button id="fastForwardBoardBtn" type="button" class="btn btn-secondary btn-small board-nav-btn" data-ui-click="fast-forward" title="Avancer jusqu'à mon prochain tour" aria-label="Avancer jusqu'à mon prochain tour">▶▶</button>
                 </div>
                 <span id="dealerVulnLabel" class="dealer-vuln-label"></span>
-                <div class="game-room-code-row">
-                    <span id="gameRoomCodeLabel" class="game-room-code-label"></span>
-                    <!-- Voir échange avec Guillaume : réservé à l'hôte (visibilité basculée
-                         dans renderGameHeader) — repartager le lien de connexion en pleine
-                         partie, utile notamment pour un siège encore en attente d'un
-                         partenaire (voir SEAT_PENDING). Réutilise le même lien déjà généré
-                         pour le salon (shareLinkInput/uiCopyShareLink), pas de duplication. -->
-                    <button type="button" id="gameHeaderCopyLinkBtn" class="btn btn-secondary btn-small room-board-copy-link-btn" style="display:none;" data-ui-click="copy-share-link" title="Copier le lien de connexion à cette salle" aria-label="Copier le lien de connexion à cette salle">🔗</button>
-                    <!-- Voir échange avec Guillaume ("à droite du bouton pour copier le
-                         lien") : visible pour tout le monde, pas seulement l'hôte,
-                         contrairement au bouton de copie de lien juste à gauche. -->
-                    <a href="index.html" class="btn btn-secondary btn-small app-home-btn" title="Retour à l'accueil" aria-label="Retour à l'accueil">🏠</a>
-                    <!-- Voir échange avec Guillaume ("Report a bug") : petit, juste à droite
-                         du bouton maison — pas dans la barre de connexion persistante (déjà
-                         écarté pour le bouton maison lui-même, même raison ici). -->
-                    <button type="button" class="btn btn-secondary btn-small play-connection-chip" data-ui-click="connection-details" data-connection-state="unknown" aria-haspopup="dialog" aria-controls="connectionDetailsModal" title="État de la connexion"><span class="play-connection-dot" aria-hidden="true"></span><span class="play-connection-label">…</span></button>
-                <button type="button" class="btn btn-secondary btn-small" data-ui-click="report-bug" title="Signaler un bug" aria-label="Signaler un bug">🐞</button>
-                </div>
                 <div class="play-save-row"><button type="button" id="playSaveIndicator" class="play-save-indicator" data-ui-click="retry-save" data-save-state="unknown" aria-live="polite" title="État de sauvegarde des enchères">Sauvegarde non vérifiée</button></div>
                 <div id="playPartnerNavigation" class="partner-navigation" style="display:none;"></div>
             </div>
@@ -502,16 +488,45 @@
                  query 760px) pour ne pas perturber le flex-wrap existant, qui gérait déjà
                  bien le débordement sur petit écran. -->
             <div class="game-actions">
+                <div class="ux-quick-actions">
+                    <button id="boardOverviewBtn" type="button" class="btn btn-secondary btn-small" data-ui-click="open-board-overview"><span class="btn-label-full">Vue d'ensemble</span><span class="btn-label-short">Donnes</span></button>
+                    <button id="requestUndoBtn" class="btn btn-secondary btn-small" data-ui-click="request-undo"><span class="btn-label-full">Demander un undo</span><span class="btn-label-short">Undo</span></button>
+                    <button type="button" class="btn btn-secondary btn-small play-connection-chip" data-ui-click="connection-details" data-connection-state="unknown" aria-haspopup="dialog" aria-controls="connectionDetailsModal" title="État de la connexion"><span class="play-connection-dot" aria-hidden="true"></span><span class="play-connection-label">…</span></button>
+                    <details class="ux-table-menu">
+                        <summary class="btn btn-secondary btn-small" aria-label="Ouvrir les actions de table">Menu</summary>
+                        <div class="ux-table-menu-content">
+                            <h3>Salle et connexion</h3>
+                            <button type="button" class="btn btn-secondary btn-small ux-chat-shortcut" data-ui-click="scroll-chat" aria-controls="chatPanel">Chat</button>
+                <div class="game-room-code-row">
+                    <span id="gameRoomCodeLabel" class="game-room-code-label"></span>
+                    <!-- Voir échange avec Guillaume : réservé à l'hôte (visibilité basculée
+                         dans renderGameHeader) — repartager le lien de connexion en pleine
+                         partie, utile notamment pour un siège encore en attente d'un
+                         partenaire (voir SEAT_PENDING). Réutilise le même lien déjà généré
+                         pour le salon (shareLinkInput/uiCopyShareLink), pas de duplication. -->
+                    <button type="button" id="gameHeaderCopyLinkBtn" class="btn btn-secondary btn-small room-board-copy-link-btn" style="display:none;" data-ui-click="copy-share-link" title="Copier le lien de connexion à cette salle" aria-label="Copier le lien de connexion à cette salle">Lien</button>
+                    <!-- Voir échange avec Guillaume ("à droite du bouton pour copier le
+                         lien") : visible pour tout le monde, pas seulement l'hôte,
+                         contrairement au bouton de copie de lien juste à gauche. -->
+                    <a href="index.html" class="btn btn-secondary btn-small app-home-btn" title="Retour à l'accueil" aria-label="Retour à l'accueil">Accueil</a>
+                    <!-- Voir échange avec Guillaume ("Report a bug") : petit, juste à droite
+                         du bouton maison — pas dans la barre de connexion persistante (déjà
+                         écarté pour le bouton maison lui-même, même raison ici). -->
+                    
+                <button type="button" class="btn btn-secondary btn-small" data-ui-click="report-bug" title="Signaler un bug" aria-label="Signaler un bug">Diagnostic</button>
+                </div>
+
+                            <h3>Actions de table</h3>
                 <div class="game-actions-row1">
                     <!-- Voir échange avec Guillaume (session asynchrone à deux) : accessible à
                          tout le monde (pas réservé à l'hôte, contrairement aux boutons
                          suivants) — utile pour se repérer d'un coup d'œil dans une session
                          jouée à son rythme sur plusieurs jours, sans avoir à naviguer donne
                          par donne pour savoir où en est chacune. -->
-                    <button id="boardOverviewBtn" type="button" class="btn btn-secondary btn-small" data-ui-click="open-board-overview"><span class="btn-label-full">📋 Vue d'ensemble</span><span class="btn-label-short">📋 Donnes</span></button>
-                    <button id="requestUndoBtn" class="btn btn-secondary btn-small" data-ui-click="request-undo"><span class="btn-label-full">↩️ Demander un undo</span><span class="btn-label-short">↩️ Undo</span></button>
-                    <button id="resetAuctionBtn" class="btn btn-secondary btn-small" data-ui-click="reset-auction"><span class="btn-label-full">↺ Recommencer l'enchère</span><span class="btn-label-short">↺ Recommencer</span></button>
-                    <button id="allPassBtn" type="button" class="btn btn-secondary btn-small" style="visibility:hidden; pointer-events:none;" data-ui-click="all-pass"><span class="btn-label-full">⏩ All Pass</span><span class="btn-label-short">⏩ All Pass</span></button>
+                    
+                    
+                    <button id="resetAuctionBtn" class="btn btn-secondary btn-small" data-ui-click="reset-auction"><span class="btn-label-full">Recommencer l'enchère</span><span class="btn-label-short">Recommencer</span></button>
+                    <button id="allPassBtn" type="button" class="btn btn-secondary btn-small" style="visibility:hidden; pointer-events:none;" data-ui-click="all-pass"><span class="btn-label-full">All Pass</span><span class="btn-label-short">All Pass</span></button>
                 </div>
                 <div class="game-actions-row2">
                     <!-- Réservé à l'hôte (voir updateBoardControlVisibility) : voir échange avec
@@ -519,15 +534,40 @@
                          utilisable à tout moment y compris en pleine enchère. Les mains restent
                          fixées par position (N/E/S/O), donc ça change qui joue quelle main à cet
                          instant précis, pas les cartes elles-mêmes ni l'historique déjà enchéri. -->
-                    <button id="rotateSeatsBtn" type="button" class="btn btn-secondary btn-small" style="visibility:hidden; pointer-events:none;" data-ui-click="rotate-seats"><span class="btn-label-full">🔄 Rotation 90°</span><span class="btn-label-short">🔄 Rotation</span></button>
+                    <button id="rotateSeatsBtn" type="button" class="btn btn-secondary btn-small" style="visibility:hidden; pointer-events:none;" data-ui-click="rotate-seats"><span class="btn-label-full">Rotation 90°</span><span class="btn-label-short">Rotation</span></button>
                     <!-- Voir échange avec Guillaume (session du 24 juillet) : déplacé ici depuis
                          hand-display-options — regroupé avec les autres actions réservées à
                          l'hôte plutôt qu'isolé près des options d'affichage. Réservé à l'hôte —
                          visibilité pilotée dans updateBoardControlVisibility, même traitement
                          que "Rotation" juste au-dessus. -->
-                    <button id="seatReorgBtn" type="button" class="btn btn-secondary btn-small" style="visibility:hidden; pointer-events:none;" data-ui-click="open-seat-reorg"><span class="btn-label-full">🪑 Réorganiser les sièges</span><span class="btn-label-short">🪑 Sièges</span></button>
+                    <button id="seatReorgBtn" type="button" class="btn btn-secondary btn-small" style="visibility:hidden; pointer-events:none;" data-ui-click="open-seat-reorg"><span class="btn-label-full">Réorganiser les sièges</span><span class="btn-label-short">Sièges</span></button>
                     <!-- Export de session déplacé ici : 3e bouton de la 2e ligne, après Rotation et Réorganiser. -->
-                    <button id="exportSessionBtn" type="button" class="btn btn-secondary btn-small" style="display:none;" data-ui-click="export-session-pbn"><span class="btn-label-full">📦 Exporter la session</span><span class="btn-label-short">📦 Session</span></button>
+                    <button id="exportSessionBtn" type="button" class="btn btn-secondary btn-small" style="display:none;" data-ui-click="export-session-pbn"><span class="btn-label-full">Exporter la session</span><span class="btn-label-short">Session</span></button>
+                </div>
+                            <h3>Affichage</h3>
+        <div class="hand-display-options">
+            <div class="hand-display-options-left">
+                <button id="frenchRanksToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-french-ranks" aria-pressed="false"><span class="btn-label-full">Notation FR (R D V X)</span><span class="btn-label-short">FR</span></button>
+                <button id="hcpToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-hcp" aria-pressed="false"><span class="btn-label-full">Afficher HCP</span><span class="btn-label-short">HCP</span></button>
+                <button id="krToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-kr" aria-pressed="false"><span class="btn-label-full">Afficher Kaplan-Rubens</span><span class="btn-label-short">K&amp;R</span></button>
+                <button id="hostSeeAllHandsBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" style="display:none;" data-ui-click="toggle-all-hands" title="Réservé à vous : ne change rien pour les autres joueurs" aria-pressed="false"><span class="btn-label-full">Voir les 4 mains</span><span class="btn-label-short">4 mains</span></button>
+
+            </div>
+            <!-- En desktop, Bandeau et Noms restent groupés dans la colonne centrale,
+                 Bandeau immédiatement à gauche de Noms. Sur mobile, le wrapper disparaît
+                 visuellement (display:contents) afin que toutes les options restent sur la
+                 même ligne horizontale, dans le même ordre. -->
+            <div class="hand-display-options-right">
+                <button id="handStripToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-hand-strip" aria-pressed="false" title="Afficher votre main sur une seule ligne"><span class="btn-label-full">Affichage bandeau</span><span class="btn-label-short">Bandeau</span></button>
+                <button id="ledgerNamesToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-ledger-names" aria-pressed="false"><span class="btn-label-full">Noms des joueurs</span><span class="btn-label-short">Noms</span></button>
+                <button id="playTurnClockBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-turn-clock" aria-pressed="false" title="Afficher le temps de réflexion depuis l’apparition du tour sur cet appareil"><span class="btn-label-full">Temps de réflexion</span><span class="btn-label-short">Chrono</span></button>
+                <button id="playWakeLockBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-wake-lock" aria-pressed="false" aria-describedby="playWakeLockStatus" title="Maintenir l’écran allumé pendant la partie"><span class="btn-label-full">Maintenir l’écran allumé</span><span class="btn-label-short">Écran allumé</span><span class="wake-lock-dot" aria-hidden="true"></span></button>
+            </div>
+        </div>
+
+
+                        </div>
+                    </details>
                 </div>
                 <span id="undoStatusText" class="undo-status-text" role="status" aria-live="polite" aria-atomic="true"></span>
             </div>
@@ -545,26 +585,6 @@
              4 mains) d'une colonne à gauche vers une ligne horizontale au-dessus — libère le
              panneau de gauche pour la disposition en croix des 4 mains, qui a besoin de
              largeur plutôt que de hauteur. -->
-        <div class="hand-display-options">
-            <div class="hand-display-options-left">
-                <button id="frenchRanksToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-french-ranks" aria-pressed="false"><span class="btn-label-full">Notation FR (R D V X)</span><span class="btn-label-short">FR</span></button>
-                <button id="hcpToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-hcp" aria-pressed="false"><span class="btn-label-full">Afficher HCP</span><span class="btn-label-short">HCP</span></button>
-                <button id="krToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-kr" aria-pressed="false"><span class="btn-label-full">Afficher Kaplan-Rubens</span><span class="btn-label-short">K&amp;R</span></button>
-                <button id="hostSeeAllHandsBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" style="display:none;" data-ui-click="toggle-all-hands" title="Réservé à vous : ne change rien pour les autres joueurs" aria-pressed="false"><span class="btn-label-full">👁 Voir les 4 mains</span><span class="btn-label-short">👁 4 mains</span></button>
-
-            </div>
-            <!-- En desktop, Bandeau et Noms restent groupés dans la colonne centrale,
-                 Bandeau immédiatement à gauche de Noms. Sur mobile, le wrapper disparaît
-                 visuellement (display:contents) afin que toutes les options restent sur la
-                 même ligne horizontale, dans le même ordre. -->
-            <div class="hand-display-options-right">
-                <button id="handStripToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-hand-strip" aria-pressed="false" title="Afficher votre main sur une seule ligne"><span class="btn-label-full">Affichage bandeau</span><span class="btn-label-short">Bandeau</span></button>
-                <button id="ledgerNamesToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-ledger-names" aria-pressed="false"><span class="btn-label-full">Noms des joueurs</span><span class="btn-label-short">Noms</span></button>
-                <button id="playTurnClockBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-turn-clock" aria-pressed="false" title="Afficher le temps de réflexion depuis l’apparition du tour sur cet appareil"><span class="btn-label-full">Temps de réflexion</span><span class="btn-label-short">Chrono</span></button>
-                <button id="playWakeLockBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-wake-lock" aria-pressed="false" aria-describedby="playWakeLockStatus" title="Maintenir l’écran allumé pendant la partie"><span class="btn-label-full">Maintenir l’écran allumé</span><span class="btn-label-short">Écran allumé</span><span class="wake-lock-dot" aria-hidden="true"></span></button>
-            </div>
-        </div>
-
         <span id="playWakeLockStatus" class="wake-lock-accessible" role="status" aria-live="polite"></span>
         <div class="game-content-row">
             <div class="game-body">
@@ -578,6 +598,7 @@
 
                 <div class="auction-panel">
                     <div class="auction-scroll-area">
+                        <div class="ux-auction-history" tabindex="0" role="region" aria-label="Historique des enchères">
                         <table class="auction-ledger">
                             <thead>
                                 <tr id="auctionLedgerHeader"></tr>
@@ -585,6 +606,7 @@
                             <tbody id="auctionLedgerBody"></tbody>
 
                         </table>
+                        </div>
 
                         <div id="undoAskBanner" class="undo-ask-banner" style="display:none;" role="alert" aria-atomic="true"></div>
 
@@ -602,7 +624,7 @@
                              d'enchères ni l'indicateur « À vous d'enchérir / En attente… ».
                              Il reste aussi visible sous la vue PAR pour pouvoir revenir aux enchères. -->
                         <div id="parBiddingToggleWrap" class="par-bidding-toggle-wrap" style="display:none;">
-                            <button id="parBiddingToggleBtn" type="button" class="btn btn-secondary btn-small" data-ui-click="toggle-par">📊 Voir le PAR</button>
+                            <button id="parBiddingToggleBtn" type="button" class="btn btn-secondary btn-small" data-ui-click="toggle-par">Voir le PAR</button>
                         </div>
                     </div>
                 </div>
