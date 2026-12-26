@@ -9,7 +9,7 @@ function legalHistory(dealer,seat,history){
  return !isAuctionOver(prefix)&&currentTurnSeat(dealer,prefix)===seat;
 }
 const side=s=>'NS'.includes(s)?'NS':'EW';
-export function projectFrenchToGib({dealer,seat,history}={}){
+export function projectFrenchToGib({dealer,seat,history,naturalNTChoice=false}={}){
  if(!legalHistory(dealer,seat,history))return null;
  const bids=history.map((h,i)=>({...h,i})).filter(h=>h.call!=='PASS');
  const c=bids.map(x=>x.call).join(' ');
@@ -18,7 +18,7 @@ export function projectFrenchToGib({dealer,seat,history}={}){
  const both=/^1NT 2C 2NT 3([HS])$/.exec(c);
  if(both&&bids.every(x=>side(x.seat)===side(seat))&&bids[0].seat===seat){
   const m=both[1],virtual=history.map(x=>({...x}));virtual[bids[2].i].call='2'+m;
-  if(legalHistory(dealer,seat,virtual))return {kind:'stayman-both-fit-invite',history:virtual,allowed:['PASS','4'+m]};
+  if(legalHistory(dealer,seat,virtual))return {kind:'stayman-both-fit-invite',history:virtual,allowed:naturalNTChoice?['PASS','3NT','4'+m]:['PASS','4'+m]};
  }
  // Target Landy 2C = GIB 2D both majors. Only direct choice in a major and
  // subsequent natural raises. After relay 2D or competition, no virtual mapping.

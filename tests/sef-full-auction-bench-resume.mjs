@@ -16,6 +16,7 @@ const root=fileURLToPath(new URL('../creole/v1/',import.meta.url));
 const ortDir=process.env.CREOLE_ORT_DIR||path.join(root,'node_modules/onnxruntime-web/dist');
 const modelPath=process.env.CREOLE_MODEL||path.join(root,'creole-bids-half-storage.onnx');
 const input=process.argv[2]||'top16',outfile=process.argv[3]||'full-auction-bench.json';
+const minorGameMissingPolicy=process.env.SEF_MINOR_GAME_MISSING||'';
 const minorGameNT=process.env.SEF_MINOR_GAME_NT==='1';
 const roudiNaturalDiamond=process.env.SEF_ROUDI_NATURAL_DIAMOND==='1';
 const guardReserved=process.env.SEF_RAW_FALLBACK!=='1',extendedOpenings=process.env.SEF_EXTENDED==='1',extendedStrongNT=process.env.SEF_STRONG_NT==='1',extendedStrongGF=process.env.SEF_STRONG_GF==='1',openingJudgment=process.env.SEF_OPENING_JUDGMENT==='1',extendedStrongModel=process.env.SEF_STRONG_MODEL==='1',weakPreemptJudgment=process.env.SEF_WEAK_PREEMPT==='1',extendedStrongSelective=process.env.SEF_STRONG_SELECTIVE==='1',nativeStrong=process.env.SEF_NATIVE_STRONG==='1',userAgreementV13=process.env.SEF_USER_AGREEMENTS==='1',nativeStrong3NTRoute=process.env.SEF_NATIVE_3NT_ROUTE==='1',completionStops=process.env.SEF_COMPLETION_STOPS==='1',limitCalibration=process.env.SEF_LIMIT_CALIBRATION==='1',gambling=process.env.SEF_GAMBLING==='1',limitNaturalChoices=process.env.SEF_LIMIT_NATURAL_CHOICES==='1',limitChoiceRefinement=process.env.SEF_LIMIT_CHOICE_REFINEMENT==='1',landyDouble=process.env.SEF_LANDY_DOUBLE==='1',limitSecondFitJudgment=process.env.SEF_LIMIT_SECOND_FIT_JUDGMENT==='1',limitNTPolicy=process.env.SEF_LIMIT_NT_POLICY||'',roudiRefinement=process.env.SEF_ROUDI_REFINEMENT==='1',landyCompetition=process.env.SEF_LANDY_COMPETITION==='1',delayedSlamControls=process.env.SEF_DELAYED_SLAM_CONTROLS==='1',roudiPolicy=process.env.SEF_ROUDI_POLICY||'',twoHeartLimit=process.env.SEF_TWO_HEART_LIMIT==='1',delayedSlamInference=process.env.SEF_DELAYED_SLAM_INFERENCE==='1',delayedSlamProjection=process.env.SEF_DELAYED_SLAM_PROJECTION==='1';
@@ -81,10 +82,20 @@ async function auction(b,table,candidateSide){
  while(!isAuctionOver(history)&&history.length<55){
   const seat=currentTurnSeat(b.dealer,history),side='NS'.includes(seat)?'NS':'EW';
   const view=delayedSlamProjection&&side===candidateSide&&!profileBlocked?delayedFitKeycardView({dealer:b.dealer,seat,history}):null;
-  const base=await native(b,view?.history||history,seat);
+  let minorView=null;
+  if(minorGameMissingPolicy==='project'&&side===candidateSide&&!profileBlocked){
+   const bids=history.map((v,i)=>({...v,i})).filter(v=>v.call!=='PASS');
+   if(bids.length===2&&bids[0].call==='1NT'&&bids[1].call==='3D'&&bids[0].seat===seat&&side===('NS'.includes(bids[1].seat)?'NS':'EW')){
+    const cards=b.hands[seat].split('.'),points=[...b.hands[seat]].reduce((n,c)=>n+({A:4,K:3,Q:2,J:1}[c]||0),0),shape=cards.map(x=>x.length).sort((a,b)=>b-a).join('');const stop=c=>c.includes('A')||(c.length>=2&&c.includes('K'))||(c.length>=3&&c.includes('Q'));
+    if(points>=15&&points<=17&&['4333','4432','5332'].includes(shape)&&!(stop(cards[0])&&stop(cards[1]))&&Math.max(cards[2].length,cards[3].length)>=3){const vh=history.map(x=>({...x}));vh[bids[1].i].call='2S';minorView={history:vh,allowed:['2NT','3C','3D','3NT']};}
+   }
+  }
+  let base=await native(b,view?.history||minorView?.history||history,seat,minorView?.allowed||null);
+  if(minorView){assert(base);base=/3[CD]/.test(base)?'5'+base.at(-1):'3NT';}
+
   let call=base,rule=null;
   if(side===candidateSide&&!profileBlocked){
-   const q={dealer:b.dealer,seat,history,hand:b.hands[seat],nativeCall:base,vul:b.vul,openingJudgment,weakPreemptJudgment,userAgreementV13,completionStops,limitCalibration,limitNaturalChoices,limitChoiceRefinement,limitSecondFitJudgment,limitNTPolicy,roudiNaturalDiamond,minorGameNT,roudiRefinement,landyCompetition,delayedSlamControls,roudiPolicy,twoHeartLimit,delayedSlamInference,delayedSlamProjection};
+   const q={dealer:b.dealer,seat,history,hand:b.hands[seat],nativeCall:base,vul:b.vul,openingJudgment,weakPreemptJudgment,userAgreementV13,completionStops,limitCalibration,limitNaturalChoices,limitChoiceRefinement,limitSecondFitJudgment,limitNTPolicy,roudiNaturalDiamond,minorGameNT,minorGameMissingPolicy,roudiRefinement,landyCompetition,delayedSlamControls,roudiPolicy,twoHeartLimit,delayedSlamInference,delayedSlamProjection};
    const direct=(landyDouble?multiLandyDoubleDecision(q):null)||(gambling?gambling3NTDecision(q):null)||(nativeStrong&&nativeStrong3NTRoute?nativeStrong3NTRouting(q):null)||(!nativeStrong&&extendedStrongSelective?strongSelectiveDecision(q):null)||(!nativeStrong&&extendedStrongNT?strongNTDecision(q):null)||(!nativeStrong&&extendedStrongGF?strongGameForceNaturalDecision(q):null)||(extendedOpenings?((!nativeStrong?strongOpeningDecision(q,{twoAcesScheme:'color-rank'}):null)||roudiDecision(q)):null)||experimentalSefDecision(q);
    const landy=direct?null:multiLandyProposal(q);
    // Multi-Landy initial intervention needs judgment: preserve a native pass;
@@ -125,5 +136,5 @@ for(let i=results.length;i<boards.length;i++){
 }
 await session.release();
 const family={};for(const b of results){const x=family[b.family]??={boards:0,imp:0,changed:0,uncovered:0,reserved:0};x.boards++;x.imp+=b.imp;x.changed+=Number(b.ns.overrides.length||b.ew.overrides.length)>0?1:0;x.uncovered+=Number(!!(b.ns.uncovered.length||b.ew.uncovered.length));x.reserved+=Number(!!(b.ns.reservedConflicts.length||b.ew.reservedConflicts.length));}
-const summary={boards:results.length,guardReserved,extendedOpenings,extendedStrongNT,extendedStrongGF,openingJudgment,extendedStrongModel,weakPreemptJudgment,extendedStrongSelective,nativeStrong,userAgreementV13,nativeStrong3NTRoute,completionStops,limitCalibration,gambling,limitNaturalChoices,limitChoiceRefinement,limitSecondFitJudgment,limitNTPolicy,roudiNaturalDiamond,minorGameNT,roudiRefinement,landyDouble,landyCompetition,delayedSlamControls,roudiPolicy,twoHeartLimit,delayedSlamInference,delayedSlamProjection,family,inferences:inference,imp:results.reduce((a,x)=>a+x.imp,0),wins:results.filter(x=>x.imp>0).length,losses:results.filter(x=>x.imp<0).length,ties:results.filter(x=>!x.imp).length,changedBoards:results.filter(x=>x.ns.overrides.length||x.ew.overrides.length).length,uncoveredBoards:results.filter(x=>x.ns.uncovered.length||x.ew.uncovered.length).length,reservedConflictsBoards:results.filter(x=>x.ns.reservedConflicts.length||x.ew.reservedConflicts.length).length};
+const summary={boards:results.length,guardReserved,extendedOpenings,extendedStrongNT,extendedStrongGF,openingJudgment,extendedStrongModel,weakPreemptJudgment,extendedStrongSelective,nativeStrong,userAgreementV13,nativeStrong3NTRoute,completionStops,limitCalibration,gambling,limitNaturalChoices,limitChoiceRefinement,limitSecondFitJudgment,limitNTPolicy,roudiNaturalDiamond,minorGameNT,minorGameMissingPolicy,roudiRefinement,landyDouble,landyCompetition,delayedSlamControls,roudiPolicy,twoHeartLimit,delayedSlamInference,delayedSlamProjection,family,inferences:inference,imp:results.reduce((a,x)=>a+x.imp,0),wins:results.filter(x=>x.imp>0).length,losses:results.filter(x=>x.imp<0).length,ties:results.filter(x=>!x.imp).length,changedBoards:results.filter(x=>x.ns.overrides.length||x.ew.overrides.length).length,uncoveredBoards:results.filter(x=>x.ns.uncovered.length||x.ew.uncovered.length).length,reservedConflictsBoards:results.filter(x=>x.ns.reservedConflicts.length||x.ew.reservedConflicts.length).length};
 fs.writeFileSync(outfile,JSON.stringify({summary,results},null,2));console.log(JSON.stringify(summary));

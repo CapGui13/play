@@ -304,7 +304,7 @@ function nativeCallSafe(call,m,info,controlled){
  if(call==='5'+m)return true;
  return call==='6'+m&&controlled&&Math.min(...info.possibleCombined)>=4&&info.queenKnown;
 }
-export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,openingJudgment,userAgreementV13,completionStops,limitCalibration,vul,limitNaturalChoices,limitChoiceRefinement,limitSecondFitJudgment,limitNTPolicy,delayedSlamControls,twoHeartLimit,delayedSlamInference,delayedSlamProjection,minorGameNT}={}){
+export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,openingJudgment,userAgreementV13,completionStops,limitCalibration,vul,limitNaturalChoices,limitChoiceRefinement,limitSecondFitJudgment,limitNTPolicy,delayedSlamControls,twoHeartLimit,delayedSlamInference,delayedSlamProjection,minorGameNT,minorGameMissingPolicy}={}){
  const h=readHand(hand),a=cleanAuction(dealer,seat,history);if(!h||!a)return null;
  const c=a.calls.join(' '),p=h.points,L=s=>h.cards[s].length;
  const qualityMinor=['C','D'].find(m=>L(m)>=5&&(/[AK]/.test(h.cards[m])||(/Q/.test(h.cards[m])&&/J/.test(h.cards[m]))));
@@ -412,6 +412,22 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,ope
  }
  // Only a natural game proposal after the confirmed 5-5 GF;
  // no invented control meanings or forced minor-suit game when a stopper is missing.
+ // Research game selection only: known 5-5 minors, no major fit asserted.
+ // Do not invent 3M stopper enquiries or 4m control agreements.
+ if(minorGameMissingPolicy){
+  const stop=t=>h.cards[t].includes('A')||(L(t)>=2&&h.cards[t].includes('K'))||(L(t)>=3&&h.cards[t].includes('Q'));
+  if(c==='1NT 3D'&&a.bids[0]?.seat===seat&&p>=15&&p<=17&&['4333','4432','5332'].includes(h.shape)&&!(stop('H')&&stop('S'))&&Math.max(L('C'),L('D'))>=3){
+   if(minorGameMissingPolicy==='project'&&nativeCall==='3NT')return result('3NT','minor-game-projected-nt',{continuation:'minor-game-nt'});
+   const minor=['C','D'].sort((x,y)=>L(y)-L(x)||[...h.cards[y]].reduce((n,r)=>n+({A:4,K:3,Q:2,J:1}[r]||0),0)-[...h.cards[x]].reduce((n,r)=>n+({A:4,K:3,Q:2,J:1}[r]||0),0))[0];
+   const m=minorGameMissingPolicy==='project'&&/^5[CD]$/.test(nativeCall||'')&&L(nativeCall.at(-1))>=3?nativeCall.at(-1):minor;
+   return result('5'+m,'minor-game-natural-game',{trump:m,continuation:'minor-game-signoff'});
+  }
+  const game=/^1NT 3D 5([CD])$/.exec(c);
+  if(game&&a.bids[1]?.seat===seat&&L('C')>=5&&L('D')>=5&&p>=10){
+   if(p>=13&&nativeCall==='6'+game[1])return result(nativeCall,'minor-game-native-slam',{terminal:true,trump:game[1]});
+   if(p<=12||nativeCall==='PASS'||/^[567][HS]$/.test(nativeCall||''))return result('PASS','minor-game-stop',{terminal:true,trump:game[1]});
+  }
+ }
  if(minorGameNT){
   const stopper=t=>h.cards[t].includes('A')||(L(t)>=2&&h.cards[t].includes('K'))||(L(t)>=3&&h.cards[t].includes('Q'));
   if(c==='1NT 3D'&&a.bids[0]?.seat===seat&&p>=15&&p<=17&&['4333','4432','5332'].includes(h.shape)&&stopper('H')&&stopper('S')&&Math.max(L('C'),L('D'))>=3)
