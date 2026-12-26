@@ -427,3 +427,92 @@ export function gcMinor54NaturalTry(q){
  // If only the singleton has been shown and no cue is legal, stop safely.
  return r('5'+trump,'gc54-natural-try-signoff',true);
 }
+
+// V57 hypothesis, pending explicit agreement: quantitative 4NT after 3NT,
+// show a genuine 4+ minor as an accepted slam direction when model accepts.
+// Preserve native acceptance judgment in an equivalent quantitative auction,
+// rather than permit an unmatched keycard response (e.g. 5S).
+export function gcMinor54QuantitativeView(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,c,a,p,reg,L}=h;
+ const opener=/^1NT 3[HS] 3NT 4NT$/.test(c)&&b[0].seat===q.seat&&p>=15&&p<=17&&reg;
+ const responder=/^1NT 3([HS]) 3NT 4NT 5([CD])$/.exec(c);
+ if(!opener&&!(responder&&b[1].seat===q.seat&&Math.min(L('C'),L('D'))===4&&Math.max(L('C'),L('D'))===5&&L(responder[1])===1))return null;
+ const i=a.findIndex(x=>x.seat===b[1].seat&&x.call===b[1].call),virtual=a.slice(0,i).map(x=>({...x}));
+ for(const call of ['4NT','PASS',...(opener?[]:['5'+responder[2],'PASS'])])virtual.push({seat:currentTurnSeat(q.dealer,virtual),call});
+ const allowed=(opener?['PASS','6NT']:['6'+responder[2],'6NT']).filter(call=>isCallLegal(virtual,call,q.seat)&&isCallLegal(a,call,q.seat));
+ if(!allowed.length||!inspect({...q,history:virtual}))return null;
+ return {kind:opener?'gc54-quantitative-acceptance':'gc54-quantitative-fit-choice',history:virtual,allowed};
+}
+export function gcMinor54QuantitativeDecision(q){
+ const h=inspect(q);if(!h||!h.own)return null;const {b,c,L,p,choose,r}=h;
+ if(/^1NT 3[HS] 3NT 4NT$/.test(c)&&b[0].seat===q.seat){
+  if(q.nativeCall==='PASS')return r('PASS','gc54-quantitative-stop',true);
+  if(q.nativeCall==='6NT'){const m=choose(['C','D']);return L(m)>=4?r('5'+m,'gc54-quantitative-accepted-fit'):r('6NT','gc54-quantitative-accept',true);}
+ }
+ const final=/^1NT 3[HS] 3NT 4NT 5([CD])$/.exec(c);
+ if(final&&b[1].seat===q.seat&&L(final[1])>=4){
+  // 9-card fit plus the advertised singleton makes suit slam a sound trial;
+  // with 8 trumps keep the model's legal choice. No partner hand assumption.
+  const bid=L(final[1])===5?'6'+final[1]:q.nativeCall;
+  if(['6'+final[1],'6NT'].includes(bid))return r(bid,'gc54-quantitative-final',true);
+ }
+ if(/^1NT 3[HS] 3NT 4NT (?:5[CD] )?6(?:[CD]|NT)$/.test(c))return r('PASS','gc54-quantitative-final-stop',true);
+ return null;
+}
+
+// V58 test: GIB and the agreed French direct 4NT both use 0/3,1/4,
+// 2 without/with queen. Do not force a direct BW because of an arbitrary
+// HLD threshold; keep the native choice only with a real heart fit.
+// Unsupported void or competition branches remain visible as uncovered.
+export function gcDirectHeartBlackwoodSelective(q){
+ const h=inspect(q);if(!h||!h.own)return null;const {b,c,L,r}=h;
+ if(c==='1H'&&b[0].seat!==q.seat&&L('H')>=3&&q.nativeCall==='4NT')return r('4NT','gcbw-native-direct-heart');
+ const response=/^1H 4NT$/.test(c);
+ if(response&&b[0].seat===q.seat&&L('H')>=5&&['S','D','C'].every(s=>L(s)>0)){
+  const own=countKeycards(q.hand,'H'),ans=encodeRKCB3041(own.keycards,own.queen);
+  return ans?r(ans,'gcbw-native-heart-response'):null;
+ }
+ const ask=/^1H 4NT (5[CDHS])$/.exec(c);
+ if(ask&&b[1].seat===q.seat&&L('H')>=3){
+  const x=q.nativeCall;if(x==='5H'||x==='6H'||(x==='PASS'&&ask[1]==='5H'))return r(x,'gcbw-native-heart-decision',true);
+  // Native queen inquiry only if the conventional cheapest non-signoff
+  // step is legal. Its French follow-ups still require separate agreement.
+  const queen=ask[1]==='5C'?'5D':ask[1]==='5D'?'5S':null;
+  if(queen&&x===queen)return r(x,'gcbw-native-heart-queen-ask');
+ }
+ if(/^1H 4NT 5[CDHS] [56]H$/.test(c)&&b[0].seat===q.seat&&L('H')>=5)return r('PASS','gcbw-native-heart-stop',true);
+ return null;
+}
+
+// V59 diagnostic: keep the actual forcing fit, but let the network choose
+// among legal, truthful calls. No synthetic partner hand, no second query.
+// Keycard replies and terminal signoffs stay in the earlier continuation.
+export function gcHeartForcingMaskedView(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {a,b,c,L,r}=h;
+ const m=/^1H 1S 2H 3[CD] (3NT|3S) 4H(?: (.*))?$/.exec(c);
+ if(!m)return null;
+ const opener=b[0].seat===q.seat;
+ if(opener?L('H')<6:L('H')<3)return null;
+ const rest=(m[2]||'').split(' ').filter(Boolean);
+ if(!rest.every(x=>['4S','5C','5D'].includes(x)))return null;
+ const control=s=>L(s)<=1||/[AK]/.test(q.hand.split('.')[S.indexOf(s)]);
+ const side=['S','C','D'],known=new Set(rest.map(x=>x.at(-1)));
+ const all=side.every(s=>known.has(s)||control(s));
+ const f=fitEvaluation(q.hand,'H',opener?3:6),own=countKeycards(q.hand,'H');
+ const allowed=['5H'];
+ const next=['4S','5C','5D'].find(call=>!known.has(call.at(-1))&&control(call.at(-1))&&isCallLegal(a,call,q.seat));
+ if(next)allowed.push(next);
+ if(f&&f.hld>=(opener?15:16)&&own.keycards>=2&&all&&side.every(s=>L(s)>0))allowed.push('4NT');
+ // No automatic slam without an actual keycard exchange unless this hand
+ // alone contains four keycards and all side controls are accounted for.
+ if(all&&own.keycards>=4&&(own.queen||L('H')+(opener?3:6)>=10))allowed.push('6H');
+ const legal=allowed.filter(call=>isCallLegal(a,call,q.seat));
+ return legal.length?{kind:'gcforce-heart-constrained-native',history:a,allowed:legal}:null;
+}
+export function gcHeartForcingMaskedDecision(q){
+ const h=inspect(q),view=gcHeartForcingMaskedView(q);
+ if(view&&view.allowed.includes(q.nativeCall))return h.r(q.nativeCall,'gcforce-heart-constrained-native',/^[56]H$/.test(q.nativeCall));
+ return gcHeartForcingContinuation(q);
+}
