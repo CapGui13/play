@@ -6524,7 +6524,7 @@ function syncContractChanceSidecarRows(root) {
         const tableRow=table.querySelector(`tbody tr[data-dd-strain="${strain}"]`);
         const chanceRow=sidecar.querySelector(`[data-dd-chance-strain="${strain}"]`);
         if(!tableRow||!chanceRow)continue;
-        const height=stackedSidecar?'':`${Math.ceil(chanceRow.getBoundingClientRect().height+8)}px`;
+        const height=!isPlayResponsiveUi()||stackedSidecar?'':`${Math.ceil(chanceRow.getBoundingClientRect().height+8)}px`;
         if(tableRow.style.height!==height)tableRow.style.height=height;
     }
     const tableRect = table.getBoundingClientRect();
@@ -6934,6 +6934,203 @@ function defaultParticipantName(pid) {
 
 // ===== Navigation entre écrans =====
 
+
+// Optional presentation only. The classic DOM and CSS are the canonical baseline.
+// Each original element has one position marker; switching moves those same elements
+// without rebuilding a room, a board, its history, chat, input values or bidder state.
+const PLAY_RESPONSIVE_UI_PREF = 'bridgeBidResponsiveUiV1';
+let playUiLayout = null;
+function isPlayResponsiveUi(){return document.documentElement.classList.contains('play-ui-responsive');}
+function createPlayUiElement(tag,cls,text){
+    const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;
+}
+function dockPlayUiToggle(screenId){
+    if(!playUiLayout)return;
+    const target=screenId==='screen-game'?document.querySelector('#screen-game .play-save-row'):
+        screenId==='screen-lobby'?document.querySelector('#screen-lobby .lobby-header-actions'):
+        document.querySelector('#screen-landing .felt-hero');
+    if(target&&playUiLayout.button.parentNode!==target)target.append(playUiLayout.button);
+}
+function playUiStaticLabels(responsive) {
+    // Replace only unchanged literal text nodes; dynamic notices, countdowns and labels
+    // owned by other renderers are never overwritten.
+    const beta=/PLAY BÊTA/i.test(document.title);
+    const pairs=[
+        ['.hero-suits','♠ ♥ ♦ ♣',beta?'PLAY BÊTA':'PLAY'],
+        ['.felt-hero h1',beta?"PLAY BÊTA — Table d'enchères":"Table d'enchères","Table d'enchères"],
+        ['.felt-hero .tagline:last-of-type','Entraînez-vous aux enchères à deux, à distance, sur les donnes que vous avez générées.','Enchérissez seul ou entre amis, sur vos propres donnes.'],
+        ['.felt-hero .tagline','Environnement de test distinct • Créez une nouvelle salle de test.','Environnement de test distinct • Nouvelle salle de test.'],
+        ['.landing-card:first-child p','Vous choisirez qui joue où une fois dans le salon, puis vous chargerez le fichier de donnes (.pbn ou .lin).','Choisissez vos joueurs, vos robots et vos donnes.'],
+        ['#screen-landing [data-ui-click="report-entry-bug"]','🐞 Diagnostic / dernier incident','Aide et diagnostic'],
+        ['.app-home-btn','🏠','Accueil'],
+        ['[data-ui-click="report-bug"]','🐞','Diagnostic'],
+        ['#copyShareLinkBtn','🔗 Copier lien de connexion','Copier le lien'],
+        ['#gameHeaderCopyLinkBtn','🔗','Lien'],
+        ['#hostTransferToggleBtn',"👑 Transférer l'hôte ▾","Transférer l'hôte ▾"],
+        ['#hostRobotModeGroup .ios-switch-label > span:first-child','🤖 Robots actifs','Robots actifs'],
+        ['.lobby-participants h3','👁 Kibbitz','Spectateurs'],
+        ['[for="dealFileInput"]','📁 Choisir un fichier','Choisir un fichier'],
+        ['#randomDealConstraintsToggle','⚙️ Contraintes avancées','Contraintes avancées'],
+        ['#generateRandomDealsBtn','🎲 Générer','Générer'],
+        ['#dealPreviewBtn','👁 Prévisualiser','Prévisualiser'],
+        ['#boardOverviewBtn .btn-label-full',"📋 Vue d'ensemble","Vue d'ensemble"],
+        ['#boardOverviewBtn .btn-label-short','📋 Donnes','Donnes'],
+        ['#resetAuctionBtn .btn-label-full',"↺ Recommencer l'enchère","Recommencer l'enchère"],
+        ['#resetAuctionBtn .btn-label-short','↺ Recommencer','Recommencer'],
+        ['#allPassBtn .btn-label-full,#allPassBtn .btn-label-short','⏩ All Pass','All Pass'],
+        ['#rotateSeatsBtn .btn-label-full','🔄 Rotation 90°','Rotation 90°'],
+        ['#rotateSeatsBtn .btn-label-short','🔄 Rotation','Rotation'],
+        ['#seatReorgBtn .btn-label-full','🪑 Réorganiser les sièges','Réorganiser les sièges'],
+        ['#seatReorgBtn .btn-label-short','🪑 Sièges','Sièges'],
+        ['#exportSessionBtn .btn-label-full','📦 Exporter la session','Exporter la session'],
+        ['#exportSessionBtn .btn-label-short','📦 Session','Session'],
+        ['#hostSeeAllHandsBtn .btn-label-full','👁 Voir les 4 mains','Voir les 4 mains'],
+        ['#hostSeeAllHandsBtn .btn-label-short','👁 4 mains','4 mains'],
+        ['#parBiddingToggleBtn','📊 Voir le PAR','Voir le PAR']
+    ];
+    for(const [selector,classic,modern] of pairs){
+        if(classic===modern)continue;
+        const from=responsive?classic:modern,to=responsive?modern:classic;
+        for(const node of document.querySelectorAll(selector)){
+            for(const text of node.childNodes){
+                if(text.nodeType===Node.TEXT_NODE&&text.nodeValue.trim()===from)text.nodeValue=text.nodeValue.replace(from,to);
+            }
+        }
+    }
+}
+function initPlayUiLayout(){
+    if(playUiLayout)return;
+    const byId=id=>document.getElementById(id);
+    const q=s=>document.querySelector(s);
+    function slot(node,label){
+        if(!node)throw Error('Missing layout node: '+label);
+        const marker=document.createComment('layout:'+label);node.before(marker);return {node,marker};
+    }
+    const keypad=slot(byId('mobileRoomCodeKeypad'),'keypad');
+    const launch=slot(q('#hostSetupPanel .start-game-row'),'launch');
+    launch.node.id='uxLobbyLaunch';launch.node.classList.add('ux-lobby-launch');
+    const room=slot(q('#screen-game .game-room-code-row'),'room');
+    const connection=slot(room.node.querySelector('.play-connection-chip'),'connection');
+    const action1=slot(q('.game-actions-row1'),'actions1');
+    const action2=slot(q('.game-actions-row2'),'actions2');
+    const overview=slot(byId('boardOverviewBtn'),'overview');
+    const undo=slot(byId('requestUndoBtn'),'undo');
+    const options=slot(q('.hand-display-options'),'options');
+    const ledger=slot(q('.auction-ledger'),'ledger');
+    const keypadWrap=createPlayUiElement('details','ux-room-code-keypad');
+    keypadWrap.id='uxRoomCodeKeypadDisclosure';
+    keypadWrap.append(createPlayUiElement('summary','btn btn-secondary btn-small','Saisir le code'));
+    const quick=createPlayUiElement('div','ux-quick-actions');
+    const menu=createPlayUiElement('details','ux-table-menu');
+    const menuSummary=createPlayUiElement('summary','btn btn-secondary btn-small','Menu');
+    menuSummary.setAttribute('aria-label','Ouvrir les actions de table');
+    const menuContent=createPlayUiElement('div','ux-table-menu-content');
+    const roomTitle=createPlayUiElement('h3','','Salle et connexion');
+    const chat=createPlayUiElement('button','btn btn-secondary btn-small ux-chat-shortcut','Chat');
+    chat.type='button';chat.dataset.uiClick='scroll-chat';chat.setAttribute('aria-controls','chatPanel');
+    const actionTitle=createPlayUiElement('h3','','Actions de table');
+    const optionTitle=createPlayUiElement('h3','','Affichage');
+    menuContent.append(roomTitle,chat,actionTitle,optionTitle);
+    menu.append(menuSummary,menuContent);quick.append(menu);
+    const history=createPlayUiElement('div','ux-auction-history');
+    history.tabIndex=0;history.setAttribute('role','region');history.setAttribute('aria-label','Historique des enchères');
+    const button=createPlayUiElement('button','btn btn-secondary btn-small ux-ui-toggle');
+    button.id='playUiLayoutToggle';button.type='button';
+    const prefix=createPlayUiElement('span','ux-ui-toggle-prefix','Interface : ');
+    const label=createPlayUiElement('span','ux-ui-toggle-label','Classique ⇄');
+    button.append(prefix,label);
+    playUiLayout={keypad,launch,room,connection,action1,action2,overview,undo,options,ledger,keypadWrap,quick,menu,menuContent,roomTitle,chat,actionTitle,optionTitle,history,button,label,historyBoard:null,historyRoom:null,historyDeal:null,historyScroll:0,applied:false};
+    // Preserve an editor while the layout button is tapped. A regular keyboard
+    // activation still behaves as a native button and has its own focus.
+    button.addEventListener('pointerdown',event=>{
+        const active=document.activeElement;
+        if(active instanceof HTMLTextAreaElement || (active instanceof HTMLInputElement &&
+            !['button','checkbox','radio','file','submit','reset','range','color'].includes(active.type)))event.preventDefault();
+    });
+    button.addEventListener('click',()=>setPlayUiLayout(!isPlayResponsiveUi(),true));
+    byId('joinCodeInput')?.addEventListener('click',()=>{if(isPlayResponsiveUi())keypadWrap.open=true;});
+    const screen=document.body.classList.contains('on-game-screen')?'screen-game':document.body.classList.contains('on-lobby-screen')?'screen-lobby':'screen-landing';
+    dockPlayUiToggle(screen);
+    setPlayUiLayout(loadBoolPref(PLAY_RESPONSIVE_UI_PREF,false),false);
+}
+function choosePlayUiScrollAnchor(){
+    if(window.scrollY<8)return null;
+    const candidates=['#myHandsContainer','#allHandsDiagram','#biddingBox','#contractResult','.auction-ledger','#hostSetupPanel','.lobby-body','#chatPanel','.landing-choices','#resumeSessionBanner'];
+    let best=null;
+    for(const selector of candidates){
+        const e=document.querySelector(selector);
+        if(!e||!e.getClientRects().length||getComputedStyle(e).visibility==='hidden')continue;
+        const r=e.getBoundingClientRect();
+        if(r.bottom<=0||r.top>=innerHeight)continue;
+        const score=Math.abs(r.top-75);
+        if(!best||score<best.score)best={e,top:r.top,score};
+    }
+    return best;
+}
+function setPlayUiLayout(responsive,persist=true){
+    const u=playUiLayout;if(!u)return;
+    responsive=!!responsive;
+    if(u.applied===responsive){
+        u.label.textContent=responsive?'Refonte ⇄':'Classique ⇄';
+        u.button.setAttribute('aria-pressed',String(responsive));
+        u.button.setAttribute('aria-label',responsive?'Interface refonte active. Passer à l’interface classique.':'Interface classique active. Passer à la refonte.');
+        u.button.title=responsive?'Passer à l’interface classique':'Passer à la refonte';
+        if(persist)saveBoolPref(PLAY_RESPONSIVE_UI_PREF,responsive);
+        return;
+    }
+    const anchor=choosePlayUiScrollAnchor();
+    const oldY=window.scrollY,active=document.activeElement;
+    const selection=active instanceof HTMLInputElement||active instanceof HTMLTextAreaElement?[active.selectionStart,active.selectionEnd,active.selectionDirection]:null;
+    const movingFocus=active&&active!==document.body&&[u.room.node,u.action1.node,u.action2.node,u.options.node,u.keypad.node].some(node=>node.contains(active));
+    const restore=x=>x.marker.after(x.node);
+    if(responsive){
+        // Move nodes, not their contents. Preserve the existing handler and disabled state.
+        document.documentElement.classList.add('play-ui-responsive');
+        u.keypad.marker.after(u.keypadWrap);u.keypadWrap.append(u.keypad.node);
+        const code=document.getElementById('joinCodeInput')?.value||'';
+        if((code.length>0&&code.length<4)||u.keypad.node.contains(active))u.keypadWrap.open=true;
+        const panel=document.getElementById('hostSetupPanel');panel.after(u.launch.node);
+        u.launch.node.hidden=myRole!=='host';
+        u.action1.marker.after(u.quick);
+        u.quick.prepend(u.overview.node,u.undo.node,u.connection.node);
+        u.actionTitle.before(u.room.node);
+        u.optionTitle.before(u.action1.node,u.action2.node);
+        u.menuContent.append(u.options.node);
+        if(movingFocus&&u.menuContent.contains(active))u.menu.open=true;
+        u.ledger.marker.after(u.history);u.history.append(u.ledger.node);
+        u.history.dataset.board=String(boardIndex);
+        u.history.scrollTop=u.historyBoard===boardIndex&&u.historyRoom===currentRoomCode&&u.historyDeal===deals?.[boardIndex]?u.historyScroll:u.history.scrollHeight;
+    }else{
+        u.historyBoard=boardIndex;u.historyRoom=currentRoomCode;u.historyDeal=deals?.[boardIndex];u.historyScroll=u.history.scrollTop;
+        // Restore the exact position of each node, including nested markers.
+        restore(u.room);restore(u.connection);restore(u.action1);restore(u.action2);
+        restore(u.overview);restore(u.undo);restore(u.options);restore(u.keypad);
+        restore(u.launch);u.launch.node.hidden=false;restore(u.ledger);
+        u.keypadWrap.remove();u.quick.remove();u.history.remove();
+        document.documentElement.classList.remove('play-ui-responsive');
+    }
+    u.applied=responsive;
+    playUiStaticLabels(responsive);
+    u.label.textContent=responsive?'Refonte ⇄':'Classique ⇄';
+    u.button.setAttribute('aria-pressed',String(responsive));
+    u.button.setAttribute('aria-label',responsive?'Interface refonte active. Passer à l’interface classique.':'Interface classique active. Passer à la refonte.');
+    u.button.title=responsive?'Passer à l’interface classique':'Passer à la refonte';
+    if(persist)saveBoolPref(PLAY_RESPONSIVE_UI_PREF,responsive);
+    // Geometry only; NO showScreen, renderBoard, engine or network call.
+    if(document.body.classList.contains('on-game-screen')){
+        syncHandsPanelMinHeight();
+        syncContractChanceSidecarRows(document.getElementById('contractResult'));
+    }
+    if(active&&active!==document.body&&active.isConnected&&active.getClientRects().length&&getComputedStyle(active).visibility!=='hidden'){
+        if(document.activeElement!==active)active.focus({preventScroll:true});
+        if(selection&&selection[0]!=null&&typeof active.setSelectionRange==='function')try{active.setSelectionRange(...selection);}catch(_){}
+    }else if(active&&active!==document.body)u.button.focus({preventScroll:true});
+    if(anchor&&anchor.e.getClientRects().length){
+        const delta=anchor.e.getBoundingClientRect().top-anchor.top;
+        window.scrollBy(0,delta);
+    }else if(oldY<8)window.scrollTo(0,0);
+}
+
 function showScreen(id) {
     if(id==='screen-landing'){cancelServerCreole();creoleServerRoom=false;robotEngine=preferredRobotEngine();updateAutoCacheUi();scheduleAutoLandingPreload();}
     else if(id==='screen-lobby'&&!deals){creoleServerRoom=false;remoteRobotFailures.clear();remoteRobotScheduled.clear();}
@@ -6994,6 +7191,7 @@ function showScreen(id) {
     document.body.classList.toggle('on-game-screen', id === 'screen-game');
     if (id !== 'screen-game') syncPlayTurnClock();
     document.body.classList.toggle('on-lobby-screen', id === 'screen-lobby');
+    dockPlayUiToggle(id);
     if (typeof syncPlayWakeLock === 'function') syncPlayWakeLock();
 
     // Une mise à jour PWA détectée reste volontairement en attente pendant toute la vie
@@ -8612,11 +8810,7 @@ function initMobileRoomCodeKeypad() {
     input.setAttribute('inputmode', 'none');
     input.setAttribute('aria-readonly', 'true');
     input.setAttribute('tabindex', '-1');
-    const disclosure=document.getElementById('uxRoomCodeKeypadDisclosure');
-    if(disclosure && !input.dataset.uxKeypadLinked){
-        input.dataset.uxKeypadLinked='true';
-        input.addEventListener('click',()=>{disclosure.open=true;});
-    }
+
 }
 
 function uiJoinCodeKeypadDigit(digit) {
@@ -8625,7 +8819,7 @@ function uiJoinCodeKeypadDigit(digit) {
     if (!input) return;
     if (input.value.length >= 4) return;
     input.value += String(digit);
-    if(input.value.length===4){
+    if(isPlayResponsiveUi()&&input.value.length===4){
         const disclosure=document.getElementById('uxRoomCodeKeypadDisclosure');
         if(disclosure?.open){disclosure.open=false;document.getElementById('joinRoomBtn')?.focus({preventScroll:true});}
     }
@@ -9089,7 +9283,7 @@ function enterLobbyScreen() {
     document.getElementById('lobbyRoomCodeBlock').style.display = 'block';
     document.getElementById('hostSetupPanel').style.display = myRole === 'host' ? 'block' : 'none';
     const launchBar=document.getElementById('uxLobbyLaunch');
-    if(launchBar)launchBar.hidden=myRole!=='host';
+    if(launchBar)launchBar.hidden=isPlayResponsiveUi()&&myRole!=='host';
     // Voir échange avec Guillaume (session du 23 juillet) : déplacé hors de hostSetupPanel
     // (voir index.html), donc sa visibilité host-only doit être pilotée séparément ici,
     // avec la même condition.
@@ -14980,10 +15174,65 @@ function renderAllHandsDiagram() {
 // temporairement mesurable (hors flux, invisible) le temps de la mesure, sans jamais
 // l'exposer visuellement ni perturber la mise en page pendant ce court instant.
 function syncHandsPanelMinHeight() {
-    // The fluid grid follows the content actually displayed. Reserving the height
-    // of an invisible four-hand board pushes bids below the viewport on short displays.
-    const panel=document.querySelector('.hands-panel');
-    if(panel)panel.style.minHeight='';
+    if(isPlayResponsiveUi()){
+        const panel=document.querySelector('.hands-panel');
+        if(panel)panel.style.minHeight='';
+        return;
+    }
+    const panel = document.querySelector('.hands-panel');
+    const diagram = document.getElementById('allHandsDiagram');
+    if (!panel || !diagram) return;
+
+    // Voir échange avec Guillaume (session du 23 juillet) : cette réservation de hauteur
+    // n'a de sens qu'en desktop, où .game-body affiche les mains et le panneau d'enchères
+    // côte à côte (voir .game-body, breakpoint 1024px) — aligner leurs hauteurs évite un
+    // décalage visuel entre les deux colonnes. Sur mobile, game-body passe en une seule
+    // colonne empilée : il n'y a plus rien à aligner, et cette hauteur réservée pour le
+    // mode "4 mains" ne faisait que pousser la boîte d'enchères hors écran avec un grand
+    // vide en dessous de la main affichée (constaté en test réel — avant, mains et
+    // enchères tenaient sur le même écran).
+    if (window.innerWidth <= 760) {
+        panel.style.minHeight = '';
+        return;
+    }
+
+    const panelStyles = getComputedStyle(panel);
+    const paddingTop = parseFloat(panelStyles.paddingTop) || 0;
+    const paddingBottom = parseFloat(panelStyles.paddingBottom) || 0;
+    const paddingLeft = parseFloat(panelStyles.paddingLeft) || 0;
+    const paddingRight = parseFloat(panelStyles.paddingRight) || 0;
+
+    const wasHidden = getComputedStyle(diagram).display === 'none';
+    let previousPosition, previousVisibility, previousDisplay, previousWidth;
+    if (wasHidden) {
+        previousPosition = diagram.style.position;
+        previousVisibility = diagram.style.visibility;
+        previousDisplay = diagram.style.display;
+        previousWidth = diagram.style.width;
+        diagram.style.position = 'absolute';
+        diagram.style.visibility = 'hidden';
+        diagram.style.display = 'grid';
+        // Voir échange avec Guillaume : largeur explicitement contrainte à celle du
+        // panneau (moins son padding) — position:absolute seul ne préserve pas la largeur
+        // du flux normal (il se réduit à son contenu par défaut), ce qui pouvait changer
+        // légèrement le retour à la ligne du texte, donc la hauteur mesurée, par rapport
+        // à l'affichage réel en flux normal (petit résidu de 1-2px observé sans ça).
+        diagram.style.width = (panel.getBoundingClientRect().width - paddingLeft - paddingRight) + 'px';
+    }
+
+    const diagramHeight = diagram.getBoundingClientRect().height;
+    // Voir échange avec Guillaume : +4px de marge de sécurité — un écart résiduel de
+    // 1-2px subsiste entre cette mesure (temporairement hors flux) et le rendu réel une
+    // fois véritablement affiché et étiré par .game-content-row (arrondi sous-pixel),
+    // mieux vaut réserver très légèrement plus que pas assez.
+    panel.style.minHeight = Math.ceil(diagramHeight + paddingTop + paddingBottom + 4) + 'px';
+
+    if (wasHidden) {
+        diagram.style.position = previousPosition;
+        diagram.style.visibility = previousVisibility;
+        diagram.style.display = previousDisplay;
+        diagram.style.width = previousWidth;
+    }
 }
 
 const STRAIN_ORDER = ['N', 'S', 'H', 'D', 'C']; // N = sans-atout (SA), pas Nord
@@ -19338,6 +19587,7 @@ window.addEventListener('DOMContentLoaded', () => {
     initIosInstallHint();
     initIosLockScreenWarning();
     initMobileRoomCodeKeypad();
+    initPlayUiLayout();
     initOfflineHandling();
     initPlayForegroundRecovery();
     initPlayPartnerNavigation();

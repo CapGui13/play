@@ -39,7 +39,7 @@ with sync_playwright() as pw:
  output=[]
  for w,h,mob in [(320,568,True),(390,844,True),(768,1024,True),(1440,900,False),(1920,1080,False)]:
   c=b.new_context(viewport={'width':w,'height':h},device_scale_factor=1,is_mobile=mob,has_touch=mob,service_workers='block',accept_downloads=True)
-  c.add_init_script(init);p=c.new_page();errors=[];external=[];p.on('pageerror',lambda e:errors.append(str(e)))
+  c.add_init_script("localStorage.setItem('PLAY-beta:v1:bridgeBidResponsiveUiV1','true');"+init);p=c.new_page();errors=[];external=[];p.on('pageerror',lambda e:errors.append(str(e)))
   def route(r):
    u=r.request.url
    if not u.startswith(url): external.append(u);return r.abort()
