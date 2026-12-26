@@ -557,3 +557,71 @@ export function gcRegularDefensePass(q){
  const h=inspect(q);if(!h||h.c!=='1NT'||same(h.b[0].seat,q.seat)||!h.reg)return null;
  return h.r('PASS','gc-regular-nt-defense-pass',true);
 }
+
+// Coverage-only research: certify already-equivalent native calls in
+// ordinary no-interference Stayman and a natural NT invitation after Roudi.
+// Every result returns the actual native call, never changes the bidding.
+export function gcNaturalNTCompletion(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,c,L,p,reg,r}=h,base=q.nativeCall;
+ const opener=b[0]?.seat===q.seat;
+ if(c==='1NT 2C'&&opener&&reg&&p>=15&&p<=17){
+  const majors=['H','S'].filter(s=>L(s)>=4);
+  const expected=majors.length===0?'2D':majors.length===1?'2'+majors[0]:null;
+  if(expected&&base===expected)return r(base,'gc-natural-stayman-response');
+ }
+ if(/^1NT 2C 2[HSD] 2NT$/.test(c)&&opener&&reg&&p>=15&&p<=17&&['PASS','3NT'].includes(base))return r(base,'gc-natural-stayman-nt-choice',true);
+ if(/^1NT 2C 2[HSD] 2NT 3NT$/.test(c)&&!opener&&base==='PASS')return r(base,'gc-natural-stayman-nt-stop',true);
+ if(/^1[CD] 1[HS] 1NT 2C 2D 2NT$/.test(c)&&opener&&reg&&p>=12&&p<=14&&['PASS','3NT'].includes(base))return r(base,'gc-natural-roudi-nt-choice',true);
+ if(/^1[CD] 1[HS] 1NT 2C 2D 2NT 3NT$/.test(c)&&!opener&&base==='PASS')return r(base,'gc-natural-roudi-nt-stop',true);
+ return null;
+}
+
+// Coverage-only: existing forcing change of suit followed by a natural
+// repeat, then a game signoff. No new slam route, no change to native call.
+// In the special 1H--1S--2H--3m--3NT--4H sequence GC agreed 4H forcing;
+// this function's pattern explicitly excludes it.
+export function gcNaturalMajorCompletion(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,c,L,p,r}=h,base=q.nativeCall,opener=b[0]?.seat===q.seat;
+ const a=/^1([HS]) 2([CDHS])$/.exec(c);
+ if(opener&&a&&a[1]!==a[2]&&base==='2'+a[1]){
+  const m=a[1],low=[...S].filter(s=>s!==m&&s!==a[2]&&'CDHS'.indexOf(s)<'CDHS'.indexOf(m));
+  // Clear six-card repeat, or minimum irregular five-card hand with no
+  // new lower four-card suit, no legal natural reverse. Native judgment.
+  if(L(m)>=6||(L(m)===5&&p<=14&&!h.reg&&low.every(s=>L(s)<4)))return r(base,'gc-natural-major-repeat');
+ }
+ const sign=/^1([HS]) 2([CDHS]) 2([HS]) 3([HS])$/.exec(c);
+ if(opener&&sign&&sign[1]===sign[3]&&sign[1]===sign[4]&&sign[2]!==sign[1]&&base==='4'+sign[1]){
+  const f=fitEvaluation(q.hand,sign[1],3);
+  // A natural signoff is a semantic choice, not a promise of a fixed HLD.
+  // The model may decline a slam invitation with unsuitable controls.
+  if(f)return r(base,'gc-natural-major-game-decline',true);
+ }
+ const end=/^1([HS]) 2([CDHS]) 2([HS]) (?:3([HS]) )?4([HS])$/.exec(c);
+ if(end&&end[1]===end[3]&&(!end[4]||end[1]===end[4])&&end[1]===end[5]&&end[2]!==end[1]&&base==='PASS'&&L(end[1])>=(opener?5:3))return r('PASS','gc-natural-major-game-stop',true);
+ return null;
+}
+
+// Coverage-only after the 2D Multi-Landy single-major relay has already
+// publicly resolved the suit. In later competition ordinary Pass or a
+// natural raise in that known major keeps its meaning. No penalty double,
+// artificial counter or new suit is classified here.
+export function gcNaturalResolvedMulti(q){
+ const h=inspect(q);if(!h)return null;
+ const {a,b,L,r}=h;if(b[0]?.call!=='1NT'||b[1]?.call!=='2D'||b[2]?.call!=='2H'||same(b[0].seat,q.seat)||!same(b[1].seat,q.seat)||!same(b[2].seat,q.seat))return null;
+ const i=a.findIndex(x=>x.seat===b[1].seat&&x.call==='2D'),j=a.findIndex((x,k)=>k>i&&x.seat===b[2].seat&&x.call==='2H');
+ // Undisturbed relay: all intervening calls are Pass before 2H.
+ if(i<0||j!==i+2||a[i+1]?.call!=='PASS'||a[j+1]?.call!=='PASS')return null;
+ const resolution=a[j+2];if(!resolution||resolution.seat!==b[1].seat||!['PASS','2S'].includes(resolution.call))return null;
+ const m=resolution.call==='PASS'?'H':'S',intervenor=b[1].seat===q.seat;
+ if(intervenor&&L(m)<6)return null;
+ const later=a.slice(j+3),opposition=later.some(x=>!same(x.seat,q.seat)&&x.call!=='PASS');
+ if(!opposition)return null;
+ // Only natural competition in the already-known strain, never infer
+ // hidden lengths or certify a pass over an arbitrary artificial route.
+ if(later.some(x=>same(x.seat,q.seat)&&x.call!=='PASS'&&!new RegExp('^[2345]'+m+'$').test(x.call)))return null;
+ if(q.nativeCall==='PASS')return r('PASS','gc-natural-resolved-multi-pass',true);
+ if(new RegExp('^[34]'+m+'$').test(q.nativeCall||'')&&(intervenor?L(m)>=6:L(m)>=2))return r(q.nativeCall,'gc-natural-resolved-multi-raise',true);
+ return null;
+}

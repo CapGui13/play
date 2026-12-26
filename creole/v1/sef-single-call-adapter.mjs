@@ -4,7 +4,7 @@
 import {isAuctionOver,isCallLegal,currentTurnSeat} from './play-rules.mjs';
 import {projectFrenchToGib,acceptProjectedDecision} from './sef-semantic-projection.mjs';
 import {experimentalSefDecision,multiLandyProposal} from './sef-conventions.mjs';
-import {gcMinor55Refined,gcMultiLandyDouble,gcMinorOvercallView,gcMinorOvercallDecision,gcPassedDruryDecision,gcRegularDefensePass} from './sef-confirmed-v38.mjs';
+import {gcMinor55Refined,gcMultiLandyDouble,gcMinorOvercallView,gcMinorOvercallDecision,gcPassedDruryDecision,gcRegularDefensePass,gcNaturalNTCompletion,gcNaturalMajorCompletion,gcNaturalResolvedMulti} from './sef-confirmed-v38.mjs';
 import {roudiDecision,nativeStrong3NTRouting,gambling3NTDecision} from './sef-opening-conventions.mjs';
 const seats='NESW';const suitSide=s=>'NS'.includes(s)?'NS':'EW';
 const errors=(code)=>Object.assign(Error(code),{code});const validSeat=s=>typeof s==='string'&&s.length===1&&seats.includes(s);const normalCall=c=>typeof c==='string'&&/^[1-7]N$/.test(c)?c+'T':c;
@@ -25,9 +25,9 @@ function reservedConflict(history,seat,base){
  return null;
 }
 export function prepareSefRequest({dealer,seat,hand,history,vul,profileBlocked=false,pending=false,profile='v37'}={}){
- if(!['v37','v45','v60','v64'].includes(profile))throw errors('unknown-research-profile');
+ if(!['v37','v45','v60','v64','v66','v69'].includes(profile))throw errors('unknown-research-profile');
  const clean=validate({dealer,seat,hand,history,vul});const q={dealer,seat,hand,history:clean,vul,...flags};
- const projection=profileBlocked?null:((['v60','v64'].includes(profile)?gcMinorOvercallView(q):null)||projectFrenchToGib({...q,naturalNTChoice:true}));
+ const projection=profileBlocked?null:((['v60','v64','v66','v69'].includes(profile)?gcMinorOvercallView(q):null)||projectFrenchToGib({...q,naturalNTChoice:true}));
  const virtual=projection?.history||clean;
  if(projection&&(!projection.allowed.length||projection.allowed.some(call=>!isCallLegal(virtual,call,seat)||!isCallLegal(clean,call,seat))))throw errors('invalid-projection-mask');
  const position={hand,dealer,vul,history:virtual.map(x=>x.call),system:'gib_bbo',theirSystem:'gib_bbo'};
@@ -43,7 +43,7 @@ export function resolveSefResponse(prepared,answer){
  let proposal=null,pending=prepared.pending,conflict=null,blocked=profileBlocked;
  if(!blocked){
   const withBase={...q,nativeCall:base};
-  proposal=(prepared.profile==='v64'?(gcRegularDefensePass(withBase)||gcPassedDruryDecision(withBase)):null)||(['v60','v64'].includes(prepared.profile)?gcMinorOvercallDecision(withBase):null)||(['v45','v60','v64'].includes(prepared.profile)?(gcMinor55Refined(withBase)||gcMultiLandyDouble(withBase)):null)||gambling3NTDecision(withBase)||nativeStrong3NTRouting(withBase)||roudiDecision(withBase)||experimentalSefDecision(withBase);
+  proposal=(['v64','v66','v69'].includes(prepared.profile)?(gcRegularDefensePass(withBase)||gcPassedDruryDecision(withBase)):null)||(['v60','v64','v66','v69'].includes(prepared.profile)?gcMinorOvercallDecision(withBase):null)||(['v45','v60','v64','v66','v69'].includes(prepared.profile)?(gcMinor55Refined(withBase)||gcMultiLandyDouble(withBase)):null)||gambling3NTDecision(withBase)||nativeStrong3NTRouting(withBase)||roudiDecision(withBase)||experimentalSefDecision(withBase)||(['v66','v69'].includes(prepared.profile)&&pending?gcNaturalNTCompletion(withBase):null)||(prepared.profile==='v69'&&pending?gcNaturalMajorCompletion(withBase):null)||(prepared.profile==='v69'&&pending?gcNaturalResolvedMulti(withBase):null);
   if(!proposal){const landy=multiLandyProposal(withBase);if(landy&&(!landy.judgmentRequired||/^(2[CDHS]|X)$/.test(base)))proposal={call:landy.call,rule:'multi-landy-'+landy.kind,details:{continuation:landy.continuation}};}
   if(!proposal&&projection){proposal=acceptProjectedDecision(projection,base,withBase);if(!proposal)throw errors('invalid-projected-response');}
   if(proposal&&!isCallLegal(history,proposal.call,seat))proposal=null;
