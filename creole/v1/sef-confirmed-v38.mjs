@@ -516,3 +516,21 @@ export function gcHeartForcingMaskedDecision(q){
  if(view&&view.allowed.includes(q.nativeCall))return h.r(q.nativeCall,'gcforce-heart-constrained-native',/^[56]H$/.test(q.nativeCall));
  return gcHeartForcingContinuation(q);
 }
+
+// GC 13:24: after an opposing 1NT, a natural minor overcall at 3m
+// is a judgment call, taking vulnerability into account. Preserve the
+// native model's judgment with the real auction and vulnerability.
+// Only clear one-suiters; other shapes remain in the Multi-Landy profile.
+export function gcMinorOvercallView(q){
+ const h=inspect(q);if(!h||h.c!=='1NT'||same(h.b[0].seat,q.seat))return null;
+ const minor=['C','D'].find(s=>h.L(s)>=6&&[...S].every(t=>s===t||h.L(t)<=3));
+ if(!minor)return null;
+ const allowed=['PASS','3'+minor].filter(call=>isCallLegal(h.a,call,q.seat));
+ return allowed.length===2?{kind:'gc-minor-overcall-native',history:h.a,allowed}:null;
+}
+export function gcMinorOvercallDecision(q){
+ const h=inspect(q),view=gcMinorOvercallView(q);
+ if(!view||!view.allowed.includes(q.nativeCall))return null;
+ // Natural overcall, not a new artificial relay.
+ return h.r(q.nativeCall,'gc-minor-overcall-native',true);
+}
