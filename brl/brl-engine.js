@@ -99,7 +99,8 @@
 
     // Garde-fou de cohérence "humaine" autour du réseau BRL.
     //
-    // Le modèle SL imite WBridge5 et le modèle RL-FSP est ensuite optimisé en self-play.
+    // Le modèle SL apprend sur des enchères produites par WBridge5 configuré en SAYC,
+    // différent du système natif de WBridge5 ; RL-FSP est ensuite optimisé en self-play.
     // Un réseau de politique n'a, à lui seul, aucune contrainte symbolique disant qu'une
     // ouverture naturelle à 1 promet une force minimale. Le port Nickel Bridge ajoute
     // lui aussi une couche de contraintes SAYC avant l'argmax. PLAY implémente ici sa

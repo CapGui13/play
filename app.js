@@ -1164,7 +1164,7 @@ function updateCreoleLobbyStatus() {
     const serverSelected = myRole === 'host' && isServerCapableEngine();
     const selected = myRole === 'host' && (robotEngine === 'creole' || serverSelected);
     if (pons) pons.style.display = selected ? 'none' : '';
-    if (diag) diag.hidden = !selected || creoleLoadState !== 'error';
+    if (diag) diag.hidden = !selected || serverSelected || creoleLoadState !== 'error';
     if (!el) return;
     el.hidden = !selected;
     if (!selected) return;
@@ -1281,12 +1281,10 @@ function cancelCreoleBoot() {
 let autoCacheWorker=null,autoCacheState='idle',autoCacheDetail='',autoCacheTimer=null;
 let autoCacheEnabled=loadBoolPref('bridgeBidCreoleCacheEnabled',true);
 function updateAutoCacheUi(){
- const row=document.getElementById('creoleAutoCacheRow'),box=document.getElementById('creoleAutoCacheCheckbox');
- if(row)row.hidden=myRole!=='host'||robotEngine!=='creole-auto'||robotBiddingMode==='passOnly';
+ // La préparation est invisible dans l'écran d'accueil et le salon.
+ // L'option de désactivation reste accessible depuis le diagnostic explicite.
+ const box=document.getElementById('entryDiagnosticCreoleCache');
  if(box)box.checked=autoCacheEnabled;
- const landing=document.getElementById('creoleLandingCacheSettings'),landingBox=document.getElementById('creoleLandingCacheCheckbox');
- if(landing)landing.hidden=robotEngine!=='creole-auto'||robotBiddingMode==='passOnly';
- if(landingBox)landingBox.checked=autoCacheEnabled;
  updateCreoleLobbyStatus();
 }
 function cancelAutoCache(){
@@ -7500,6 +7498,7 @@ function uiReportEntryBug() {
         'En ligne : ' + navigator.onLine,
         'Visibilité : ' + document.visibilityState,
         'Étape affichée : ' + (activePlayLoading?.stage || 'Accueil'),
+        'Creole (cache local) : ' + autoCacheState + (autoCacheDetail ? ' — ' + autoCacheDetail : '') + ' ; préparation autorisée : ' + autoCacheEnabled,
         '--- Tentative en cours ---', JSON.stringify(incident?.current || null, null, 2),
         '--- Dernier incident (7 jours maximum) ---', JSON.stringify(incident?.last || null, null, 2),
         '--- Traces réseau récentes ---', JSON.stringify(network, null, 2)
@@ -7529,13 +7528,20 @@ function uiReportEntryBug() {
             if(navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(()=>{copy.textContent='Rapport copié';}).catch(()=>{copy.textContent='Sélectionné — copie le texte';});
             else {try {if(document.execCommand('copy'))copy.textContent='Rapport copié';}catch(_){}}
         });
+        const cacheSettings = document.createElement('details');
+        const cacheSummary = document.createElement('summary');cacheSummary.textContent='Cache Creole';
+        const cacheLabel = document.createElement('label');
+        const cacheCheckbox = document.createElement('input');cacheCheckbox.type='checkbox';cacheCheckbox.id='entryDiagnosticCreoleCache';cacheCheckbox.checked=autoCacheEnabled;
+        cacheCheckbox.addEventListener('change',()=>uiSetCreoleCacheEnabled(cacheCheckbox.checked));
+        cacheLabel.append(cacheCheckbox,document.createTextNode(' Préparer en arrière-plan (~65 Mio une fois par version)'));
+        cacheSettings.append(cacheSummary,cacheLabel);
         const close = document.createElement('button');close.className='btn btn-secondary';close.textContent='Fermer';close.addEventListener('click',dismiss);
         panel.addEventListener('keydown',e=>{
             if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dismiss();}
             else if(e.key==='Tab'&&e.shiftKey&&document.activeElement===cross){e.preventDefault();close.focus();}
             else if(e.key==='Tab'&&!e.shiftKey&&document.activeElement===close){e.preventDefault();cross.focus();}
         });
-        panel.append(header,copy,area,close);document.body.append(panel);cross.focus({preventScroll:true});
+        panel.append(header,copy,area,cacheSettings,close);document.body.append(panel);cross.focus({preventScroll:true});
     };
     if (typeof navigator.share === 'function' && isMobileOrTabletDevice()) {
         try { navigator.share({title:'Diagnostic PLAY',text}).catch(err=>{if(err?.name!=='AbortError')showCopy();}); }
