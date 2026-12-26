@@ -1513,7 +1513,7 @@ function getSefBoardRuntime(){
  const epoch=sefRuntimeEpoch;
  const p=import(new URL('./creole/v1/sef-board-coordinator.mjs',document.baseURI).href).then(m=>{
   if(epoch!==sefRuntimeEpoch||myRole!=='host')throw Object.assign(Error('hôte live requis'),{code:'host-required'});
-  return sefBoardRuntime=m.createSefBoardCoordinator({enabled:true,strict:true,remote:{ready:()=>['creole-server','creole-auto'].includes(robotEngine)?remoteCreoleEngine?.ready?.():null,preload:async()=>{if(robotEngine==='creole')throw Object.assign(Error('local unavailable'),{code:'sef-transport-unavailable'});await ensureServerCreoleReady();},bid:packet=>remoteCreoleEngine.bid(packet)},local:{ready:()=>['creole','creole-auto'].includes(robotEngine)?creoleEngine?.ready?.():null,bid:packet=>creoleEngine.bid(packet)},loadJournal:key=>{try{return JSON.parse(sessionStorage.getItem(sefJournalStorageKey(key))||'null');}catch{return null;}},saveJournal:(key,value)=>{try{sessionStorage.setItem(sefJournalStorageKey(key),JSON.stringify(value));}catch{}}});
+  return sefBoardRuntime=m.createSefBoardCoordinator({enabled:true,strict:false,remote:{ready:()=>['creole-server','creole-auto'].includes(robotEngine)?remoteCreoleEngine?.ready?.():null,preload:async()=>{if(robotEngine==='creole')throw Object.assign(Error('local unavailable'),{code:'sef-transport-unavailable'});await ensureServerCreoleReady();},bid:packet=>remoteCreoleEngine.bid(packet)},local:{ready:()=>['creole','creole-auto'].includes(robotEngine)?creoleEngine?.ready?.():null,bid:packet=>creoleEngine.bid(packet)},loadJournal:key=>{try{return JSON.parse(sessionStorage.getItem(sefJournalStorageKey(key))||'null');}catch{return null;}},saveJournal:(key,value)=>{try{sessionStorage.setItem(sefJournalStorageKey(key),JSON.stringify(value));}catch{}}});
  }).finally(()=>{if(sefRuntimeBoot===p)sefRuntimeBoot=null;});sefRuntimeBoot=p;return p;
 }
 async function decideSefBoardIfEligible(turnSeat,deal,hist,robotSeats){
@@ -1526,7 +1526,7 @@ async function decideSefBoardIfEligible(turnSeat,deal,hist,robotSeats){
  if(engine==='creole'&&!creoleEngine?.isReady())await ensureCreoleClientReady();
  if(engine==='creole-auto')prepareAutoCache();
  const runtime=await getSefBoardRuntime();
- try{const o=await runtime.decide({host:true,boardKey:key,deal,history:hist,seat:turnSeat,robotSeats,isCurrent:stillCurrent});return {call:o.call,explanation:'Creole · SEF ('+o.source+')',engine:'creole-sef'};}
+ try{const o=await runtime.decide({host:true,boardKey:key,deal,history:hist,seat:turnSeat,robotSeats,isCurrent:stillCurrent});if(o.coverage==='unresolved-continuation')pushDebugLog('Créole SEF : jugement naturel non certifié ('+o.source+')');return {call:o.call,explanation:'Creole · SEF',engine:'creole-sef'};}
  catch(e){if(e?.code!=='resume-sef-history-unverified')throw e;sefLegacyBoards.add(key);try{sessionStorage.setItem(sefJournalStorageKey(key)+':legacy','1');}catch{}pushDebugLog('Créole natif : reprise d’une ancienne donne sans journal SEF ; profil SEF sur la prochaine donne.');return null;}
 }
 
@@ -6979,9 +6979,10 @@ function defaultParticipantName(pid) {
 // Optional presentation only. The classic DOM and CSS are the canonical baseline.
 // Each original element has one position marker; switching moves those same elements
 // without rebuilding a room, a board, its history, chat, input values or bidder state.
+const PLAY_RESPONSIVE_UI_ENABLED=false;
 const PLAY_RESPONSIVE_UI_PREF = 'bridgeBidResponsiveUiV1';
 let playUiLayout = null;
-function isPlayResponsiveUi(){return document.documentElement.classList.contains('play-ui-responsive');}
+function isPlayResponsiveUi(){return PLAY_RESPONSIVE_UI_ENABLED&&document.documentElement.classList.contains('play-ui-responsive');}
 function createPlayUiElement(tag,cls,text){
     const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;
 }
@@ -7040,6 +7041,11 @@ function playUiStaticLabels(responsive) {
     }
 }
 function initPlayUiLayout(){
+    if(!PLAY_RESPONSIVE_UI_ENABLED){
+        document.documentElement.classList.remove('play-ui-responsive');
+        saveBoolPref(PLAY_RESPONSIVE_UI_PREF,false);
+        return;
+    }
     if(playUiLayout)return;
     const byId=id=>document.getElementById(id);
     const q=s=>document.querySelector(s);
@@ -7147,6 +7153,7 @@ function choosePlayUiScrollAnchor(){
     return best;
 }
 function setPlayUiLayout(responsive,persist=true){
+    if(!PLAY_RESPONSIVE_UI_ENABLED)return;
     const u=playUiLayout;if(!u)return;
     responsive=!!responsive;
     if(u.applied===responsive){

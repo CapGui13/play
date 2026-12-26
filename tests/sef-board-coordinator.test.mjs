@@ -10,3 +10,10 @@ m=factory();const c=await m.decide(context('W'));assert.equal(c.call,'PASS');ass
 h.pop();h.pop();const rewind=await m.decide(context('E'));assert.equal(rewind.requests,0);assert.equal(calls,3);
 for(let i=2;i<=5;i++){const out=await m.decide({host:true,boardKey:'room:'+i,deal,history:[],seat:'N',robotSeats:robots});assert.equal(out.call,'PASS');}assert.equal(m.inspect().boards,2);assert.equal(calls,7);
 console.log('PASS host authority, one request, cached duplicate, handover, reload/replay, undo, bounded cache without limiting boards');
+// Uncertified natural judgement may proceed only if legal; known convention
+// conflicts remain blocked even in the permissive beta.
+function fakeOutcome(coverage,conflict=false){return ({remote})=>({beginBoard(){},inspect:()=>({epoch:1}),setReady(){},async decide(){await remote.bid({action:'bid',position:{dealer:'N',hand:'AKQJ.T987.654.32',history:[],system:'x',theirSystem:'x',vul:'None'}});return {call:'PASS',source:'remote',requests:1,coverage,conflict,profileBlocked:false,pending:false};}});}
+const permissive=coverage=>createSefBoardCoordinator({enabled:true,strict:false,remote:t('remote'),local:{...t('local'),ready:()=>null},sessionFactory:fakeOutcome(coverage)});
+assert.equal((await permissive('unresolved-continuation').decide({...context('N'),history:[],boardKey:'natural'})).call,'PASS');
+await assert.rejects(permissive('reserved-conflict').decide({...context('N'),history:[],boardKey:'reserved'}),/invalid-sef-output/);
+await assert.rejects(permissive('profile-blocked').decide({...context('N'),history:[],boardKey:'blocked'}),/invalid-sef-output/);
