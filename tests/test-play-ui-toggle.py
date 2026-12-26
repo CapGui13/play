@@ -46,7 +46,7 @@ def check_layout(p,mode,w,h):
   assert p.evaluate("document.getElementById('uxLobbyLaunch').parentElement.id==='hostSetupPanel'")
 def set_menu(p,val):
  d=p.locator('.ux-table-menu')
- if (d.get_attribute('open') is not None)!=val:d.locator('summary').click()
+ if (d.get_attribute('open') is not None)!=val:p.locator('.ux-menu-toggle').click()
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM','/tmp/chromium'),headless=True,args=['--no-sandbox','--disable-dev-shm-usage','--disable-background-networking'])
  results=[]
