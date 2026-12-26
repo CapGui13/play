@@ -3736,7 +3736,7 @@ function contractChanceMustYieldToPons() {
     // figé à 0/24. On ne cède désormais que si PONS travaille réellement sur la donne
     // affichée ; les calculs d'arrière-plan des autres donnes ne peuvent plus affamer DDS.
     try {
-        if (robotBoardsResolving && robotBoardsResolving.has(boardIndex)) return true;
+        if (robotBoardsResolving && robotBoardHasCurrentWork(boardIndex)) return true;
     } catch (_) {}
     // Ne pas lancer le conditionnement PONS statistique juste avant une vraie décision
     // robot SUR LA DONNE COURANTE : la décision d'enchère garde toujours la priorité CPU.
@@ -10111,15 +10111,30 @@ function validateAndUseDealText(text, filename, onDone) {
 function readAndValidateDealFile(file, onDone) {
     const reader = new FileReader();
     const generation = randomDealPoolRequestGeneration;
-    reader.onload = () => { if (generation === randomDealPoolRequestGeneration) validateAndUseDealText(reader.result, file.name, onDone); };
-    reader.onerror = () => {
+    let finished = false;
+    const finishError = message => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(deadline);
         if (generation !== randomDealPoolRequestGeneration) return;
         clearHostSetupMessage();
         setDealStatusEmpty();
-        setHostSetupMessage('Impossible de lire ce fichier.', false);
+        setHostSetupMessage(message, false);
         onDone(null);
     };
-    reader.readAsText(file);
+    const deadline = setTimeout(() => {
+        finishError('La lecture du fichier a dépassé son délai. Réessayez.');
+        try { reader.abort(); } catch (_) {}
+    }, 20000);
+    reader.onload = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(deadline);
+        if (generation === randomDealPoolRequestGeneration) validateAndUseDealText(reader.result, file.name, onDone);
+    };
+    reader.onerror = () => finishError('Impossible de lire ce fichier.');
+    reader.onabort = () => finishError('Lecture du fichier interrompue. Réessayez.');
+    try { reader.readAsText(file); } catch (_) { finishError('Impossible de lire ce fichier.'); }
 }
 
 // Récupère une donne de la bibliothèque du club (voir donnes/catalogue.json) puis délègue
@@ -10653,7 +10668,6 @@ async function startGameAsHostOnce(actionToken) {
         // effectivement — retire le marqueur "encore dans le salon" (voir
         // HOSTING_PREGAME_KEY tout en bas du fichier) : un rechargement à partir de
         // maintenant a du sens de garder le code dans l'URL (reprise possible).
-        clearHostingPregameMark();
         hostPendingUndo = null;
         clearUndoUiState();
 
@@ -10681,11 +10695,16 @@ async function startGameAsHostOnce(actionToken) {
             showConnectingOverlay('Préparation des enchères robots…', { kind: 'robots', stage: 'Calcul des enchères avant lancement' });
             try {
                 await resolveAllOtherRobotBoards(boardIndex, { quiet: true });
+            } catch (error) {
+                if (deals === orderedDeals) { deals = null; auctionHistory = []; }
+                setHostSetupMessage('Impossible de préparer les enchères robots : '+(error.message || error)+'. Réessayez.', false);
+                return;
             } finally {
                 hideConnectingOverlay();
             }
         }
 
+        clearHostingPregameMark();
         resetAuctionVisualModeForNewSession();
         enterGameScreen();
 
@@ -11792,12 +11811,65 @@ function advanceRobotBidsOnBoard(idx) {
 // proprement les travaux d'une séance précédente/reprise et les contrôles après chaque await
 // empêchent un résultat calculé sur un ancien historique d'être appliqué après une mutation.
 let robotBackgroundGeneration = 0;
-const robotBoardsResolving = new Set();
+const robotBoardsResolving = new Map();
+const robotRecoveryFailures = new Map();
+const ROBOT_DECISION_TIMEOUT_MS = 60000; // marge conservatrice sur appareil lent, après préparation moteur
+function robotAuctionSignature(hist) {
+    return JSON.stringify((hist || []).map(x => [x.seat, x.call]));
+}
+function captureRobotContext(idx) {
+    const deal = deals && deals[idx];
+    return { idx, deal, history:deal && deal.auctionHistory, signature:robotAuctionSignature(deal && deal.auctionHistory),
+        room:currentRoomCode, role:myRole, config:JSON.stringify([robotEngine,robotBiddingMode,robotShortNtMode,autoPassSeats]) };
+}
+function robotContextCurrent(ctx) {
+    if (!ctx || !ctx.deal || !deals || deals[ctx.idx] !== ctx.deal || ctx.deal.auctionHistory !== ctx.history) return false;
+    const now = captureRobotContext(ctx.idx);
+    return ctx.room === now.room && ctx.role === 'host' && ctx.role === now.role && ctx.config === now.config && ctx.signature === now.signature;
+}
+function robotWorkIsCurrent(token) {
+    return !!token && (token.generation === null || token.generation === robotBackgroundGeneration) && robotContextCurrent(token.ctx);
+}
+function robotBoardHasCurrentWork(idx) { return robotWorkIsCurrent(robotBoardsResolving.get(idx)); }
+function releaseRobotWork(token) {
+    if (robotBoardsResolving.get(token.ctx.idx) === token) robotBoardsResolving.delete(token.ctx.idx);
+}
+async function boundedRobotDecision(seat, deal, hist, seats) {
+    let timer;
+    try {
+        return await Promise.race([Promise.resolve().then(() => decideConfiguredRobotCall(seat, deal, hist, seats)),
+            new Promise((_,reject) => {timer=setTimeout(() => reject(new Error('Délai de calcul robot dépassé')), ROBOT_DECISION_TIMEOUT_MS);})]);
+    } finally { clearTimeout(timer); }
+}
+function renderRobotRecovery() {
+    const parent = document.getElementById('biddingBox');
+    if (!parent || !parent.parentNode) return;
+    const failure = robotRecoveryFailures.get(boardIndex);
+    const existing = document.getElementById('robotRecoveryPanel');
+    if (existing) existing.remove();
+    if (!failure || !robotContextCurrent(failure.ctx)) { if(failure)robotRecoveryFailures.delete(boardIndex); return; }
+    const box=document.createElement('div');box.id='robotRecoveryPanel';box.setAttribute('role','alert');
+    const message=document.createElement('span');message.textContent='Le robot n’a pas pu calculer son enchère. Aucune annonce n’a été ajoutée. ';
+    const retry=document.createElement('button');retry.type='button';retry.className='btn btn-secondary btn-small';retry.textContent='Réessayer';
+    retry.onclick=()=>{if(robotRecoveryFailures.get(boardIndex)!==failure||!robotContextCurrent(failure.ctx))return;robotRecoveryFailures.delete(boardIndex);renderRobotRecovery();maybeRobotBid();};
+    box.append(message,retry);parent.insertAdjacentElement('afterend',box);
+}
+function rememberRobotFailure(ctx, error) {
+    if (!robotContextCurrent(ctx)) return;
+    robotRecoveryFailures.set(ctx.idx,{ctx,error});
+    if (ctx.idx===boardIndex) renderRobotRecovery();
+}
 
 async function resolveRobotBoardInBackground(idx, generation = robotBackgroundGeneration, options = {}) {
-    if (!deals || !deals[idx] || generation !== robotBackgroundGeneration) return;
+    if (myRole !== 'host' || !deals || !deals[idx] || generation !== robotBackgroundGeneration) return false;
     if (!autoPassSeats || autoPassSeats.length === 0) return;
-    if (robotBoardsResolving.has(idx)) return;
+    const failed = robotRecoveryFailures.get(idx);
+    if (failed && robotContextCurrent(failed.ctx)) {
+        if (options.quiet) throw failed.error;
+        return false;
+    }
+    if (failed) robotRecoveryFailures.delete(idx);
+    if (robotBoardHasCurrentWork(idx)) return false;
 
     const deal = deals[idx];
     if (!deal.auctionHistory) deal.auctionHistory = [];
@@ -11805,13 +11877,14 @@ async function resolveRobotBoardInBackground(idx, generation = robotBackgroundGe
     if (isAuctionOver(hist)) return;
     const historyLengthAtStart = hist.length;
 
-    robotBoardsResolving.add(idx);
+    const token = {ctx:captureRobotContext(idx),generation};
+    robotBoardsResolving.set(idx,token);
     try {
         let safety = 0;
         while (!isAuctionOver(hist) && safety < 60) {
-            if (generation !== robotBackgroundGeneration || !deals || deals[idx] !== deal) return;
+            if (!robotWorkIsCurrent(token)) return false;
             const turnSeat = currentTurnSeat(deal.dealer, hist);
-            if (!autoPassSeats.includes(turnSeat)) return; // premier humain atteint
+            if (!autoPassSeats.includes(turnSeat)) return true; // premier humain atteint
 
             const historyLengthBeforeDecision = hist.length;
             let call, explanation;
@@ -11820,30 +11893,36 @@ async function resolveRobotBoardInBackground(idx, generation = robotBackgroundGe
                 explanation = 'Mode « passe en boucle » activé';
             } else {
                 try {
-                    ({ call, explanation } = await decideConfiguredRobotCall(turnSeat, deal, hist, autoPassSeats));
+                    ({ call, explanation } = await boundedRobotDecision(turnSeat, deal, hist, autoPassSeats));
                 } catch (err) {
+                    if (!robotWorkIsCurrent(token)) return false;
                     console.error(`[PLAY/${robotEngineLabel()}] calcul robot arrière-plan arrêté : moteur indisponible`, err);
-                    return;
+                    if (options.quiet) throw err;
+                    rememberRobotFailure(token.ctx, err);
+                    return false;
                 }
             }
 
             // Une annonce humaine, un undo ou une resynchronisation cloud a pu modifier
             // l'historique pendant le calcul WASM : jeter ce résultat devenu obsolète.
-            if (generation !== robotBackgroundGeneration || !deals || deals[idx] !== deal) return;
-            if (hist.length !== historyLengthBeforeDecision) continue;
-            if (isAuctionOver(hist) || currentTurnSeat(deal.dealer, hist) !== turnSeat) continue;
+            if (!robotWorkIsCurrent(token)) return false;
+            if (hist.length !== historyLengthBeforeDecision) return false;
+            if (isAuctionOver(hist) || currentTurnSeat(deal.dealer, hist) !== turnSeat) return false;
 
             if (!isCallLegal(hist, call, turnSeat)) {
-                console.warn(`[Robot ${robotEngineLabel()} arrière-plan] annonce illégale reçue, repli Passe`, call);
-                call = 'PASS';
-                explanation = `${explanation || 'Moteur robot'} · annonce illégale rejetée par PLAY`;
+                const err = new Error('Annonce robot illégale');
+                if (options.quiet) throw err;
+                rememberRobotFailure(token.ctx,err);
+                return false;
             }
             hist.push(explanation ? { seat: turnSeat, call, explanation } : { seat: turnSeat, call });
+            token.ctx = captureRobotContext(idx);
             safety++;
         }
+        return isAuctionOver(hist) || !autoPassSeats.includes(currentTurnSeat(deal.dealer, hist));
     } finally {
-        robotBoardsResolving.delete(idx);
-        const stillSameDeal = deals && deals[idx] === deal && generation === robotBackgroundGeneration;
+        const stillSameDeal = robotWorkIsCurrent(token);
+        releaseRobotWork(token);
         const historyChanged = stillSameDeal && deal.auctionHistory.length !== historyLengthAtStart;
         if (historyChanged && !options.quiet) {
             // `precalc-board` est un snapshot monotone : il met à jour aussi le guest qui
@@ -11862,7 +11941,7 @@ async function ensureRobotPrefixReadyOnBoard(idx) {
     if (!deals || !deals[idx] || !autoPassSeats || autoPassSeats.length === 0) return;
     // Si le scheduler de lancement travaille déjà sur cette donne, attendre son résultat
     // plutôt que de conclure trop tôt que la donne n'attend personne.
-    while (robotBoardsResolving.has(idx)) {
+    while (robotBoardHasCurrentWork(idx)) {
         await new Promise(resolve => setTimeout(resolve, 16));
         if (!deals || !deals[idx]) return;
     }
@@ -11884,7 +11963,8 @@ async function resolveAllOtherRobotBoards(excludeIdx, options = {}) {
         if (generation !== robotBackgroundGeneration || !deals) return;
         if (idx === excludeIdx || isAuctionOver(deals[idx].auctionHistory || [])) continue;
         updatePlayLoadingStage('robots', 'Calcul de la donne ' + (idx + 1) + ' / ' + deals.length);
-        await resolveRobotBoardInBackground(idx, generation, options);
+        const completed = await resolveRobotBoardInBackground(idx, generation, options);
+        if (options.quiet && completed === false) throw new Error('Préparation interrompue à la donne ' + (idx + 1));
     }
 }
 
@@ -12054,9 +12134,12 @@ function scheduleStartupLegacyRobotPrecalc(excludeIdx) {
 }
 
 function maybeRobotBid() {
+    renderRobotRecovery();
     if (allPassInProgress) return;
     if (myRole !== 'host') return;
-    if (robotBoardsResolving.has(boardIndex)) return;
+    if (robotBoardHasCurrentWork(boardIndex)) return;
+    const failure = robotRecoveryFailures.get(boardIndex);
+    if (failure && robotContextCurrent(failure.ctx)) return;
     if (!autoPassSeats || autoPassSeats.length === 0) return;
     if (!deals || isAuctionOver(auctionHistory)) return;
 
@@ -12078,45 +12161,34 @@ function maybeRobotBid() {
         return;
     }
 
-    const boardAtSchedule = boardIndex;
-    const historyLengthAtSchedule = auctionHistory.length;
-
+    const ctx = captureRobotContext(boardIndex);
+    const token = {ctx,generation:null};
+    robotBoardsResolving.set(boardIndex,token);
     setTimeout(async () => {
-        if (allPassInProgress) return;
-        if (boardIndex !== boardAtSchedule) return;
-        if (auctionHistory.length !== historyLengthAtSchedule) return;
-        if (isAuctionOver(auctionHistory)) return;
-        const stillTurnSeat = currentTurnSeat(currentDeal().dealer, auctionHistory);
-        if (stillTurnSeat !== turnSeat) return;
-
-        let call, explanation;
-        if (robotBiddingMode === 'passOnly') {
-            call = 'PASS';
-            explanation = 'Mode « passe en boucle » activé';
-        } else {
-            try {
-                ({ call, explanation } = await decideConfiguredRobotCall(turnSeat, currentDeal(), auctionHistory, autoPassSeats));
-            } catch (err) {
-                console.error(`[PLAY/${robotEngineLabel()}] robot bloqué : moteur indisponible`, err);
-                return;
+        try {
+            if (!robotWorkIsCurrent(token) || allPassInProgress || boardIndex!==ctx.idx) return;
+            const hist = ctx.history;
+            if (isAuctionOver(hist) || currentTurnSeat(ctx.deal.dealer,hist)!==turnSeat) return;
+            let call, explanation;
+            if (robotBiddingMode === 'passOnly') {
+                call = 'PASS'; explanation = 'Mode « passe en boucle » activé';
+            } else {
+                try { ({call,explanation}=await boundedRobotDecision(turnSeat,ctx.deal,hist,autoPassSeats)); }
+                catch (err) { if(robotWorkIsCurrent(token))rememberRobotFailure(ctx,err); return; }
             }
+            if (!robotWorkIsCurrent(token) || allPassInProgress || boardIndex!==ctx.idx || isAuctionOver(hist) || currentTurnSeat(ctx.deal.dealer,hist)!==turnSeat) return;
+            if(!isCallLegal(hist,call,turnSeat)){rememberRobotFailure(ctx,new Error('Annonce robot illégale'));return;}
+            // applyCall may synchronously schedule the next seat. Release only this token before mutating.
+            releaseRobotWork(token);
+            applyCall(turnSeat,call,explanation);
+            peerConn.send({type:'call',boardIndex:ctx.idx,seat:turnSeat,call,explanation});
+        } finally {
+            releaseRobotWork(token);
+            // If navigation/undo invalidated this computation, the current robot turn may now need work.
+            // Do not automatically retry failures: user can explicitly retry the exact current turn.
+            if(myRole==='host' && deals && boardIndex===ctx.idx && !robotContextCurrent(ctx)) maybeRobotBid();
         }
-
-        // PONS est asynchrone : vérifier que rien n'a changé pendant son calcul.
-        if (allPassInProgress) return;
-        if (boardIndex !== boardAtSchedule) return;
-        if (auctionHistory.length !== historyLengthAtSchedule) return;
-        if (isAuctionOver(auctionHistory)) return;
-        if (currentTurnSeat(currentDeal().dealer, auctionHistory) !== turnSeat) return;
-        if (!isCallLegal(auctionHistory, call, turnSeat)) {
-            console.warn(`[Robot ${robotEngineLabel()}] annonce illégale reçue, repli Passe`, call);
-            call = 'PASS';
-            explanation = `${explanation || 'Moteur robot'} · annonce illégale rejetée par PLAY`;
-        }
-
-        applyCall(turnSeat, call, explanation);
-        peerConn.send({ type: 'call', boardIndex, seat: turnSeat, call, explanation });
-    }, 300);
+    },300);
 }
 
 // ===== Écran de jeu =====

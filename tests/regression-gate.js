@@ -699,3 +699,4 @@ console.log('PLAY regression gate PASS');
 // Vérifier le contrat temporel, pas seulement la présence de chaînes statiques.
 require('./host-startup-gate.js');
 require('./reservation-retry-gate.js');
+require('./robot-resilience-gate.js');
