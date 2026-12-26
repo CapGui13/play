@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {encode} from '../creole/v1/feature-encoder.mjs';
 import {createSefResearchAdapter,prepareSefRequest} from '../creole/v1/sef-single-call-adapter.mjs';
 import {selectMaskedBid} from '../creole/v1/sef-masked-bid.mjs';
+const profile=process.env.SEF_RESEARCH_PROFILE||'v37';
 const dir=process.argv[2]||'random-holdout-v37',resultFile=process.argv[3]||'random-holdout-v37-v37.json';
 const ortDir=process.env.CREOLE_ORT_DIR||path.resolve('node_modules/onnxruntime-web/dist');
 const ort=await import(pathToFileURL(path.join(ortDir,'ort.wasm.min.mjs')).href);
@@ -27,9 +28,9 @@ for(const [bi,b] of res.entries()){
    const step=auction.history[i];if(!team.toUpperCase().includes(step.seat))continue;
    const activation=acts.get(i),expected=activation?.base??step.call;
    const input={dealer:board.dealer,seat:step.seat,hand:board.hands[step.seat],vul:board.vul,history:auction.history.slice(0,i),pending,profileBlocked};
-   const prepared=prepareSefRequest(input),check=bi<100||prepared.requiresMask;
+   const prepared=prepareSefRequest({...input,profile}),check=bi<100||prepared.requiresMask||activation?.rule?.startsWith('gc');
    let count=0;
-   const adapter=createSefResearchAdapter({strict:false,supportsMaskedBid:true,askBid:async q=>{
+   const adapter=createSefResearchAdapter({profile,strict:false,supportsMaskedBid:true,askBid:async q=>{
     count++;
     if(!check)return {call:expected};
     assert.deepEqual(Object.keys(q.position).sort(),['dealer','hand','history','system','theirSystem','vul']);
@@ -48,4 +49,4 @@ for(const [bi,b] of res.entries()){
  }
 }
 assert.equal(positions,inferences);await session.release();
-console.log(JSON.stringify({boards:res.length,firstBoardsActuallyInferred:100,positions,projections,conflicts,inferences,maxRequests:1,parity:'exact',remainingPositions:'replay only',network:false}));
+console.log(JSON.stringify({profile,boards:res.length,firstBoardsActuallyInferred:100,positions,projections,conflicts,inferences,maxRequests:1,parity:'exact',remainingPositions:'replay only',network:false}));

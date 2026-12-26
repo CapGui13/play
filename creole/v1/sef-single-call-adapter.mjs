@@ -4,6 +4,7 @@
 import {isAuctionOver,isCallLegal,currentTurnSeat} from './play-rules.mjs';
 import {projectFrenchToGib,acceptProjectedDecision} from './sef-semantic-projection.mjs';
 import {experimentalSefDecision,multiLandyProposal} from './sef-conventions.mjs';
+import {gcMinor55Refined,gcMultiLandyDouble} from './sef-confirmed-v38.mjs';
 import {roudiDecision,nativeStrong3NTRouting,gambling3NTDecision} from './sef-opening-conventions.mjs';
 const seats='NESW';const suitSide=s=>'NS'.includes(s)?'NS':'EW';
 const errors=(code)=>Object.assign(Error(code),{code});const validSeat=s=>typeof s==='string'&&s.length===1&&seats.includes(s);const normalCall=c=>typeof c==='string'&&/^[1-7]N$/.test(c)?c+'T':c;
@@ -23,7 +24,8 @@ function reservedConflict(history,seat,base){
  if(/^1[HS]$/.test(c)&&own(bids[0].seat)&&['2NT','3'+c[1]].includes(base))return 'major-support-reserved';
  return null;
 }
-export function prepareSefRequest({dealer,seat,hand,history,vul,profileBlocked=false,pending=false}={}){
+export function prepareSefRequest({dealer,seat,hand,history,vul,profileBlocked=false,pending=false,profile='v37'}={}){
+ if(!['v37','v45'].includes(profile))throw errors('unknown-research-profile');
  const clean=validate({dealer,seat,hand,history,vul});const q={dealer,seat,hand,history:clean,vul,...flags};
  const projection=profileBlocked?null:projectFrenchToGib({...q,naturalNTChoice:true});
  const virtual=projection?.history||clean;
@@ -32,7 +34,7 @@ export function prepareSefRequest({dealer,seat,hand,history,vul,profileBlocked=f
  // Only these fields go to transport. Internal profile state and actual
  // history remain at the client. Never accept or serialise a whole deal.
  const request={position,...(projection?{allowedCalls:[...projection.allowed]}:{})};
- return {request,requiresMask:!!projection,projection,q,profileBlocked:!!profileBlocked,pending:!!pending};
+ return {request,requiresMask:!!projection,projection,q,profile,profileBlocked:!!profileBlocked,pending:!!pending};
 }
 export function resolveSefResponse(prepared,answer){
  const {q,projection,profileBlocked}=prepared,{history,seat}=q;
@@ -41,7 +43,7 @@ export function resolveSefResponse(prepared,answer){
  let proposal=null,pending=prepared.pending,conflict=null,blocked=profileBlocked;
  if(!blocked){
   const withBase={...q,nativeCall:base};
-  proposal=gambling3NTDecision(withBase)||nativeStrong3NTRouting(withBase)||roudiDecision(withBase)||experimentalSefDecision(withBase);
+  proposal=(prepared.profile==='v45'?(gcMinor55Refined(withBase)||gcMultiLandyDouble(withBase)):null)||gambling3NTDecision(withBase)||nativeStrong3NTRouting(withBase)||roudiDecision(withBase)||experimentalSefDecision(withBase);
   if(!proposal){const landy=multiLandyProposal(withBase);if(landy&&(!landy.judgmentRequired||/^(2[CDHS]|X)$/.test(base)))proposal={call:landy.call,rule:'multi-landy-'+landy.kind,details:{continuation:landy.continuation}};}
   if(!proposal&&projection){proposal=acceptProjectedDecision(projection,base,withBase);if(!proposal)throw errors('invalid-projected-response');}
   if(proposal&&!isCallLegal(history,proposal.call,seat))proposal=null;
@@ -52,7 +54,7 @@ export function resolveSefResponse(prepared,answer){
  if(proposal){if(proposal.details?.continuation&&call!=='PASS')pending=true;if(/^([34567](H|S|C|D|NT)|PASS)$/.test(call)&&!proposal.details?.continuation)pending=false;}
  return {call,base,rule:proposal?.rule??null,coverage:conflict?'reserved-conflict':blocked?'profile-blocked':unresolved?'unresolved-continuation':proposal?'explicit':'native',conflict,profileBlocked:blocked,pending};
 }
-export function createSefResearchAdapter({askBid,supportsMaskedBid=false,strict=true}={}){
+export function createSefResearchAdapter({askBid,supportsMaskedBid=false,strict=true,profile='v37'}={}){
  if(typeof askBid!=='function')throw errors('missing-transport');
- return {async decide(input){const p=prepareSefRequest(input);if(p.requiresMask&&supportsMaskedBid!==true)throw errors('masked-bid-not-supported');const answer=await askBid(p.request);const result=resolveSefResponse(p,answer);if(strict&&['reserved-conflict','profile-blocked','unresolved-continuation'].includes(result.coverage))throw Object.assign(errors('profile-incomplete'),{diagnostic:result});return {...result,requests:1};}};
+ return {async decide(input){const p=prepareSefRequest({...input,profile});if(p.requiresMask&&supportsMaskedBid!==true)throw errors('masked-bid-not-supported');const answer=await askBid(p.request);const result=resolveSefResponse(p,answer);if(strict&&['reserved-conflict','profile-blocked','unresolved-continuation'].includes(result.coverage))throw Object.assign(errors('profile-incomplete'),{diagnostic:result});return {...result,requests:1};}};
 }

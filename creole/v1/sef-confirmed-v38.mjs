@@ -290,3 +290,98 @@ export function gcMinor54Projected(q){
  }
  return null;
 }
+
+// V48: preserve opponent's intervention in the translated auction, and
+// permit a quantitative or natural minor slam try over 3NT with adequate
+// values. The actual 3NT does not disclose a minor fit, so the virtual 2NT
+// is a deliberately conservative approximation of the native inquiry.
+export function gcMinor54ViewRefined(q){
+ const h=inspect(q);if(!h)return null;
+ const {a,b,c,L,p,stop,choose,reg}=h;
+ const comp=/^1NT 3([HS]) (X|[34][CDHS])$/.exec(c);
+ const nt=/^1NT 3([HS]) 3NT$/.exec(c);
+ let short,proxy,allowed,sequence,i;
+ if(comp&&b[0].seat===q.seat&&same(b[0].seat,b[1].seat)&&!same(b[2].seat,q.seat)&&p>=15&&p<=17&&reg){
+  short=comp[1];const m=choose(['C','D']),other=short==='H'?'S':'H';
+  proxy=L(m)>=4?'3'+m:'2NT';
+  allowed=['PASS','X',...(stop(short)?['3NT']:[]),...(L(other)===5?['4'+other]:[])];
+  for(const s of ['C','D'])if(L(s)>=4)allowed.push('4'+s,'5'+s);
+  if(!allowed.some(call=>/^5[CD]$/.test(call)))for(const s of ['C','D'])if(L(s)>=3)allowed.push('5'+s);
+  sequence=['2S','PASS',proxy,'PASS','3'+short,comp[2]];
+ }else if(nt&&h.own&&b[1].seat===q.seat&&p>=11&&Math.min(L('C'),L('D'))===4&&Math.max(L('C'),L('D'))===5&&L(nt[1])===1&&L(nt[1]==='H'?'S':'H')===3){
+  short=nt[1];proxy='2NT';
+  // A strong hand may propose a genuine five-card minor as a slam try
+  // or make a quantitative invitation. No fit is invented by the mapper.
+  allowed=['PASS',...(p>=13?['4NT']:[]),...['C','D'].filter(s=>L(s)===5&&h.pts(s)>=4).map(s=>'4'+s)];
+  sequence=['2S','PASS',proxy,'PASS','3'+short,'PASS','3NT','PASS'];
+ }else return gcMinor54View(q);
+ i=a.findIndex(x=>x.seat===b[1].seat&&x.call===b[1].call);
+ const virtual=a.slice(0,i).map(x=>({...x}));for(const call of sequence)virtual.push({seat:currentTurnSeat(q.dealer,virtual),call});
+ if(!inspect({...q,history:virtual}))return null;
+ allowed=[...new Set(allowed)].filter(call=>isCallLegal(virtual,call,q.seat)&&isCallLegal(a,call,q.seat));
+ if(!allowed.length)return null;
+ return {kind:comp?'gc54-competitive-shortness':'gc54-nt-slam-choice',history:virtual,allowed};
+}
+export function gcMinor54ProjectedRefined(q){
+ const h=inspect(q);if(!h)return null;
+ if(/^1NT 3[HS] 3NT$/.test(h.c)&&h.p>=11&&gcMinor54ViewRefined(q))return null; // let projected model choose
+ return gcMinor54Projected(q);
+}
+
+// V49: try a genuine slam-fit dialogue when the opener has a strong
+// four-/five-card minor. Known public controls only, no hidden information.
+// This is a conservative valuation trial, not a new ratified convention.
+export function gcMinor54SlamView(q){
+ const h=inspect(q);if(!h)return null;
+ const {a,b,c,L,p,choose,reg}=h;
+ const direct=/^1NT 3([HS])$/.exec(c);
+ if(direct&&h.own&&b[0].seat===q.seat&&p>=15&&p<=17&&reg){
+  const m=choose(['C','D']),strongFit=L(m)>=4&&((p>=16&&h.pts(m)>=4)||L(m)>=5)&&['S','H','C','D'].filter(s=>s!==m&&/[AK]/.test(q.hand.split('.')[S.indexOf(s)])).length>=2;
+  const v=gcMinor54ViewRefined(q);
+  if(strongFit&&v?.allowed.includes('4'+m))return {...v,kind:'gc54-strong-slam-fit',allowed:['4'+m]};
+  return v;
+ }
+ const fit=/^1NT 3([HS]) 4([CD])(?: (.*))?$/.exec(c);
+ if(!fit||!h.own)return gcMinor54ViewRefined(q);
+ const short=fit[1],trump=fit[2],rest=(fit[3]||'').split(' ').filter(Boolean);
+ if(rest.some(x=>x==='4NT')||rest.some(x=>!['4H','4S','5C','5D'].includes(x)))return null;
+ if(rest.some(x=>x==='5'+trump||x==='6'+trump))return null;
+ const sides=[...S].filter(s=>s!==trump),card=s=>q.hand.split('.')[S.indexOf(s)],control=s=>L(s)<=1||/[AK]/.test(card(s)),known=new Set(rest.map(c=>c.at(-1)));
+ // Shortness was announced by responder, so that partner's control is public.
+ known.add(short);
+ const own=countKeycards(q.hand,trump),all=sides.every(s=>known.has(s)||control(s));
+ const safeBW=own.keycards>=3&&own.queen&&sides.every(s=>L(s)>0)&&all&&p>=12;
+ const allowed=['5'+trump];
+ const next=['4H','4S','5C','5D'].find(call=>call.at(-1)!==trump&&!known.has(call.at(-1))&&control(call.at(-1))&&isCallLegal(a,call,q.seat)&&isCallLegal(a,'5'+trump,q.seat)&&(call[0]==='4'||'CDHS'.indexOf(call.at(-1))<'CDHS'.indexOf(trump)));
+ if(next)allowed.push(next);
+ if(safeBW&&isCallLegal(a,'4NT',q.seat))allowed.push('4NT');
+ // No forced 6m without keycard information; if all controls and enough
+ // personal keys, native 6m is an admissible choice.
+ if(all&&own.keycards>=3&&p>=14)allowed.push('6'+trump);
+ const i=a.findIndex(x=>x.seat===b[1].seat&&x.call===b[1].call),virtual=a.slice(0,i).map(x=>({...x}));
+ for(const call of ['2S','PASS','3'+trump,'PASS','3'+short,'PASS'])virtual.push({seat:currentTurnSeat(q.dealer,virtual),call});
+ for(const x of a.slice(i+2))virtual.push({...x});
+ if(!inspect({...q,history:virtual}))return null;
+ const mask=[...new Set(allowed)].filter(call=>isCallLegal(virtual,call,q.seat)&&isCallLegal(a,call,q.seat));
+ return mask.length?{kind:'gc54-minor-slam-controls',history:virtual,allowed:mask}:null;
+}
+export function gcMinor54SlamProjected(q){
+ const h=inspect(q);if(!h||!h.own)return gcMinor54ProjectedRefined(q);
+ const {c,L,r}=h;
+ const fit=/^1NT 3[HS] 4([CD])(?: (.*))?$/.exec(c);
+ if(!fit)return gcMinor54ProjectedRefined(q);
+ const trump=fit[1],rest=(fit[2]||'').split(' ').filter(Boolean),ki=rest.indexOf('4NT');
+ if(rest.length&&new RegExp('^[56]'+trump+'$').test(rest.at(-1))&&(ki<0||rest.length>ki+2))return r('PASS','gc54-slam-fit-end',true);
+ if(ki>=0){
+  if(rest.length===ki+1){const own=countKeycards(q.hand,trump),ans=encodeRKCB3041(own.keycards,own.queen);return ans?r(ans,'gc54-slam-keycard-answer'):null;}
+  if(rest.length===ki+2){
+   const info=interpretRKCB3041(q.hand,trump,rest.at(-1));
+   if(!info)return null;
+   if(Math.min(...info.possibleCombined)>=4&&info.queenKnown)return r('6'+trump,'gc54-slam-keycard-contract',true);
+   if(rest.at(-1)==='5'+trump)return r('PASS','gc54-slam-keycard-stop',true);
+   return isCallLegal(h.a,'5'+trump,q.seat)?r('5'+trump,'gc54-slam-keycard-stop',true):null;
+  }
+ }
+ if(gcMinor54SlamView(q))return null;
+ return gcMinor54ProjectedRefined(q);
+}

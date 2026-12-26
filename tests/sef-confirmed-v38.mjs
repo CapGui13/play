@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {gcMinor54,gcMinor55,gcDelayedHeartFit,gcMultiLandyDouble,gcMinor54Refined,gcMinor55Refined,gcDirectHeartBlackwood,gcHeartForcingContinuation,gcMinor54View,gcMinor54Projected} from '../creole/v1/sef-confirmed-v38.mjs';
+import {gcMinor54,gcMinor55,gcDelayedHeartFit,gcMultiLandyDouble,gcMinor54Refined,gcMinor55Refined,gcDirectHeartBlackwood,gcHeartForcingContinuation,gcMinor54View,gcMinor54Projected,gcMinor54ViewRefined,gcMinor54ProjectedRefined,gcMinor54SlamView,gcMinor54SlamProjected} from '../creole/v1/sef-confirmed-v38.mjs';
 import {currentTurnSeat} from '../creole/v1/play-rules.mjs';
 let n=0;
 for(const dealer of 'NESW'){
@@ -45,6 +45,21 @@ for(const dealer of 'NESW'){
  assert.deepEqual(w.allowed,['4NT','5D','6D']);n++;
  assert.equal(gcMinor54View(q(['1NT','PASS','3S','X'],'AJ854.A83.Q5.A73','PASS')),null);n++;
  t(gcMinor54Projected,['1NT','PASS','3S','PASS','3NT','PASS'],'9.T52.AKT93.K862','4H','PASS');
+ const cv=gcMinor54ViewRefined(q(['1NT','PASS','3H','4H'],'AQ2.K3.AKJ5.T874','4S'));
+ assert.deepEqual(cv.history.map(x=>x.call),['1NT','PASS','2S','PASS','3D','PASS','3H','4H']);n++;
+ assert.ok(cv.allowed.includes('X')&&!cv.allowed.includes('4S'));n++;
+ const dx=gcMinor54ViewRefined(q(['1NT','PASS','3S','X'],'AQ4.KJ72.AJ85.J6','4H'));
+ assert.equal(dx.history.at(-1).call,'X');n++;
+ const nv=gcMinor54ViewRefined(q(['1NT','PASS','3S','PASS','3NT','PASS'],'A.T52.AKJ93.Q862','PASS'));
+ assert.deepEqual(nv.history.map(x=>x.call),['1NT','PASS','2S','PASS','2NT','PASS','3S','PASS','3NT','PASS']);n++;
+ assert.ok(nv.allowed.includes('4NT')&&nv.allowed.includes('4D'));n++;
+ const sv=gcMinor54SlamView(q(['1NT','PASS','3H','PASS'],'A74.Q5.AQ2.AJ965','3NT'));
+ assert.deepEqual(sv.allowed,['4C']);n++;
+ const ctl=gcMinor54SlamView(q(['1NT','PASS','3H','PASS','4D','PASS'],'AT2.A.QT754.QJ63','5D'));
+ assert.ok(ctl.allowed.includes('4S')&&ctl.allowed.includes('5D'));n++;
+ t(gcMinor54SlamProjected,['1NT','PASS','3H','PASS','4D','PASS','4NT','PASS'],'K743.83.AKJ8.A97','5H','5C');
+ t(gcMinor54SlamProjected,['1NT','PASS','3H','PASS','4D','PASS','5D','PASS'],'K743.83.AKJ8.A97','6D','PASS');
+
 
 
  t(gcMultiLandyDouble,['1NT'],'652.A987.9.AK754','PASS',undefined);
