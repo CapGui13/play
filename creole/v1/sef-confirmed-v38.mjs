@@ -842,3 +842,35 @@ export function gcMinor54NativeJudgment(q){
  }
  return gcQuantitativeMinorJudgment(q);
 }
+
+// GIB direct 3D/H/S can show 4441 shortness. It does NOT mean GC's
+// 5-5 minors or 5-4-3-1 short major. A true 4441 game-going hand has
+// at least one four-card major, so start ordinary Stayman, not Texas
+// or the wrong minor-shape convention. Never alter other native decisions.
+export function gc4441Stayman(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,c,L,p,r}=h,base=q.nativeCall;
+ if(c!=='1NT'||b[0].seat===q.seat||p<10||!/^3[DHS]$/.test(base||''))return null;
+ const short=base.at(-1);
+ if(L(short)!==1||[...S].some(s=>s!==short&&L(s)!==4))return null;
+ return r('2C','gc4441-natural-stayman');
+}
+
+// Coverage only: after an ordinary Stayman answer, natural 3NT and a
+// four-card major game fit are explicit target contracts. GC has agreed
+// that native judgment can prefer 3NT even with a fit. Do not force any
+// game, infer a slam meaning, classify an interference or an artificial
+// splinter. Only called for already pending convention paths.
+export function gcNaturalStaymanGame(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,c,L,p,r}=h,base=q.nativeCall,opener=b[0]?.seat===q.seat;
+ const ans=/^1NT 2C 2([DHS])$/.exec(c);
+ if(ans&&!opener&&p>=10){
+  if(base==='3NT')return r(base,'gc-natural-stayman-game-nt',true);
+  if(ans[1]!=='D'&&base==='4'+ans[1]&&L(ans[1])>=4)return r(base,'gc-natural-stayman-game-fit',true);
+ }
+ const terminal=/^1NT 2C 2([DHS]) (3NT|4[HS])$/.exec(c);
+ if(terminal&&opener&&base==='PASS'&&(terminal[2]==='3NT'||(terminal[1]!=='D'&&terminal[2]==='4'+terminal[1]&&L(terminal[1])>=4)))
+  return r('PASS','gc-natural-stayman-game-pass',true);
+ return null;
+}
