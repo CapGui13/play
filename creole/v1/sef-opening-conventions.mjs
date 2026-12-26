@@ -290,3 +290,52 @@ export function nativeStrong3NTRouting(q){
  if(seq==='2C 2D'&&q.nativeCall==='2NT')return choice(q,'3NT','native-strong-3nt-rebid');
  return null;
 }
+
+// GC confirmed 3NT Gambling and 2D natural weak.
+// Conservative subset of the SEF gambling opening: a seven+ minor headed
+// by AKQJ, at most 2 outside HCP (no side A/K). No forcing marginal shape,
+// no hidden cards, no claim of a fully closed competitive/slam tree.
+export function gamblingMinor(hand){
+ const p=parse(hand);if(!p)return null;
+ for(const m of ['C','D']){
+  const cards=p.h[m];if(cards.length<7||!['A','K','Q','J'].every(r=>cards.includes(r)))continue;
+  const outside=[...suits].filter(s=>s!==m).map(s=>p.h[s]).join('');
+  const points=[...outside].reduce((n,r)=>n+({A:4,K:3,Q:2,J:1}[r]||0),0);
+  if(points<=2&&!/[AK]/.test(outside))return m;
+ }
+ return null;
+}
+export function gambling3NTDecision(q){
+ const p=parse(q?.hand),seq=sequence(q);if(!p||seq===null)return null;
+ const minor=gamblingMinor(q.hand),L=s=>p.h[s].length;
+ const act=(call,sub,next=true)=>choice(q,call,'gambling-'+sub,next?{continuation:'gambling'}:{});
+ if(!seq&&minor)return act('3NT','open');
+ if(seq==='3NT'){
+  // Infer *possible* opener minors from public promise and own cards only.
+  const possible=['C','D'].filter(s=>L(s)<=6&&!/[AKQJ]/.test(p.h[s]));
+  if(!possible.length)return null;
+  const stopper=s=>p.h[s].includes('A')||(L(s)>=2&&p.h[s].includes('K'))||(L(s)>=3&&p.h[s].includes('Q'));
+  const quick=s=>Number(p.h[s].includes('A'))+Number(p.h[s].includes('A')&&p.h[s].includes('K'));
+  const side=m=>[...suits].filter(s=>s!==m);
+  const twoWinners=possible.every(m=>side(m).reduce((n,s)=>n+quick(s),0)>=2);
+  if(possible.every(m=>L(m)>0&&side(m).every(stopper))&&twoWinners)return act('PASS','safe-notrump',false);
+  // A self-sufficient seven-card major is a natural game sign-off.
+  for(const maj of ['H','S'])if(L(maj)>=7&&/[AK]/.test(p.h[maj])&&['A','K','Q','J'].filter(r=>p.h[maj].includes(r)).length>=3)return act('4'+maj,'natural-major-game',false);
+  // Game in the unknown minor with four immediate outside winners and
+  // an entry to either candidate. Stronger shape/slam asks remain open.
+  if(possible.every(m=>L(m)>0&&side(m).reduce((n,s)=>n+quick(s),0)>=4))return act('5C','minor-game-pass-correct');
+  if(p.points<=13)return act('4C','minor-partial-pass-correct');
+  return null; // rare stronger hands: no fake conventional answer
+ }
+ if(seq==='3NT 4C'&&minor)return act(minor==='C'?'PASS':'4D','minor-four-correct',false);
+ if(seq==='3NT 5C'&&minor)return act(minor==='C'?'PASS':'5D','minor-five-correct',false);
+ if(/^3NT (4C 4D|5C 5D)$/.test(seq))return act('PASS','responder-corrected-stop',false);
+ if(/^3NT 4[HS]$/.test(seq)&&minor)return act('PASS','natural-game-stop',false);
+ if(seq==='3NT 4D'&&minor){
+  const shortages=[...suits].filter(s=>s!==minor&&L(s)<=1);
+  if(!shortages.length)return act('4NT','no-shortness');
+  if(shortages.length===1)return act('HS'.includes(shortages[0])?'4'+shortages[0]:'5C','shortness-response');
+  return null; // multiple shortnesses and slam exploration still require agreement
+ }
+ return null;
+}

@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {encode,legalCalls} from '../creole/v1/feature-encoder.mjs';
 import {experimentalSefDecision,multiLandyProposal} from '../creole/v1/sef-conventions.mjs';
-import {roudiDecision,strongOpeningDecision,strongNTDecision,strongGameForceNaturalDecision,strongSelectiveDecision,nativeStrong3NTRouting} from '../creole/v1/sef-opening-conventions.mjs';
+import {roudiDecision,strongOpeningDecision,strongNTDecision,strongGameForceNaturalDecision,strongSelectiveDecision,nativeStrong3NTRouting,gambling3NTDecision} from '../creole/v1/sef-opening-conventions.mjs';
 import {strongModelView} from '../creole/v1/sef-strong-model-view.mjs';
 import {projectFrenchToGib,acceptProjectedDecision} from '../creole/v1/sef-semantic-projection.mjs';
 import {isCallLegal,isAuctionOver,currentTurnSeat,determineContract} from '../creole/v1/play-rules.mjs';
@@ -15,7 +15,7 @@ const root=fileURLToPath(new URL('../creole/v1/',import.meta.url));
 const ortDir=process.env.CREOLE_ORT_DIR||path.join(root,'node_modules/onnxruntime-web/dist');
 const modelPath=process.env.CREOLE_MODEL||path.join(root,'creole-bids-half-storage.onnx');
 const input=process.argv[2]||'top16',outfile=process.argv[3]||'full-auction-bench.json';
-const guardReserved=process.env.SEF_RAW_FALLBACK!=='1',extendedOpenings=process.env.SEF_EXTENDED==='1',extendedStrongNT=process.env.SEF_STRONG_NT==='1',extendedStrongGF=process.env.SEF_STRONG_GF==='1',openingJudgment=process.env.SEF_OPENING_JUDGMENT==='1',extendedStrongModel=process.env.SEF_STRONG_MODEL==='1',weakPreemptJudgment=process.env.SEF_WEAK_PREEMPT==='1',extendedStrongSelective=process.env.SEF_STRONG_SELECTIVE==='1',nativeStrong=process.env.SEF_NATIVE_STRONG==='1',userAgreementV13=process.env.SEF_USER_AGREEMENTS==='1',nativeStrong3NTRoute=process.env.SEF_NATIVE_3NT_ROUTE==='1';
+const guardReserved=process.env.SEF_RAW_FALLBACK!=='1',extendedOpenings=process.env.SEF_EXTENDED==='1',extendedStrongNT=process.env.SEF_STRONG_NT==='1',extendedStrongGF=process.env.SEF_STRONG_GF==='1',openingJudgment=process.env.SEF_OPENING_JUDGMENT==='1',extendedStrongModel=process.env.SEF_STRONG_MODEL==='1',weakPreemptJudgment=process.env.SEF_WEAK_PREEMPT==='1',extendedStrongSelective=process.env.SEF_STRONG_SELECTIVE==='1',nativeStrong=process.env.SEF_NATIVE_STRONG==='1',userAgreementV13=process.env.SEF_USER_AGREEMENTS==='1',nativeStrong3NTRoute=process.env.SEF_NATIVE_3NT_ROUTE==='1',completionStops=process.env.SEF_COMPLETION_STOPS==='1',limitCalibration=process.env.SEF_LIMIT_CALIBRATION==='1',gambling=process.env.SEF_GAMBLING==='1';
 const ort=await import(pathToFileURL(path.join(ortDir,'ort.wasm.min.mjs')).href);
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const model=fs.readFileSync(modelPath),wasm=fs.readFileSync(path.join(ortDir,'ort-wasm-simd-threaded.wasm'));
@@ -64,6 +64,7 @@ async function native(b,history,seat,allowed=null){
 function reservedCallConflict(history,seat,base,hand){
  const bids=history.filter(x=>x.call!=='PASS');
  const c=bids.map(x=>x.call).join(' '),own=x=>'NS'.includes(x)=== 'NS'.includes(seat);
+ if(gambling&&!bids.length&&base==='3NT')return 'opening-3NT-reserved';
  if(!nativeStrong&&!bids.length&&base==='2D')return 'opening-2D';
  if(extendedOpenings&&!nativeStrong&&!bids.length&&base==='2C')return 'opening-2C-uncertain';
  if(extendedOpenings&&/^1[CD] 1[HS] 1NT$/.test(c)&&own(bids[0].seat)&&['2C','2D'].includes(base))return 'roudi-ambiguous-native-relay';
@@ -79,8 +80,8 @@ async function auction(b,table,candidateSide){
   const base=await native(b,history,seat);
   let call=base,rule=null;
   if(side===candidateSide&&!profileBlocked){
-   const q={dealer:b.dealer,seat,history,hand:b.hands[seat],nativeCall:base,vul:b.vul,openingJudgment,weakPreemptJudgment,userAgreementV13};
-   const direct=(nativeStrong&&nativeStrong3NTRoute?nativeStrong3NTRouting(q):null)||(!nativeStrong&&extendedStrongSelective?strongSelectiveDecision(q):null)||(!nativeStrong&&extendedStrongNT?strongNTDecision(q):null)||(!nativeStrong&&extendedStrongGF?strongGameForceNaturalDecision(q):null)||(extendedOpenings?((!nativeStrong?strongOpeningDecision(q,{twoAcesScheme:'color-rank'}):null)||roudiDecision(q)):null)||experimentalSefDecision(q);
+   const q={dealer:b.dealer,seat,history,hand:b.hands[seat],nativeCall:base,vul:b.vul,openingJudgment,weakPreemptJudgment,userAgreementV13,completionStops,limitCalibration};
+   const direct=(gambling?gambling3NTDecision(q):null)||(nativeStrong&&nativeStrong3NTRoute?nativeStrong3NTRouting(q):null)||(!nativeStrong&&extendedStrongSelective?strongSelectiveDecision(q):null)||(!nativeStrong&&extendedStrongNT?strongNTDecision(q):null)||(!nativeStrong&&extendedStrongGF?strongGameForceNaturalDecision(q):null)||(extendedOpenings?((!nativeStrong?strongOpeningDecision(q,{twoAcesScheme:'color-rank'}):null)||roudiDecision(q)):null)||experimentalSefDecision(q);
    const landy=direct?null:multiLandyProposal(q);
    // Multi-Landy initial intervention needs judgment: preserve a native pass;
    // only reinterpret an active conventional intervention at this palier.
@@ -117,5 +118,5 @@ for(let i=0;i<boards.length;i++){
 }
 await session.release();
 const family={};for(const b of results){const x=family[b.family]??={boards:0,imp:0,changed:0,uncovered:0,reserved:0};x.boards++;x.imp+=b.imp;x.changed+=Number(b.ns.overrides.length||b.ew.overrides.length)>0?1:0;x.uncovered+=Number(!!(b.ns.uncovered.length||b.ew.uncovered.length));x.reserved+=Number(!!(b.ns.reservedConflicts.length||b.ew.reservedConflicts.length));}
-const summary={boards:results.length,guardReserved,extendedOpenings,extendedStrongNT,extendedStrongGF,openingJudgment,extendedStrongModel,weakPreemptJudgment,extendedStrongSelective,nativeStrong,userAgreementV13,nativeStrong3NTRoute,family,inferences:inference,imp:results.reduce((a,x)=>a+x.imp,0),wins:results.filter(x=>x.imp>0).length,losses:results.filter(x=>x.imp<0).length,ties:results.filter(x=>!x.imp).length,changedBoards:results.filter(x=>x.ns.overrides.length||x.ew.overrides.length).length,uncoveredBoards:results.filter(x=>x.ns.uncovered.length||x.ew.uncovered.length).length,reservedConflictsBoards:results.filter(x=>x.ns.reservedConflicts.length||x.ew.reservedConflicts.length).length};
+const summary={boards:results.length,guardReserved,extendedOpenings,extendedStrongNT,extendedStrongGF,openingJudgment,extendedStrongModel,weakPreemptJudgment,extendedStrongSelective,nativeStrong,userAgreementV13,nativeStrong3NTRoute,completionStops,limitCalibration,gambling,family,inferences:inference,imp:results.reduce((a,x)=>a+x.imp,0),wins:results.filter(x=>x.imp>0).length,losses:results.filter(x=>x.imp<0).length,ties:results.filter(x=>!x.imp).length,changedBoards:results.filter(x=>x.ns.overrides.length||x.ew.overrides.length).length,uncoveredBoards:results.filter(x=>x.ns.uncovered.length||x.ew.uncovered.length).length,reservedConflictsBoards:results.filter(x=>x.ns.reservedConflicts.length||x.ew.reservedConflicts.length).length};
 fs.writeFileSync(outfile,JSON.stringify({summary,results},null,2));console.log(JSON.stringify(summary));

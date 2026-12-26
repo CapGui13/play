@@ -164,7 +164,7 @@ export function interpretRKCB3041(hand,trump,call){
  if(!possible.length)return null;
  return {trump,possibleCombined:possible,queenKnown:own.queen||reply.queen===true,own,reply};
 }
-export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,openingJudgment,userAgreementV13}={}){
+export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,openingJudgment,userAgreementV13,completionStops,limitCalibration,vul}={}){
  const h=readHand(hand),a=cleanAuction(dealer,seat,history);if(!h||!a)return null;
  const c=a.calls.join(' '),p=h.points,L=s=>h.cards[s].length;
  const qualityMinor=['C','D'].find(m=>L(m)>=5&&(/[AK]/.test(h.cards[m])||(/Q/.test(h.cards[m])&&/J/.test(h.cards[m]))));
@@ -173,6 +173,27 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,ope
  const ntInvite=L('H')<4&&L('S')<4&&!(L('C')>=5&&L('D')>=5)&&((p>=8&&p<=9&&Math.max(L('C'),L('D'))<=5)||upgradedMinorInvite);
  const passedBeforeOpening=a.history.slice(0,a.history.findIndex(x=>x.call!=='PASS')).some(x=>x.seat===seat);
  const result=(call,rule,details={})=>isCallLegal(a.history,call,seat)?{call,rule,details}:null;
+
+ // Finish only unambiguous French game sign-offs. Do not leave a raw
+ // native continuation after a Double Stayman response that means
+ // something else in GIB, and do not reopen weak delayed-fit games.
+ if(completionStops){
+  const ds=/^1NT 3C 3([HS]) (3NT|4[HS])$/.exec(c);
+  if(ds&&p>=15&&p<=17&&L(ds[1])===5&&(ds[2]==='3NT'||ds[2]==='4'+ds[1]))
+   return result('PASS','double-stayman-opener-stop',{terminal:true});
+  const crossed=/^1NT 3C 3D 3([HS]) (3NT|4[HS])$/.exec(c);
+  if(crossed&&p>=10&&p<=12&&L(crossed[1]==='H'?'S':'H')===4&&(crossed[2]==='3NT'||crossed[2]==='4'+(crossed[1]==='H'?'S':'H')))
+   return result('PASS','double-stayman-responder-stop',{terminal:true});
+  const delayedGame=/^1([HS]) ([12])([CDHS]) ([12][CDHS]|[123]NT) 4([HS])$/.exec(c);
+  if(delayedGame&&delayedGame[1]===delayedGame[5]&&delayedGame[1]!==delayedGame[3]&&a.bids[0]?.seat===seat){
+   const m=delayedGame[1],f=fitEvaluation(hand,m,3);
+   // Normal 1NT rebid after 1/1 is 12–14 regular; a 4M delayed
+   // fit indicates a game hand, not a continuation forcing to slam.
+   const minRegular=delayedGame[2]==='1'&&delayedGame[4]==='1NT'&&p>=12&&p<=14&&['4333','4432','5332'].includes(h.shape);
+   const clearMinimum=f&&f.hld<=15&&p<=14&&L(m)===5&&[...SUITS].every(s=>L(s)>0);
+   if(minRegular||clearMinimum)return result('PASS','major-delayed-game-stop',{terminal:true,trump:m});
+  }
+ }
  const trump=agreedTrumpRKCB(a.calls);
  if(trump){
   const k=countKeycards(hand,trump),call=encodeRKCB3041(k.keycards,k.queen);
@@ -275,6 +296,15 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,ope
  const limit=/^1([HS]) (2NT|3[HS])$/.exec(c);
  if(limit&&(limit[2]==='2NT'||limit[2]==='3'+limit[1])&&L(limit[1])>=5){
   const m=limit[1],f=fitEvaluation(hand,m,limit[2]==='2NT'?3:4);
+  // Preregistered 15-HLD calibration: 300 boundary deals, independent
+  // 300 boundary holdout; objective duplicate IMP of 4M vs 3M. Only use
+  // public fit count, own nominal HLD and actual vulnerability. Restrict
+  // to the opening distribution studied; don't overrule other judgments.
+  if(limitCalibration&&f?.hld===15&&p>=11&&p<=19&&['H','S'].filter(t=>L(t)>=5).length===1&&!(p>=15&&p<=17&&['4333','4432','5332'].includes(h.shape))&&['None','NS','EW','All','Both'].includes(vul)){
+   const ownVul=vul==='All'||vul==='Both'||vul===('NS'.includes(seat)?'NS':'EW'),fit=limit[2]==='2NT'?3:4;
+   if(fit===3&&ownVul)return result('4'+m,'major-limit-borderline-calibrated-game',{...f,ownVul,fit});
+   return result(fit===3?'3'+m:'PASS','major-limit-borderline-calibrated-stop',{...f,ownVul,fit});
+  }
   if(f&&f.hld<=14)return result(limit[2]==='2NT'?'3'+m:'PASS','major-limit-decline',f);
   if(f&&f.hld>=16&&f.hld<=19)return result('4'+m,'major-limit-accept',f);
   if(f&&limit[2]==='2NT'&&f.hld>=20){
@@ -300,11 +330,15 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,ope
  if(minRect&&majorSupportClass(hand,minRect[1])?.kind==='limit-three')return result('PASS','major-limit-stop');
  // Delayed fit follows the prior natural change by this responder. Exact
  // uncontested prefix only; do not turn an opener's natural rebid into a fit.
- const delayed=/^1([HS]) ([12])([CDHS]) ([12][CDHS]|[123]NT)$/.exec(c);
+ const delayed=(completionStops?/^1([HS]) ([12])([CDHS]) ([123][CDHS]|[123]NT)$/:/^1([HS]) ([12])([CDHS]) ([12][CDHS]|[123]NT)$/).exec(c);
  if(delayed&&!passedBeforeOpening&&delayed[3]!==delayed[1]&&a.bids[1].seat===seat){
   const m=delayed[1],f=majorSupportClass(hand,m);
   const genuine=L(delayed[3])>=4,catchall=delayed[2]==='2'&&delayed[3]==='C'&&L('C')>=2&&[...SUITS].every(x=>x===m||L(x)<4);
   if(f?.kind==='forcing-game'&&(genuine||catchall)){
+   // At the three level a real second suit fitted by opener is a
+   // competing fit, not a forced return to the opening major. Catchall
+   // clubs are not a competing fit. Preserve uncertainty in double fits.
+   if(completionStops&&delayed[4][0]==='3'&&delayed[4].at(-1)===delayed[3]&&!catchall&&nativeCall!=='3'+m&&nativeCall!=='4'+m)return null;
    let level=f.delayedLevel;
    // 1M-1X-2NT is the documented 18–19 jump. With this additional
    // information, 14+ HLD can justify exploring slam; on a 13-HLD border,
