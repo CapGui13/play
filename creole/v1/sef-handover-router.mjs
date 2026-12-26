@@ -4,7 +4,7 @@ import {validateResearchBid,supportsMaskCapability,CREOLE_MODEL_VERSION} from '.
 import {isCallLegal,currentTurnSeat} from './play-rules.mjs';
 const fail=code=>Object.assign(Error(code),{code});
 export function createSefHandoverRouter({profile='v45',remote,local}={}){
- if(!['v45','v60','v64','v66','v69','v70','v71','v73','v74','v75'].includes(profile)||typeof remote?.bid!=='function'||typeof local?.bid!=='function')throw fail('invalid-router');
+ if(!['v45','v60','v64','v66','v69','v70','v71','v73','v74','v75','v76','v80','v81','v82'].includes(profile)||typeof remote?.bid!=='function'||typeof local?.bid!=='function')throw fail('invalid-router');
  const ready={remote:false,local:false};let board=null,generation=0,lastTurn=-1,turns=new Map();
  function setReady(kind,capability){if(!Object.hasOwn(ready,kind))throw fail('unknown-transport');ready[kind]=supportsMaskCapability(capability);return ready[kind];}
  function beginBoard(id){if(typeof id!=='string'||!id||id.length>100)throw fail('invalid-board');if(board===id)return;generation++;board=id;lastTurn=-1;turns=new Map();}
