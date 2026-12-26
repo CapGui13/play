@@ -33,14 +33,18 @@ export function roudiDecision(q){
    // 3 replies, irrespective of the opening minor, on a legitimate 12–14H rebid.
    if(p.points<12||p.points>14)return null;
    if(L(m)===2)return choice(q,'2D','roudi-no-fit',{continuation:'roudi'});
-   if(L(m)===3)return choice(q,p.points===14?'2S':'2H','roudi-three-fit',{continuation:'roudi'});
+   if(L(m)===3){
+    const beautiful13=q.roudiRefinement&&p.points===13&&[...p.h[m]].filter(r=>'AKQJ'.includes(r)).length>=2;
+    return choice(q,p.points===14||beautiful13?'2S':'2H','roudi-three-fit',{continuation:'roudi'});
+   }
   }else{
    if(weakClubs)return choice(q,'3C','roudi-weak-club-stop');
    if(L(m)<5)return null;
    const reply=r[3],fit=fitEvaluation(q.hand,m,reply==='2D'?2:3);
    if(reply==='2D'){
-    if(L(m)===6&&p.hl<=12)return choice(q,'3'+m,'roudi-six-invite',{continuation:'roudi-invite'});
-    if(L(m)===5&&p.hl>=11&&p.hl<=12&&L(other)===4)return choice(q,'2'+other,'roudi-other-major-invite',{continuation:'roudi-invite'});
+    if(L(m)===6&&p.hl<=12)return choice(q,(q.roudiRefinement?'2':'3')+m,'roudi-six-invite',{continuation:'roudi-invite'});
+    if(L(m)===5&&p.hl>=11&&p.hl<=12&&L(other)===4&&(!q.roudiRefinement||m==='S'))return choice(q,'2'+other,'roudi-other-major-invite',{continuation:'roudi-invite'});
+    if(q.roudiRefinement&&L(m)===5&&p.hl>=13&&p.hl<=15&&L(other)===4)return choice(q,(m==='H'?'2S':'3H'),'roudi-other-major-game-force',{continuation:'roudi-game'});
     if(L(m)===5&&p.hl>=11&&p.hl<=12&&regular)return choice(q,'2NT','roudi-nt-invite',{continuation:'roudi-invite'});
     if(L(m)===5&&p.hl>=13&&p.hl<=15&&regular)return choice(q,'3NT','roudi-nt-game');
     if(L(m)>=6&&fit&&fit.hld>=13&&fit.hld<=15)return choice(q,'4'+m,'roudi-six-game');
@@ -56,12 +60,24 @@ export function roudiDecision(q){
  if(/^1[CD] 1[HS] 1NT 2C 2D 2NT$/.test(seq)){
   if(p.points===12)return choice(q,'PASS','roudi-nt-decline');
   if(p.points===14)return choice(q,'3NT','roudi-nt-accept');
+  if(q.roudiRefinement&&p.points===13)return choice(q,p.hl>=14?'3NT':'PASS','roudi-nt-13-judgment');
  }
- const six=/^1[CD] 1([HS]) 1NT 2C 2D 3([HS])$/.exec(seq);
+ const six=(q.roudiRefinement?/^1[CD] 1([HS]) 1NT 2C 2D 2([HS])$/:/^1[CD] 1([HS]) 1NT 2C 2D 3([HS])$/).exec(seq);
  if(six&&six[1]===six[2]&&L(six[1])===2){
   if(p.points===12)return choice(q,'PASS','roudi-six-decline');
   if(p.points===14)return choice(q,'4'+six[1],'roudi-six-accept');
+  if(q.roudiRefinement&&p.points===13){const f=fitEvaluation(q.hand,six[1],6);return choice(q,f?.hld>=15?'4'+six[1]:'PASS','roudi-six-13-judgment');}
  }
+ if(q.roudiRefinement&&/^1[CD] 1S 1NT 2C 2D 2H$/.test(seq)&&p.points>=12&&p.points<=14){
+  // At the two level this is an invitation. Four hearts are possible
+  // with some 1NT-rebid treatments; if actual fit, evaluate it explicitly.
+  if(L('H')>=4)return choice(q,p.points===14?'4H':'PASS','roudi-other-major-invite-choice');
+  return choice(q,p.points===14?'3NT':'2NT','roudi-other-major-invite-nt');
+ }
+ if(q.roudiRefinement&&/^1[CD] 1H 1NT 2C 2D 2S$/.test(seq)&&p.points>=12&&p.points<=14)return choice(q,'3NT','roudi-fm-other-major-nt');
+ if(q.roudiRefinement&&/^1[CD] 1S 1NT 2C 2D 3H$/.test(seq)&&p.points>=12&&p.points<=14)return choice(q,L('H')>=4?'4H':'3NT','roudi-fm-other-major-choice');
+ if(q.roudiRefinement&&/^1[CD] 1S 1NT 2C 2D 2H 2NT$/.test(seq)&&p.hl<=12)return choice(q,'PASS','roudi-other-major-invite-stop');
+ 
  return null;
 }
 export function strongOpeningClassification(hand){

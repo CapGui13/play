@@ -38,3 +38,14 @@ assert.equal(strongAceResponse('K83.A2.QT983.A52','color-rank'),'3NT');
 assert.equal(strongAceResponse('A83.A2.AT983.852','color-rank'),'4NT');
 assert.equal(strongAceResponse('A83.A2.AT983.A52','color-rank'),null);
 console.log(JSON.stringify({pass:true,roudiCases:rows.length,rotated:rows.length*4,strongCases:23}));
+for(const d of 'NESW'){
+ const r=(b,h)=>roudiDecision({...pos(b,h,d),roudiRefinement:true})?.call;
+ assert.equal(r(['1D','1S','1NT','2C','2D'],'KQT963.3.A94.974'),'2S');
+ assert.equal(r(['1D','1S','1NT','2C'],'KQ3.A74.QJ87.J52'),'2S');
+ assert.equal(r(['1D','1S','1NT','2C'],'K73.AQ4.QJ87.J52'),'2H');
+ assert.equal(r(['1C','1S','1NT','2C','2D','2H'],'A8.KQJ7.QJ87.952'),'PASS');
+ assert.equal(r(['1C','1S','1NT','2C','2D','2H'],'A8.KQT7.AJ87.952'),'4H');
+ assert.equal(r(['1C','1S','1NT','2C','2D','3H'],'A8.KQ7.AJ87.9523'),'3NT');
+ assert.equal(r(['1C','1S','1NT','2C','2D','3H'],'A8.KQT7.AJ87.952'),'4H');
+}
+console.log('28 Roudi refinement rotations passed');

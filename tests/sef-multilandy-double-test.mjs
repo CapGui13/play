@@ -20,3 +20,15 @@ for(const dealer of 'NESW'){
  assert.equal(call(['1NT','X','XX'],weak),undefined);
 }
 console.log('56 rotated assertions passed');
+for(const dealer of 'NESW'){
+ const call=(seq,h)=>d({...pos(dealer,seq,h),landyCompetition:true})?.call;
+ assert.equal(call(['1NT','X','XX'],weak),'PASS');
+ assert.equal(call(['1NT','X','XX','PASS','PASS'],dHand),'2D');
+ assert.equal(call(['1NT','X','XX','PASS','PASS','2D','PASS'],weak),'PASS');
+ assert.equal(call(['1NT','X','2H'],'87.654.KQ97.9862'),'2NT');
+ assert.equal(call(['1NT','X','2H','2NT','PASS'],dHand),'3D');
+ assert.equal(call(['1NT','X','2H','2NT','PASS','3D','PASS'],weakMinor),'PASS');
+ assert.equal(call(['1NT','X','XX'],'J87654.87.KJ9.86'),'2S');
+ assert.equal(call(['1NT','X','2H'],weak),'PASS');
+}
+console.log('32 competitive-double research rotations passed');

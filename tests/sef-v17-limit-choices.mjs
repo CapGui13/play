@@ -34,3 +34,12 @@ for(const d of 'NESW'){
  assert.equal(decide(newpos(['1S','2NT','3H'],'JT8.A962.A6.J962','4S'))?.call,'4H');
 }
 console.log('12 second-fit discrimination rotations passed');
+for(const d of 'NESW'){
+ const own='NS'.includes(d)?'NS':'EW';
+ const np=(h,n,policy)=>({...pos(['1S','2NT'],h,d,n,own),limitChoiceRefinement:true,limitSecondFitJudgment:true,limitNTPolicy:policy});
+ assert.notEqual(decide(np('AKQ83.KJ7.AJ7.82','4NT','native-only'))?.call,'3NT');
+ assert.notEqual(decide(np('AKQ83.KJ7.AJ7.82','4NT','selective'))?.call,'3NT');
+ assert.equal(decide(np('AT983.KQJ.AJ7.K2','4NT','selective'))?.call,'3NT');
+ assert.equal(decide(np('AKQ83.KJ7.AJ7.82','3NT','native-only'))?.call,'3NT');
+}
+console.log('16 policy-separation rotations passed');

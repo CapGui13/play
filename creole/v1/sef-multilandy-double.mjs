@@ -29,7 +29,7 @@ export function doubleIntervene(hand,seat,vul){
  return Math.min(...[...S].map(h.len))<=1&&h.p>=((own&&!opp)?12:10)&&
   h.points(f.major)>=2&&h.points(f.minor)>=3&&h.points(f.major)+h.points(f.minor)>=h.p*0.7;
 }
-export function multiLandyDoubleDecision({dealer,seat,history,hand,vul,nativeCall}={}){
+export function multiLandyDoubleDecision({dealer,seat,history,hand,vul,nativeCall,landyCompetition}={}){
  const h=read(hand);if(!h||!SEATS.includes(dealer)||!SEATS.includes(seat)||!Array.isArray(history))return null;
  const a=[];for(const x of history){if(!x||x.seat!==currentTurnSeat(dealer,a)||!isCallLegal(a,x.call,x.seat))return null;a.push(x);}
  if(isAuctionOver(a)||currentTurnSeat(dealer,a)!==seat)return null;
@@ -42,8 +42,39 @@ export function multiLandyDoubleDecision({dealer,seat,history,hand,vul,nativeCal
   if(doubleIntervene(hand,seat,vul))return r('X','open');
   return null;
  }
- if(bids[1]?.call!=='X'||!same(bids[1].seat,seat)||bids.slice(2).some(x=>!same(x.seat,seat)))return null;
+ if(bids[1]?.call!=='X'||!same(bids[1].seat,seat))return null;
  const counter=bids[1].seat===seat,f=doubleShape(hand);
+ if(landyCompetition&&bids[2]&&!same(bids[2].seat,seat)){
+  // Draft based on published examples, pending GC's exact agreements. After
+  // a punitive redouble, pass asks the doubler to name their long minor;
+  // an immediate suit is natural. After a suit intervention, partner is
+  // released; only explicitly natural long-suit escapes and a minor relay
+  // are imposed, otherwise pass in the weak zone. Never infer the meaning
+  // of the opponent's transfer from its denomination alone.
+  const opp=bids[2].call;
+  if(!counter&&bids.length===3&&h.p<=10){
+   const natural=[...S].filter(s=>h.len(s)>=6).sort((a,b)=>h.len(b)-h.len(a));
+   const escape=natural.map(s=>[2,3].map(n=>n+s).find(x=>isCallLegal(a,x,seat))).find(Boolean);
+   if(escape&&((opp==='XX')||(/^[2][CDHS]$/.test(opp)&&escape.startsWith('2'))))return r(escape,'competitive-natural-escape',false);
+   if(opp==='XX')return r('PASS','redouble-minor-request');
+   if(/^2[CDHS]$/.test(opp)&&h.len('C')>=4&&h.len('D')>=4&&!natural.length&&h.p>=5)return r('2NT','competitive-minor-request');
+   if(/^[234][CDHS]$/.test(opp))return r('PASS','competitive-pass');
+  }
+  if(counter&&f&&bids.length===3&&opp==='XX')return r('2'+f.minor,'redouble-name-minor');
+  if(counter&&f&&bids.length===4&&same(bids[3].seat,seat)){
+   if(bids[3].call==='2NT'&&/^2[CDHS]$/.test(opp))return r('3'+f.minor,'competitive-name-minor');
+   if(/^2[CDHS]$/.test(bids[3].call))return r('PASS','competitive-natural-stop',true);
+  }
+  if(!counter&&bids.length===4&&opp==='XX'&&same(bids[3].seat,seat)&&/^2[CD]$/.test(bids[3].call)&&h.p<=10){
+   if(h.len(bids[3].call[1])>=2||Math.max(h.len('H'),h.len('S'))<4)return r('PASS','redouble-minor-stop',true);
+   return r('2H','redouble-major-correct');
+  }
+  if(counter&&f&&bids.length===5&&opp==='XX'&&/^2[CD]$/.test(bids[3].call)&&bids[4].call==='2H')return r(f.major==='H'?'PASS':'2S','redouble-show-major',f.major==='H');
+  if(!counter&&bids.length===6&&opp==='XX'&&bids[4].call==='2H'&&bids[5].call==='2S'&&h.p<=10)return r('PASS','redouble-major-stop',true);
+  if(!counter&&bids.length===5&&bids[3].call==='2NT'&&/^3[CD]$/.test(bids[4].call)&&h.p<=10)return r('PASS','competitive-minor-stop',true);
+  return null;
+ }
+ if(bids.slice(2).some(x=>!same(x.seat,seat)))return null;
  if(c==='1NT X'&&!counter){
   // Strong balanced penalty conversion only; exact split remains judgment.
   if(h.p>=12&&Math.min(...[...S].map(h.len))>=2&&[...S].filter(s=>h.points(s)>=3).length>=2)return r('PASS','penalty',true);

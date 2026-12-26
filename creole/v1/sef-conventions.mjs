@@ -164,7 +164,7 @@ export function interpretRKCB3041(hand,trump,call){
  if(!possible.length)return null;
  return {trump,possibleCombined:possible,queenKnown:own.queen||reply.queen===true,own,reply};
 }
-export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,openingJudgment,userAgreementV13,completionStops,limitCalibration,vul,limitNaturalChoices,limitChoiceRefinement,limitSecondFitJudgment}={}){
+export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,openingJudgment,userAgreementV13,completionStops,limitCalibration,vul,limitNaturalChoices,limitChoiceRefinement,limitSecondFitJudgment,limitNTPolicy}={}){
  const h=readHand(hand),a=cleanAuction(dealer,seat,history);if(!h||!a)return null;
  const c=a.calls.join(' '),p=h.points,L=s=>h.cards[s].length;
  const qualityMinor=['C','D'].find(m=>L(m)>=5&&(/[AK]/.test(h.cards[m])||(/Q/.test(h.cards[m])&&/J/.test(h.cards[m]))));
@@ -309,7 +309,13 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,ope
    const stopper=s=>h.cards[s].includes('A')||(L(s)>=2&&h.cards[s].includes('K'))||(L(s)>=3&&h.cards[s].includes('Q'));
    const sideStopped=[...SUITS].filter(t=>t!==m).every(stopper);
    const weakTrump=[...h.cards[m]].filter(r=>'AKQ'.includes(r)).length<=1;
-   if(h.shape==='5332'&&p>=17&&p<=19&&(limitChoiceRefinement?p>=18||nativeCall==='3NT':nativeCall==='3NT'||(p>=18&&sideStopped&&weakTrump&&nativeCall!=='4NT'))){
+   // Separate the V20 heart-fit experiment from notrump selection. The
+   // selective trial proposes NT only with a real natural native choice or
+   // independent hand-based criteria: not simply all strong regular hands.
+   const proposeNT=limitNTPolicy==='native-only'?nativeCall==='3NT':
+     limitNTPolicy==='selective'?(nativeCall==='3NT'||(p===18&&sideStopped&&weakTrump)):
+     (limitChoiceRefinement?p>=18||nativeCall==='3NT':nativeCall==='3NT'||(p>=18&&sideStopped&&weakTrump&&nativeCall!=='4NT'));
+   if(h.shape==='5332'&&p>=17&&p<=19&&proposeNT){
     return result('3NT','major-limit-natural-nt-proposal',{...f,continuation:'limit-nt-proposal'});
    }
   }
