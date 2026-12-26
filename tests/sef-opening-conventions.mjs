@@ -49,3 +49,19 @@ for(const d of 'NESW'){
  assert.equal(r(['1C','1S','1NT','2C','2D','3H'],'A8.KQT7.AJ87.952'),'4H');
 }
 console.log('28 Roudi refinement rotations passed');
+for(const d of 'NESW'){
+ const r=(b,h,policy)=>roudiDecision({...pos(b,h,d),roudiPolicy:policy})?.call;
+ assert.equal(r(['1D','1S','1NT','2C','2D'],'KQT963.3.A94.974','six'),'2S');
+ assert.equal(r(['1D','1S','1NT','2C','2D'],'KQT963.3.A94.974','fit13'),'3S');
+ assert.equal(r(['1D','1S','1NT','2C'],'KQ3.A74.QJ87.J52','fit13'),'2S');
+ assert.equal(r(['1D','1S','1NT','2C'],'KQ3.A74.QJ87.J52','six'),'2H');
+}
+console.log('16 Roudi isolation rotations passed');
+for(const d of 'NESW'){
+ const r=(h)=>roudiDecision({...pos(['1D','1S','1NT','2C'],h,d),roudiPolicy:'fit13cal'})?.call;
+ // 13H with two good trumps but flat hand is minimum; a useful
+ // 5-card side suit/short doubleton upgrades HLD.
+ assert.equal(r('KQ3.A74.QJ87.J52'),'2H');
+ assert.equal(r('A83.K7.AJ872.J54'),'2S');
+}
+console.log('8 calibrated 13H classification rotations passed');

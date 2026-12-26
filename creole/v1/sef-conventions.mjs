@@ -164,7 +164,147 @@ export function interpretRKCB3041(hand,trump,call){
  if(!possible.length)return null;
  return {trump,possibleCombined:possible,queenKnown:own.queen||reply.queen===true,own,reply};
 }
-export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,openingJudgment,userAgreementV13,completionStops,limitCalibration,vul,limitNaturalChoices,limitChoiceRefinement,limitSecondFitJudgment,limitNTPolicy}={}){
+// Draft continuation after the explicitly forcing delayed fit 3M following
+// a 2/1. This is intentionally not extended to a 1/1 sequence which may
+// contain a nonforcing invitation. First/second-round controls are announced
+// in ascending denomination; 3NT is left untouched (agreement not fixed).
+// Approximate posterior for an ambiguous 30/41 response based on the
+// bidder's own cards and explicit historical promises. No actual partner
+// or opponent cards, no score/DD table, no extra model inference.
+// A prior-free exact inference is impossible here; use a high threshold
+// and minimum support, fail closed when constraints are inconsistent.
+export function inferDelayedKeycardCount({hand,trump,reply,partnerOpener,partnerSide,partnerControls=[],samples=8192}={}){
+ const own=readHand(hand),decoded=decodeRKCB3041(reply);
+ if(!own||!decoded||decoded.counts.length!==2||!'HS'.includes(trump)||trump.length!==1)return null;
+ const deck=[...SUITS].flatMap(s=>[...RANKS].filter(r=>!own.cards[s].includes(r)).map(r=>s+r));
+ const ownKeys=countKeycards(hand,trump).keycards;
+ let seed=2166136261;for(const x of (hand+'|'+trump+'|'+reply+'|'+partnerOpener+'|'+partnerSide+'|'+partnerControls.join(''))){seed=Math.imul(seed^x.charCodeAt(0),16777619)>>>0;}if(!seed)seed=1;
+ const rng=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return (seed>>>0)/4294967296;};
+ let counts=Object.fromEntries(decoded.counts.map(k=>[k,0])),accepted=0;
+ for(let n=0;n<Math.min(16384,samples);n++){
+  const a=deck.slice(),cards={S:'',H:'',D:'',C:''};
+  for(let i=0;i<13;i++){const j=i+Math.floor(rng()*(a.length-i));[a[i],a[j]]=[a[j],a[i]];cards[a[i][0]]+=a[i][1];}
+  if(cards[trump].length<(partnerOpener?5:3))continue;
+  const text=[...SUITS].map(s=>cards[s]).join('.');
+  const candidate=readHand(text);
+  if(!candidate)continue;
+  if(partnerOpener){if(candidate.points<11||candidate.points>21)continue;}
+  else {
+   const f=fitEvaluation(text,trump,5);if(!f||f.hld<16)continue;
+   if(partnerSide!=='C'&&partnerSide&&cards[partnerSide].length<4)continue;
+   if(partnerSide==='C'&&cards.C.length<2)continue;
+  }
+  if(partnerOpener&&partnerSide&&partnerSide!==trump&&cards[partnerSide].length<4)continue;
+  if(partnerControls.some(s=>!/[AK]/.test(cards[s])&&cards[s].length>1))continue;
+  const k=countKeycards(text,trump).keycards;
+  if(!decoded.counts.includes(k)||ownKeys+k>5)continue;
+  counts[k]++;accepted++;
+ }
+ const best=decoded.counts.reduce((a,b)=>counts[a]>=counts[b]?a:b);
+ const confidence=accepted?counts[best]/accepted:0;
+ return {counts,accepted,best,confidence,selected:accepted>=24&&confidence>=0.97?best:null};
+}
+// Exact canonical view of public 2/1 delayed fit and Blackwood.
+// Keep who opens, who fits, who asks, and every response. Collapse side
+// controls in the model view ONLY, because native GIB tends to forget the
+// agreed trump after them. No additional inference: caller selects this
+// view before invoking the model. Never project an auction with competition.
+export function delayedFitKeycardView({dealer,seat,history}={}){
+ const a=cleanAuction(dealer,seat,history);if(!a)return null;
+ const b=a.bids,c=a.calls;
+ const f=/^1([HS]) 2([CDHS]) ([23][CDHS]|[23]NT) 3([HS])$/.exec(c.slice(0,4).join(' '));
+ if(!f||f[1]!==f[4]||f[2]===f[1])return null;
+ const m=f[1],idx=c.indexOf('4NT',4);if(idx<4)return null;
+ if(!c.slice(4,idx).every(x=>/^[34][CDHS]$/.test(x)))return null;
+ const fitIndex=a.history.findIndex((x,i)=>x===b[3]);
+ // objects in bids and accepted history are shared by cleanAuction.
+ if(fitIndex<0)return null;
+ let v=a.history.slice(0,fitIndex+1).map(x=>({...x}));
+ const append=(call,actor)=>{if(currentTurnSeat(dealer,v)!==actor||!isCallLegal(v,call,actor))return false;v.push({seat:actor,call});return true;};
+ const pass=()=>append('PASS',currentTurnSeat(dealer,v));
+ if(!pass())return null;
+ if(currentTurnSeat(dealer,v)!==b[idx].seat){
+  const opener=b[0].seat;
+  if(b[idx].seat!==b[1].seat||!append('4'+m,opener)||!pass())return null;
+ }
+ for(let i=idx;i<b.length;i++){if(!append(b[i].call,b[i].seat)||!pass())return null;}
+ if(currentTurnSeat(dealer,v)!==seat||isAuctionOver(v))return null;
+ return {history:v,trump:m,afterAnswer:c.length>idx+1,asker:b[idx].seat,answerer:b[idx+1]?.seat};
+}
+function delayedFitProjectedGuard(q,h,a,result){
+ const view=delayedFitKeycardView(q);if(!view)return null;
+ const last=a.calls.at(-1),m=view.trump;
+ if(last==='4NT'&&view.asker!==q.seat){
+  const k=countKeycards(q.hand,m),call=encodeRKCB3041(k.keycards,k.queen);
+  return call?result(call,'projected-delayed-rkcb-3041',{continuation:'projected-delayed-rkcb',trump:m}):null;
+ }
+ if(/^5[CDHS]$/.test(last)&&q.seat===view.asker&&a.calls.at(-2)==='4NT'){
+  const info=interpretRKCB3041(q.hand,m,last);
+  if(info&&Math.max(...info.possibleCombined)<=3)return result('5'+m,'projected-delayed-rkcb-two-missing',info);
+  // Otherwise let the native model use the canonical agreed-trump history.
+  // Never claim that queen/king asks are fully standardized at this point.
+ }
+ return null;
+}
+function delayedSlamControlDecision(q,h,a,result){
+ const b=a.bids,c=a.calls,L=s=>h.cards[s].length,p=h.points;
+ const fit=/^1([HS]) 2([CDHS]) ([23][CDHS]|[23]NT) 3([HS])$/.exec(c.slice(0,4).join(' '));
+ if(!fit||fit[1]!==fit[4]||fit[2]===fit[1]||b.length<4||b[1].seat!==b[3].seat)return null;
+ const m=fit[1],opener=b[0].seat===q.seat,f=fitEvaluation(q.hand,m,opener?3:5);
+ if(!f||L(m)<(opener?5:3))return null;
+ const tail=c.slice(4),ownControl=s=>/[AK]/.test(h.cards[s])||L(s)<=1;
+ const order=['C','D','H','S'],isSide=x=>/^[34][CDHS]$/.test(x)&&x.at(-1)!==m;
+ const key=countKeycards(q.hand,m);
+ const canControl=s=>!opener||s!==fit[2] ? ownControl(s):/[AK]/.test(h.cards[s]);
+ // In opener's partner's suit require honor control, not shortness.
+ const known=new Set(tail.filter(isSide).map(x=>x.at(-1)));
+ const allControlled=order.filter(s=>s!==m).every(s=>canControl(s)||known.has(s));
+ const bestControl=()=>['3S','4C','4D','4H'].find(call=>call.at(-1)!==m&&!known.has(call.at(-1))&&canControl(call.at(-1))&&isCallLegal(a.history,call,q.seat));
+ if(tail.includes('4NT')){
+  const ix=tail.indexOf('4NT');
+  if(!tail.slice(0,ix).every(isSide))return null;
+  if(ix===tail.length-1){
+   const call=encodeRKCB3041(key.keycards,key.queen);
+   return call?result(call,'delayed-slam-keycards-3041',{continuation:'delayed-slam-keys',trump:m}):null;
+  }
+  if(ix===tail.length-2&&/^5[CDHS]$/.test(tail.at(-1))&&b.at(-2)?.seat===q.seat){
+   const info=interpretRKCB3041(q.hand,m,tail.at(-1));
+   if(!info)return null;
+   let min=Math.min(...info.possibleCombined),max=Math.max(...info.possibleCombined);
+   const answerer=b.at(-1)?.seat;
+   let belief=null;
+   if(q.delayedSlamInference&&min!==max){
+    const partnerControls=b.slice(4,-2).filter(x=>x.seat===answerer&&isSide(x.call)).map(x=>x.call.at(-1));
+    const replySide=opener?fit[2]:((/^[23][CDHS]$/.test(fit[3])&&fit[3].at(-1)!==m)?fit[3].at(-1):null);
+    belief=inferDelayedKeycardCount({hand:q.hand,trump:m,reply:tail.at(-1),partnerOpener:!opener,partnerSide:replySide,partnerControls});
+    if(belief?.selected!==null&&belief?.selected!==undefined)min=max=key.keycards+belief.selected;
+   }
+   if(max<=3)return result('5'+m,'delayed-slam-signoff-keys',{trump:m,belief});
+   if(min>=4&&info.queenKnown&&allControlled)return result('6'+m,'delayed-slam-safe-six',{trump:m,belief});
+   // No unsupported queen ask or ambiguous 0/3 / 1/4 conversion.
+   if(nativeCallSafe(q.nativeCall,m,info,allControlled))return result(q.nativeCall,'delayed-slam-native-equivalent',{trump:m});
+   return null;
+  }
+  if(tail.at(-1)==='5'+m||tail.at(-1)==='6'+m)return result('PASS','delayed-slam-terminal',{terminal:true,trump:m});
+  return null;
+ }
+ if(tail.at(-1)==='4'+m){
+  if(opener||f.hld<=18)return result('PASS','delayed-slam-game-stop',{terminal:true,trump:m});
+  return null;
+ }
+ if(!tail.every(isSide))return null;
+ const strength=opener?(f.hld>=16||p>=16):(q.delayedSlamInference&&tail.length>0?f.hld>=16:f.hld>=18);
+ if(!strength)return result('4'+m,'delayed-slam-minimum-game',{terminal:true,trump:m});
+ if(allControlled&&key.keycards>=2&&(f.hld>=18||p>=16))return result('4NT','delayed-slam-blackwood',{continuation:'delayed-slam-keys',trump:m});
+ const control=bestControl();
+ if(control)return result(control,'delayed-slam-control',{continuation:'delayed-slam-controls',trump:m});
+ return result('4'+m,'delayed-slam-no-control-game',{terminal:true,trump:m});
+}
+function nativeCallSafe(call,m,info,controlled){
+ if(call==='5'+m)return true;
+ return call==='6'+m&&controlled&&Math.min(...info.possibleCombined)>=4&&info.queenKnown;
+}
+export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,openingJudgment,userAgreementV13,completionStops,limitCalibration,vul,limitNaturalChoices,limitChoiceRefinement,limitSecondFitJudgment,limitNTPolicy,delayedSlamControls,twoHeartLimit,delayedSlamInference,delayedSlamProjection}={}){
  const h=readHand(hand),a=cleanAuction(dealer,seat,history);if(!h||!a)return null;
  const c=a.calls.join(' '),p=h.points,L=s=>h.cards[s].length;
  const qualityMinor=['C','D'].find(m=>L(m)>=5&&(/[AK]/.test(h.cards[m])||(/Q/.test(h.cards[m])&&/J/.test(h.cards[m]))));
@@ -173,6 +313,8 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,ope
  const ntInvite=L('H')<4&&L('S')<4&&!(L('C')>=5&&L('D')>=5)&&((p>=8&&p<=9&&Math.max(L('C'),L('D'))<=5)||upgradedMinorInvite);
  const passedBeforeOpening=a.history.slice(0,a.history.findIndex(x=>x.call!=='PASS')).some(x=>x.seat===seat);
  const result=(call,rule,details={})=>isCallLegal(a.history,call,seat)?{call,rule,details}:null;
+ if(delayedSlamProjection){const guard=delayedFitProjectedGuard({dealer,seat,history,hand,nativeCall},h,a,result);if(guard)return guard;}
+ if(delayedSlamControls){const continuation=delayedSlamControlDecision({hand,seat,nativeCall,delayedSlamInference},h,a,result);if(continuation)return continuation;}
 
  // Finish only unambiguous French game sign-offs. Do not leave a raw
  // native continuation after a Double Stayman response that means
@@ -372,6 +514,22 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,ope
  }
  const minRect=/^1([HS]) 2NT 3\1$/.exec(c);
  if(minRect&&majorSupportClass(hand,minRect[1])?.kind==='limit-three')return result('PASS','major-limit-stop');
+ // GC 26/12 02h15: 1H-1S-2H-3H is a two-card limit invitation,
+ // not a forcing delayed slam fit. Opening heart repetition shows six.
+ if(twoHeartLimit&&c==='1H 1S 2H'&&a.bids[1]?.seat===seat&&L('H')===2){
+  const f=fitEvaluation(hand,'H',6);
+  if(f&&f.hld>=11&&f.hld<=12)return result('3H','two-heart-limit-invite',{...f,continuation:'two-heart-limit'});
+  if(f&&f.hld>=13&&f.hld<=15)return result('4H','two-heart-limit-game',{...f,terminal:true});
+ }
+ if(twoHeartLimit&&c==='1H 1S 2H 3H'&&a.bids[0]?.seat===seat&&L('H')>=6){
+  const f=fitEvaluation(hand,'H',2);
+  if(f&&f.hld<=14)return result('PASS','two-heart-limit-decline',f);
+  if(f&&f.hld>=16)return result('4H','two-heart-limit-accept',f);
+  if(f&&f.hld===15&&['None','NS','EW','All','Both'].includes(vul)){
+   const ownV=vul==='All'||vul==='Both'||vul===('NS'.includes(seat)?'NS':'EW');
+   return result(ownV?'4H':'PASS','two-heart-limit-boundary',f);
+  }
+ }
  // Delayed fit follows the prior natural change by this responder. Exact
  // uncontested prefix only; do not turn an opener's natural rebid into a fit.
  const delayed=(completionStops?/^1([HS]) ([12])([CDHS]) ([123][CDHS]|[123]NT)$/:/^1([HS]) ([12])([CDHS]) ([12][CDHS]|[123]NT)$/).exec(c);
@@ -389,6 +547,9 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,ope
    // keep the native model's 3M invitation when it chooses one.
    const knownStrong=delayed[2]==='1'&&delayed[4]==='2NT';
    if(knownStrong&&(f.hld>=14||(f.hld>=13&&nativeCall==='3'+m)))level=3;
+   // Do not call 3H with a strong fit on the specific 1/1 exception.
+   // Its strong route is deliberately pending GC's clarification.
+   if(twoHeartLimit&&c==='1H 1S 2H'&&level===3)return null;
    return result(level+m,'major-delayed-fit',{...f,trump:m,catchall,knownStrong,continuation:level===3?'slam-interest':'game'});
   }
  }
