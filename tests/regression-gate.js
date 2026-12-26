@@ -521,7 +521,7 @@ assert(peer.includes('turn-credential-fallback-legacy'), 'R128: télémétrie fa
 assert(/return legacyTurnFallbackConfig\(\)/.test(extractFunction(peer, 'ensureFreshIceConfig')), 'R128: panne du broker doit reprendre les relais historiques');
 assert(peer.includes('iceConfig = await ensureFreshIceConfig(nextRoomCode)'), 'R128: création hôte ne récupère pas de config ICE dynamique');
 assert(/ensureFreshIceConfig\(this\.roomCode\)/.test(peer), 'R128: join/reconnexion invité ne récupère pas de config ICE dynamique');
-assert(peer.includes('new Peer(id, { config: iceConfig, debug: 1 })'), 'R128: hôte n’utilise pas la config ICE dynamique');
+assert(peer.includes('new Peer(id, { config, debug:1 })') && peer.includes('Object.assign(config,fresh)') && peer.includes('!transportReady || !iceReady'), 'R128: la signalisation anticipée ne doit pas publier la salle avant la config ICE dynamique');
 assert(peer.includes('new Peer({ config: iceConfig, debug: 1 })'), 'R128: invité n’utilise pas la config ICE dynamique');
 assert(!/const\s+ICE_CONFIG\s*=/.test(peer), 'R128: ancienne configuration ICE monolithique réintroduite');
 
@@ -695,3 +695,7 @@ assert(extractFunction(app, 'renderAuctionLedger').includes('ledgerSeatLabelHtml
 assert(extractFunction(app, 'buildAllHandsHtml').includes('ledgerSeatLabelHtml(seatLabel)'), 'SVG absent du diagramme des quatre mains');
 
 console.log('PLAY regression gate PASS');
+
+// Vérifier le contrat temporel, pas seulement la présence de chaînes statiques.
+require('./host-startup-gate.js');
+require('./reservation-retry-gate.js');
