@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {gcMinor54,gcMinor55,gcDelayedHeartFit,gcMultiLandyDouble,gcMinor54Refined,gcMinor55Refined} from '../creole/v1/sef-confirmed-v38.mjs';
+import {gcMinor54,gcMinor55,gcDelayedHeartFit,gcMultiLandyDouble,gcMinor54Refined,gcMinor55Refined,gcDirectHeartBlackwood,gcHeartForcingContinuation,gcMinor54View,gcMinor54Projected} from '../creole/v1/sef-confirmed-v38.mjs';
 import {currentTurnSeat} from '../creole/v1/play-rules.mjs';
 let n=0;
 for(const dealer of 'NESW'){
@@ -23,6 +23,30 @@ for(const dealer of 'NESW'){
  t(gcDelayedHeartFit,['1H','PASS','1S','PASS','2H','PASS'],'AKJ8.KQ7.AT94.62','3D','3D');
  t(gcDelayedHeartFit,['1H','PASS','1S','PASS','2H','PASS','3D','PASS','3C','PASS'],'AKJ8.KQ7.AT94.62','4H',undefined); // illegal history
  t(gcDelayedHeartFit,['1H','PASS','1S','PASS','2H','PASS','3C','PASS','3D','PASS'],'AKJ8.KQ7.62.AT94','4H','3H');
+ t(gcDirectHeartBlackwood,['1H','PASS'],'AJT6.AQT7.AJ32.K','1S','4NT');
+ t(gcDirectHeartBlackwood,['1H','PASS','1S','PASS','2H','PASS'],'AJT6.AQT7.AJ32.K','4NT',undefined);
+ t(gcDirectHeartBlackwood,['1H','PASS','4NT','PASS'],'Q.KJ9853.KQ6.J32','5C','5D');
+ t(gcDirectHeartBlackwood,['1H','PASS','4NT','PASS','5D','PASS'],'AJT6.AQT7.AJ32.K','5H','6H');
+ t(gcDirectHeartBlackwood,['1H','PASS','4NT','PASS','5C','PASS'],'AJT6.AQT7.AJ32.K','6H','5H');
+ t(gcDirectHeartBlackwood,['1H','PASS','4NT','PASS','5D','PASS','6H','PASS'],'Q.KJ9853.KQ6.J32','7H','PASS');
+ t(gcDirectHeartBlackwood,['1H','PASS'],'KQJT3.QJT2.AK76.','4NT',undefined);
+ const prior=['1H','PASS','1S','PASS','2H','PASS','3C','PASS','3NT','PASS','4H','PASS'];
+ t(gcHeartForcingContinuation,prior,'A.Q76532.AK6.Q97','PASS','4S');
+ t(gcHeartForcingContinuation,[...prior,'4S','PASS'],'KQ95.AJT.J3.AK83','PASS','5C');
+ t(gcHeartForcingContinuation,[...prior,'4S','PASS','5C','PASS'],'A.Q76532.AK6.Q97','PASS','5D');
+ t(gcHeartForcingContinuation,[...prior,'4S','PASS','5C','PASS','5D','PASS'],'KQ95.AJT.J3.AK83','6H','6H');
+ t(gcHeartForcingContinuation,[...prior,'4S','PASS','5C','PASS','5D','PASS','6H','PASS'],'A.Q76532.AK6.Q97','7H','PASS');
+ t(gcHeartForcingContinuation,['1H','PASS','1S','PASS','2H','PASS','4H','PASS'],'A.Q76532.AK6.Q97','PASS',undefined);
+ const v=gcMinor54View(q(['1NT','PASS','3H','PASS'],'A74.Q5.AQ2.AJ965','PASS'));
+ assert.deepEqual(v.history.map(x=>x.call),['1NT','PASS','2S','PASS','3C','PASS','3H','PASS']);n++;
+ assert.deepEqual(v.allowed,['4C','5C']);n++;
+ const w=gcMinor54View(q(['1NT','PASS','3S','PASS','4D','PASS'],'9.T52.AKT93.K862','PASS'));
+ assert.deepEqual(w.history.map(x=>x.call),['1NT','PASS','2S','PASS','3D','PASS','3S','PASS','4D','PASS']);n++;
+ assert.deepEqual(w.allowed,['4NT','5D','6D']);n++;
+ assert.equal(gcMinor54View(q(['1NT','PASS','3S','X'],'AJ854.A83.Q5.A73','PASS')),null);n++;
+ t(gcMinor54Projected,['1NT','PASS','3S','PASS','3NT','PASS'],'9.T52.AKT93.K862','4H','PASS');
+
+
  t(gcMultiLandyDouble,['1NT'],'652.A987.9.AK754','PASS',undefined);
  t(gcMultiLandyDouble,['1NT'],'652.A987.9.AK754','2C','X');
  t(gcMultiLandyDouble,['1NT','X','PASS'],'QT84.KJ64.652.T9','2D','2D');

@@ -1,7 +1,7 @@
 // Research only. GC agreements 2026-12-26 11:02-11:06.
 // Keep a single native query; these opt-in decisions are tested separately.
 import {isAuctionOver,isCallLegal,currentTurnSeat} from './play-rules.mjs';
-import {fitEvaluation} from './sef-conventions.mjs';
+import {fitEvaluation,countKeycards,encodeRKCB3041,interpretRKCB3041} from './sef-conventions.mjs';
 import {doubleShape,doubleIntervene} from './sef-multilandy-double.mjs';
 const S='SHDC',SEATS='NESW',H={A:4,K:3,Q:2,J:1};
 const same=(a,b)=>SEATS.indexOf(a)%2===SEATS.indexOf(b)%2;
@@ -152,4 +152,141 @@ export function gcMinor55Refined(q){
   return r('5'+choose(['C','D']),'gc55-choose-minor-refined');
  }
  return gcMinor55(q);
+}
+
+// GC: direct 4NT over 1H is Blackwood; after 1H–1S–2H fit is not agreed.
+// Experimental restricted direct route: clear fit, secure trump queen/10 cards,
+// strong hand and all side controls. No hidden hand or second model call.
+export function gcDirectHeartBlackwood(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,c,L,p,r}=h;
+ const own=countKeycards(q.hand,'H');
+ if(c==='1H'){
+  const f=fitEvaluation(q.hand,'H',5),card=s=>q.hand.split('.')[S.indexOf(s)];
+  const allControls=['S','D','C'].every(s=>L(s)>0&&(L(s)===1||/[AK]/.test(card(s))));
+  if(f?.trumps>=3&&f.hld>=18&&own.keycards>=3&&(own.queen||f.known>=10)&&allControls&&
+     (q.nativeCall==='4NT'||f.hld>=19))
+    return r('4NT','gcbw-direct-heart');
+ }
+ if(c==='1H 4NT'&&b[0].seat===q.seat&&L('H')>=5){
+  const ans=encodeRKCB3041(own.keycards,own.queen);
+  if(ans)return r(ans,'gcbw-heart-answer');
+ }
+ const response=/^1H 4NT (5[CDHS])$/.exec(c);
+ if(response&&b[1].seat===q.seat&&L('H')>=3){
+  const f=fitEvaluation(q.hand,'H',5),info=interpretRKCB3041(q.hand,'H',response[1]);
+  if(!info)return null;
+  const min=Math.min(...info.possibleCombined),max=Math.max(...info.possibleCombined);
+  if(min>=4&&(info.queenKnown||f?.known>=10))return r('6H','gcbw-heart-small-slam',true);
+  if(max<=3)return r('5H','gcbw-heart-insufficient',true);
+ }
+ if(/^1H 4NT 5[CDHS] [56]H$/.test(c)&&b[0].seat===q.seat&&L('H')>=5)return r('PASS','gcbw-heart-stop',true);
+ return null;
+}
+
+// GC 11:34: 4H after forcing third suit and opener 3NT is itself forcing,
+// chelemisant. Trial continuation: ascending control bids with a legal
+// signoff at 5H; RKCB only after actual fit. No new agreement about a void.
+export function gcHeartForcingContinuation(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,c,L,p,r}=h;
+ const m=/^1H 1S 2H 3[CD] (3NT|3S) 4H(?: (.*))?$/.exec(c);
+ if(!m)return null;
+ const opener=b[0].seat===q.seat;
+ if(opener?L('H')<6:L('H')<3)return null;
+ const rest=(m[2]||'').split(' ').filter(Boolean);
+ const card=s=>q.hand.split('.')[S.indexOf(s)],control=s=>L(s)<=1||/[AK]/.test(card(s)),side=['S','C','D'];
+ const known=new Set(rest.filter(x=>['4S','5C','5D'].includes(x)).map(x=>x.at(-1)));
+ const keyIndex=rest.indexOf('4NT'),own=countKeycards(q.hand,'H');
+ if(keyIndex>=0){
+  if(rest.length===keyIndex+1){const ans=encodeRKCB3041(own.keycards,own.queen);return ans?r(ans,'gcforce-heart-keycard-response'):null;}
+  if(rest.length===keyIndex+2){
+   const info=interpretRKCB3041(q.hand,'H',rest.at(-1));if(!info)return null;
+   const min=Math.min(...info.possibleCombined),max=Math.max(...info.possibleCombined),trumps=L('H')+(opener?3:6);
+   // No trump queen enquiry invented above 5H in an ambiguous sequence.
+   if(min>=4&&(info.queenKnown||trumps>=10))return r('6H','gcforce-heart-slam',true);
+   if(rest.at(-1)==='5H')return r('PASS','gcforce-heart-signoff',true);
+   if(max<=3||isCallLegal(h.a,'5H',q.seat))return r('5H','gcforce-heart-signoff',true);
+   return null;
+  }
+  if(rest.length===keyIndex+3&&/^[56]H$/.test(rest.at(-1)))return r('PASS','gcforce-heart-end',true);
+  return null;
+ }
+ if(rest.length&&/^[56]H$/.test(rest.at(-1)))return r('PASS','gcforce-heart-end',true);
+ const all=side.every(s=>known.has(s)||control(s));
+ // The known HLD floor is 16 for responder; opener's new HLD uses at
+ // least three support. Let only a strong, sufficiently controlled hand
+ // pose the Blackwood, and never imply it on the earlier repetition.
+ const f=fitEvaluation(q.hand,'H',opener?3:6);
+ const canAsk=f&&f.hld>=(opener?15:16)&&own.keycards>=2&&all&&side.every(s=>L(s)>0);
+ if(canAsk&&isCallLegal(h.a,'4NT',q.seat))return r('4NT','gcforce-heart-blackwood');
+ // Show the cheapest new control; do not make a control that is absent.
+ const next=['4S','5C','5D'].find(call=>!known.has(call.at(-1))&&control(call.at(-1))&&isCallLegal(h.a,call,q.seat));
+ if(next)return r(next,'gcforce-heart-control');
+ if(all&&f?.hld>=18&&own.keycards>=2&&q.nativeCall==='6H')return r('6H','gcforce-heart-native-slam',true);
+ return r('5H','gcforce-heart-signoff',true);
+}
+
+// GIB notes: 1NT–2S = Minor Suit Stayman, opener shows a four-card
+// minor or 2NT, then responder's 3M shows shortness. Reconstruct only
+// the public-equivalent history plus an opener's own known shape. Never
+// reconstruct partner's hidden minor length. All output calls remain
+// legal in both auctions and use a single native inference.
+export function gcMinor54View(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {a,b,c,L,p,stop,choose,reg}=h;
+ const direct=/^1NT 3([HS])$/.exec(c),fitted=/^1NT 3([HS]) 4([CD])$/.exec(c);
+ if(!direct&&!fitted)return null;
+ let proxy,allowed,short=(direct||fitted)[1];
+ if(direct&&b[0].seat===q.seat&&p>=15&&p<=17&&reg){
+  const m=choose(['C','D']),other=short==='H'?'S':'H';
+  proxy=L(m)>=4?'3'+m:'2NT';
+  allowed=[...(stop(short)?['3NT']:[]),...(L(other)===5?['4'+other]:[])];
+  for(const s of ['C','D'])if(L(s)>=4)allowed.push('4'+s,'5'+s);
+  if(!allowed.length)for(const s of ['C','D'])if(L(s)>=3)allowed.push('5'+s);
+ }else if(fitted&&b[1].seat===q.seat&&p>=10&&Math.min(L('C'),L('D'))===4&&Math.max(L('C'),L('D'))===5&&L(short)===1&&L(short==='H'?'S':'H')===3){
+  // Actual 4m is confirmed natural fit and slam interest.
+  proxy='3'+fitted[2];allowed=['4NT','5'+fitted[2],'6'+fitted[2]];
+ }else return null;
+ const i=a.findIndex(x=>x.seat===b[1].seat&&x.call===b[1].call);
+ const virtual=a.slice(0,i).map(x=>({...x}));
+ const sequence=['2S','PASS',proxy,'PASS','3'+short,'PASS'];
+ for(const call of sequence)virtual.push({seat:currentTurnSeat(q.dealer,virtual),call});
+ if(fitted){for(const x of a.slice(i+2))virtual.push({...x});}
+ // The original opener / responder turn is unchanged by inserting one round.
+ const checked=inspect({...q,history:virtual});
+ if(!checked)return null;
+ allowed=[...new Set(allowed)].filter(call=>isCallLegal(virtual,call,q.seat)&&isCallLegal(a,call,q.seat));
+ if(!allowed.length)return null;
+ return {kind:'gc54-minor-stayman-shortness',history:virtual,allowed};
+}
+export function gcMinor54Projected(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,c,L,p,r}=h;
+ const responder=p>=10&&Math.min(L('C'),L('D'))===4&&Math.max(L('C'),L('D'))===5&&Math.min(L('H'),L('S'))===1&&Math.max(L('H'),L('S'))===3;
+ if(c==='1NT'&&responder)return r(L('H')===1?'3H':'3S','gc54-shortness');
+ const key=/^1NT 3[HS] 4([CD]) 4NT$/.exec(c);
+ if(key&&b[0].seat===q.seat&&L(key[1])>=4){
+  const own=countKeycards(q.hand,key[1]),ans=encodeRKCB3041(own.keycards,own.queen);
+  if(ans)return r(ans,'gc54-minor-keycard-response');
+ }
+ const response=/^1NT 3[HS] 4([CD]) 4NT (5[CDHS])$/.exec(c);
+ if(response&&b[1].seat===q.seat&&responder){
+  const info=interpretRKCB3041(q.hand,response[1],response[2]);
+  if(!info)return null;
+  const min=Math.min(...info.possibleCombined),max=Math.max(...info.possibleCombined);
+  if(min>=4&&(info.queenKnown||L(response[1])+4>=10))return r('6'+response[1],'gc54-minor-keycard-slam',true);
+  if(response[2]==='5'+response[1])return r('PASS','gc54-minor-keycard-signoff',true);
+  if(isCallLegal(h.a,'5'+response[1],q.seat)&&max<=3)return r('5'+response[1],'gc54-minor-keycard-signoff',true);
+  return null;
+ }
+ if(/^1NT 3[HS] 4[CD] 4NT 5[CDHS] [56][CD]$/.test(c)&&b[0].seat===q.seat)return r('PASS','gc54-minor-keycard-end',true);
+ if(/^1NT 3[HS] 4[CD] [56][CD]$/.test(c)&&b[0].seat===q.seat)return r('PASS','gc54-minor-fit-end',true);
+ const final=/^1NT 3[HS] (3NT|4[HS]|5[CD])$/.exec(c);
+ if(final&&b[1].seat===q.seat&&responder){
+  if(final[1]==='3NT'&&p>=15&&q.nativeCall==='4NT')return r('4NT','gc54-nt-quantitative');
+  if(/^5[CD]$/.test(final[1])&&p>=13&&q.nativeCall==='6'+final[1].at(-1))return r(q.nativeCall,'gc54-native-slam',true);
+  return r('PASS','gc54-projected-natural-stop',true);
+ }
+ return null;
 }
