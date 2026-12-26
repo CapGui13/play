@@ -304,7 +304,7 @@ function nativeCallSafe(call,m,info,controlled){
  if(call==='5'+m)return true;
  return call==='6'+m&&controlled&&Math.min(...info.possibleCombined)>=4&&info.queenKnown;
 }
-export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,openingJudgment,userAgreementV13,completionStops,limitCalibration,vul,limitNaturalChoices,limitChoiceRefinement,limitSecondFitJudgment,limitNTPolicy,delayedSlamControls,twoHeartLimit,delayedSlamInference,delayedSlamProjection}={}){
+export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,openingJudgment,userAgreementV13,completionStops,limitCalibration,vul,limitNaturalChoices,limitChoiceRefinement,limitSecondFitJudgment,limitNTPolicy,delayedSlamControls,twoHeartLimit,delayedSlamInference,delayedSlamProjection,minorGameNT}={}){
  const h=readHand(hand),a=cleanAuction(dealer,seat,history);if(!h||!a)return null;
  const c=a.calls.join(' '),p=h.points,L=s=>h.cards[s].length;
  const qualityMinor=['C','D'].find(m=>L(m)>=5&&(/[AK]/.test(h.cards[m])||(/Q/.test(h.cards[m])&&/J/.test(h.cards[m]))));
@@ -409,6 +409,15 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,ope
  }
  if(/^1NT 3C 3[HS]$/.test(c)&&p>=10&&p<=15&&['4333','4432','5332'].includes(h.shape)){
   const m=c.slice(-1);const keepNT=userAgreementV13&&nativeCall==='3NT'&&['4333','4432'].includes(h.shape);return result(L(m)>=3&&!keepNT?'4'+m:'3NT','double-stayman-five',{trump:m,keepNT});
+ }
+ // Only a natural game proposal after the confirmed 5-5 GF;
+ // no invented control meanings or forced minor-suit game when a stopper is missing.
+ if(minorGameNT){
+  const stopper=t=>h.cards[t].includes('A')||(L(t)>=2&&h.cards[t].includes('K'))||(L(t)>=3&&h.cards[t].includes('Q'));
+  if(c==='1NT 3D'&&a.bids[0]?.seat===seat&&p>=15&&p<=17&&['4333','4432','5332'].includes(h.shape)&&stopper('H')&&stopper('S')&&Math.max(L('C'),L('D'))>=3)
+   return result('3NT','minor-game-natural-nt-proposal',{continuation:'minor-game-nt'});
+  if(c==='1NT 3D 3NT'&&a.bids[1]?.seat===seat&&p>=10&&p<=11&&L('C')===5&&L('D')===5&&nativeCall!=='4NT'&&!/^[56][CD]$/.test(nativeCall||''))
+   return result('PASS','minor-game-accept-nt-minimum',{terminal:true});
  }
  // 3D is a game-forcing 5-5 minor hand, not a substitute for weak Texas.
  if(c==='1NT'&&p>=10&&L('C')>=5&&L('D')>=5)return result('3D','game-forcing-minors',{continuation:'game-forcing-minors'});
