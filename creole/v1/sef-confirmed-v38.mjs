@@ -719,3 +719,126 @@ export function gcNaturalNTJudgment(q){
  if(/^1[CD] 1[HS] 1NT 2C 2[HSD] 3NT$/.test(c)&&opener&&base==='PASS')return r(base,'gc-natural-roudi-game-pass',true);
  return null;
 }
+
+// GC 26/12 15:26: weak 5–5/6–5 minors: transfer to the better minor.
+// Keep strength interval exactly the one posed (3–7 H); length, then honour
+// points, then 10/9 as deterministic quality tie breaks, cheapest legal
+// minor choice in an exact tie. No change to one-suited/strong hands.
+export function gcWeakMinorPair(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,c,L,p,pts,r}=h;if(p<3||p>7||L('C')<5||L('D')<5)return null;
+ const candidates=['C','D'].sort((a,b)=>L(b)-L(a)||pts(b)-pts(a)||
+  ['T','9'].reduce((n,t,i)=>n+(Number(q.hand.split('.')[S.indexOf(b)].includes(t))-Number(q.hand.split('.')[S.indexOf(a)].includes(t)))*(2-i),0));
+ const m=candidates[0];
+ if(c==='1NT'&&b[0].seat!==q.seat){
+  // Separate experimental policy (not a confirmed exception): retain
+  // a native natural game judgment on a six-card minor, like the prior
+  // one-suited policy. Keep the 5-5 and the responder's stops unchanged.
+  if(q.weakMinorNativeGame&&L(m)>=6&&q.nativeCall==='3NT')return null;
+  return r(m==='C'?'2S':'2NT','gc-minor-pair-transfer');
+ }
+ // On subsequent turns, the actual transfer identifies the agreed strain:
+ // no need to re-evaluate the better minor, and never touch foreign bids.
+ const route=/^1NT (2S|2NT) (2NT|3C|3D)$/.exec(c);
+ if(route&&b[1].seat===q.seat){
+  const m=route[1]==='2S'?'C':'D',positive=route[1]==='2S'?'2NT':'3C';
+  if(route[2]===positive)return r('3'+m,'gc-minor-pair-rectify',true);
+  if(route[2]==='3'+m)return r('PASS','gc-minor-pair-stop',true);
+ }
+ return null;
+}
+
+// GC 26/12 15:26: 3M after minor transfer shows shortage, 4m natural
+// slam try, 4NT RKCB after EITHER rectification. GIB's documented 2NT
+// club and 3C diamond transfers are semantically equivalent on 6+ cards.
+// Preserve the model's decision to initiate the transfer; don't impose
+// new strength cutoffs or new continuations on an ambiguous hand.
+function minorTexasRoute(h){
+ const match=/^1NT (2S|2NT) (2NT|3C|3D)(?: (.*))?$/.exec(h.c);
+ if(!match)return null;const m=match[1]==='2S'?'C':'D',pos=m==='C'?'2NT':'3C';
+ if(match[2]!==pos&&match[2]!=='3'+m)return null;
+ return {m,positive:match[2]===pos,tail:(match[3]||'').split(' ').filter(Boolean)};
+}
+export function gcStrongMinorTexasView(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const x=minorTexasRoute(h);if(!x||h.b[1].seat!==q.seat||h.p<8||h.L(x.m)<6||h.L('H')>=4||h.L('S')>=4||h.L(x.m==='C'?'D':'C')>=5)return null;
+ // Only responder's first rebid and direct RKCB continuation: GIB
+ // knows the long minor but not our extra modulation information.
+ if(x.tail.length&&!(x.tail.length===2&&x.tail[0]==='4NT'&&/^5[CDHS]$/.test(x.tail[1])))return null;
+ const virtual=h.a.map(e=>({...e}));const i=virtual.findIndex(e=>e.seat===h.b[1].seat&&e.call===h.b[1].call),j=virtual.findIndex((e,k)=>k>i&&e.seat===h.b[2].seat&&e.call===h.b[2].call);
+ virtual[i].call=x.m==='C'?'2NT':'3C';virtual[j].call='3'+x.m;
+ if(!inspect({...q,history:virtual}))return null;
+ const calls=['PASS',...Array.from({length:7},(_,i)=>[...'CDHS','NT'].map(s=>(i+1)+s)).flat(),'X','XX'];
+ const allowed=calls.filter(c=>isCallLegal(virtual,c,q.seat)&&isCallLegal(h.a,c,q.seat));
+ if(!allowed.length)return null;
+ // Must be handled by the explicit rule below; unknown native outcomes
+ // remain unresolved (not released as equivalent by generic projection).
+ return {kind:'gc-strong-minor-texas',history:virtual,allowed,requiresExplicit:true};
+}
+export function gcStrongMinorTexasDecision(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,c,L,p,r}=h,base=q.nativeCall;
+ if(c==='1NT'&&b[0].seat!==q.seat&&p>=8&&L('H')<4&&L('S')<4){
+  if(base==='2NT'&&L('C')>=6&&L('D')<5)return r('2S','gc-strong-texas-clubs');
+  if(base==='3C'&&L('D')>=6&&L('C')<5)return r('2NT','gc-strong-texas-diamonds');
+ }
+ const x=minorTexasRoute(h);if(!x)return null;
+ const {m,positive,tail}=x,responder=b[1].seat===q.seat,own=countKeycards(q.hand,m);
+ if(!tail.length&&responder&&p>=8&&L(m)>=6){
+  if(base==='PASS')return r(positive?'3'+m:'PASS','gc-strong-texas-native-stop',true);
+  if(/^3[HS]$/.test(base||'')&&L(base.at(-1))<=1)return r(base,'gc-strong-texas-shortness');
+  if(base==='4'+m)return r(base,'gc-strong-texas-slam-try');
+  if(base==='4NT')return r(base,'gc-strong-texas-keycard-ask');
+  if(['5'+m,'6'+m,'6NT','7'+m,'7NT'].includes(base))return r(base,'gc-strong-texas-natural-game-slam',true);
+  // 3NT/other suits still require an explicit agreement: no invented
+  // slam meaning or premature terminal classification.
+  return null;
+ }
+ if(tail.length===1&&tail[0]==='4NT'&&!responder){
+  const ans=encodeRKCB3041(own.keycards,own.queen);
+  return ans?r(ans,'gc-strong-texas-keycard-answer'):null;
+ }
+ if(tail.length===2&&tail[0]==='4NT'&&/^5[CDHS]$/.test(tail[1])&&responder&&L(m)>=6){
+  const info=interpretRKCB3041(q.hand,m,tail[1]);if(!info)return null;
+  if(base==='PASS'&&tail[1]==='5'+m)return r(base,'gc-strong-texas-keycard-stop',true);
+  if(base==='5'+m)return r(base,'gc-strong-texas-keycard-stop',true);
+  if(base==='6'+m&&Math.max(...info.possibleCombined)>=4)return r(base,'gc-strong-texas-native-small-slam',true);
+  return null;
+ }
+ if(tail.length===3&&tail[0]==='4NT'&&/^5[CDHS]$/.test(tail[1])&&/^[567][CD]$/.test(tail[2])&&tail[2].endsWith(m)&&!responder&&base==='PASS')return r('PASS','gc-strong-texas-terminal-pass',true);
+ return null;
+}
+
+// Agreement 5 permits (does not oblige) 5m on a real four-card minor
+// when accepting quantitative 4NT. V57 forced 5m and lost IMP; retain
+// only the model's actual compatible choice, no reconstruction or mask.
+export function gcQuantitativeMinorJudgment(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,c,L,r,p,reg}=h,base=q.nativeCall;
+ if(/^1NT 3[HS] 3NT 4NT$/.test(c)&&b[0].seat===q.seat&&reg&&p>=15&&p<=17){
+  if(['PASS','6NT'].includes(base))return r(base,'gc-quantitative-native-judgment',true);
+  if(/^5[CD]$/.test(base||'')&&L(base.at(-1))>=4)return r(base,'gc-quantitative-minor-proposal');
+ }
+ const fit=/^1NT 3([HS]) 3NT 4NT 5([CD])$/.exec(c);
+ if(fit&&b[1].seat===q.seat&&L(fit[1])===1&&L(fit[2])>=4&&Math.min(L('C'),L('D'))===4&&Math.max(L('C'),L('D'))===5&&['6NT','6'+fit[2]].includes(base))
+  return r(base,'gc-quantitative-native-slam-choice',true);
+ return null;
+}
+
+// V78: certify the already compatible native direct shortness route, not
+// earlier rejected V55/V57 forced actions. Keep 3NT and 4NT judgment
+// unchanged, and expose 5m acceptance only with an actual four-card suit.
+export function gcMinor54NativeJudgment(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,c,L,r,p,reg,stop}=h,base=q.nativeCall;
+ const shape=Math.min(L('C'),L('D'))===4&&Math.max(L('C'),L('D'))===5&&Math.min(L('H'),L('S'))===1&&Math.max(L('H'),L('S'))===3;
+ if(c==='1NT'&&b[0].seat!==q.seat&&p>=10&&shape&&/^3[HS]$/.test(base||'')&&L(base.at(-1))===1)return r(base,'gc54-native-shortness');
+ const direct=/^1NT 3([HS])$/.exec(c);
+ if(direct&&b[0].seat===q.seat&&reg&&p>=15&&p<=17&&base==='3NT'&&stop(direct[1]))return r(base,'gc54-native-nt');
+ const nt=/^1NT 3([HS]) 3NT$/.exec(c);
+ if(nt&&b[1].seat===q.seat&&shape&&L(nt[1])===1&&p>=10){
+  if(base==='PASS')return r(base,'gc54-native-nt-stop',true);
+  if(base==='4NT')return r(base,'gc54-native-quantitative');
+ }
+ return gcQuantitativeMinorJudgment(q);
+}
