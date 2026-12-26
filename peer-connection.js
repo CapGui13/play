@@ -55,6 +55,7 @@ const MAX_INITIAL_CONNECT_RETRIES = 2; // donc 3 tentatives au total
 const INITIAL_CONNECT_RETRY_DELAY_MS = 1500;
 // Un socket silencieux ne doit pas consommer tout le budget de 45 s.
 const HOST_SIGNAL_ATTEMPT_TIMEOUT_MS = 18000;
+const GUEST_SIGNAL_ATTEMPT_TIMEOUT_MS = 18000;
 // Reconnexions automatiques via peer.reconnect() APRÈS une première connexion réussie
 // (voir 'disconnected' dans _attemptCreateRoom/_attemptJoinRoom) : bornées elles aussi,
 // par sécurité, au cas où le réseau resterait durablement indisponible même après un
@@ -420,6 +421,10 @@ class BridgePeerConnection {
         this._hostOpenTimeoutId = null;
         this._hostSignalTimeoutId = null;
         this._hostRetryTimeoutId = null;
+        this._guestSignalTimeoutId = null;
+        this._guestRetryTimeoutId = null;
+        this._pendingGuestIceConfig = null;
+        this._guestEverConnected = false;
         this._pendingRoomCode = null;
         this._pendingIceConfig = null;
         this._settled = false; // vrai une fois au moins une connexion établie (désarme les timeouts)
@@ -467,6 +472,12 @@ class BridgePeerConnection {
         if (this._connectTimeoutId) { clearTimeout(this._connectTimeoutId); this._connectTimeoutId = null; }
         if (this._slowHintTimeoutId) { clearTimeout(this._slowHintTimeoutId); this._slowHintTimeoutId = null; }
         this._clearHostOpenTimeout();
+        this._clearGuestAttemptTimers();
+    }
+
+    _clearGuestAttemptTimers() {
+        if (this._guestSignalTimeoutId !== null) { clearTimeout(this._guestSignalTimeoutId); this._guestSignalTimeoutId = null; }
+        if (this._guestRetryTimeoutId !== null) { clearTimeout(this._guestRetryTimeoutId); this._guestRetryTimeoutId = null; }
     }
 
     _clearHostAttemptTimers() {
@@ -507,7 +518,10 @@ class BridgePeerConnection {
     }
 
     _wireConnection(conn, guestIndex) {
+        const isGuestChannel = this.role === 'guest';
+        const isCurrentGuestChannel = () => !isGuestChannel || (this.role === 'guest' && this.conns[guestIndex] === conn);
         conn.on('data', (msg) => {
+            if (!isCurrentGuestChannel()) return;
             if (this.handlers.onData) this.handlers.onData(msg, guestIndex);
         });
 
@@ -526,11 +540,16 @@ class BridgePeerConnection {
         });
 
         conn.on('error', (err) => {
+            if (!isCurrentGuestChannel()) return;
             this._log(`Erreur DataConnection #${guestIndex} :`, err);
             if (this.handlers.onError) this.handlers.onError(err);
         });
 
+        let connectedNotified = false;
         const markConnected = () => {
+            if (!isCurrentGuestChannel() || (isGuestChannel && connectedNotified)) return;
+            connectedNotified = true;
+            if (isGuestChannel) this._guestEverConnected = true;
             this._settled = true;
             this._clearTimers();
             this._log(`DataConnection #${guestIndex} ouverte, connexion établie ✅`);
@@ -623,6 +642,9 @@ class BridgePeerConnection {
         this._connectTimeoutId = setTimeout(() => {
             if (this._settled) return;
             this._log('Délai dépassé (45s) : abandon.');
+            // Pour un invité, le budget global invalide aussi les retries et le Peer muet.
+            // Aucun événement retardé ne doit rouvrir une tentative déjà abandonnée.
+            if (this.role === 'guest') this.destroy();
             if (this.handlers.onTimeout) this.handlers.onTimeout();
         }, CONNECTION_TIMEOUT_MS);
     }
@@ -847,7 +869,10 @@ class BridgePeerConnection {
     // transmis tel quel à l'hôte via conn.metadata — utilisé par app.js pour porter un
     // jeton de reconnexion stable.
     joinRoom(roomCode, metadata) {
+        if (this.peer || this.conns.length) this.destroy();
         this.role = 'guest';
+        this._pendingGuestIceConfig = null;
+        this._guestEverConnected = false;
         this.maxGuests = 1; // du point de vue d'un invité, il n'y a qu'une connexion : vers l'hôte
         this.roomCode = roomCode.toUpperCase().trim();
         this._everOpened = false;
@@ -875,6 +900,24 @@ class BridgePeerConnection {
     // signalisation (voir RETRIABLE_ERROR_TYPES et le handler 'error' plus bas) — le code
     // de salon, lui, ne change pas d'une tentative à l'autre (contrairement à
     // _attemptCreateRoom côté hôte).
+    _retryInitialGuest(metadata, generation, attemptPeer, reason) {
+        if (generation !== this._roomJoinGeneration || this.peer !== attemptPeer || this._everOpened) return false;
+        if (this._connectRetries >= MAX_INITIAL_CONNECT_RETRIES) return false;
+        if (!(reason === 'signal-timeout' || RETRIABLE_ERROR_TYPES.includes(reason))) return false;
+        this._connectRetries++;
+        this._clearGuestAttemptTimers();
+        // Détacher AVANT destroy : événements synchrones ou tardifs du Peer abandonné.
+        this.peer = null;
+        try { if (!attemptPeer.destroyed) attemptPeer.destroy(); } catch (_) {}
+        peerPerf('join-signaling-retry', { reason, reuseCode:true });
+        this._log(`Nouvelle tentative de signalisation invitée (${this._connectRetries}/${MAX_INITIAL_CONNECT_RETRIES})`);
+        this._guestRetryTimeoutId = setTimeout(() => {
+            this._guestRetryTimeoutId = null;
+            if (generation === this._roomJoinGeneration) this._attemptJoinRoom(metadata,generation);
+        }, INITIAL_CONNECT_RETRY_DELAY_MS);
+        return true;
+    }
+
     async _attemptJoinRoom(metadata, generation = this._roomJoinGeneration) {
         if (generation !== this._roomJoinGeneration) return;
         const targetId = PEER_ID_PREFIX + this.roomCode;
@@ -882,11 +925,13 @@ class BridgePeerConnection {
         try {
             [, iceConfig] = await Promise.all([
                 ensurePeerJsReady(),
-                ensureFreshIceConfig(this.roomCode)
+                this._pendingGuestIceConfig ? Promise.resolve(this._pendingGuestIceConfig) : ensureFreshIceConfig(this.roomCode)
             ]);
             if (generation !== this._roomJoinGeneration) return; // détruit/annulé pendant le await
+            this._pendingGuestIceConfig = iceConfig;
         } catch (err) {
             if (generation !== this._roomJoinGeneration) return;
+            this._clearTimers();
             peerPerf('peer-join-preparation-failed', { reason: String(err?.message || err) });
             this._log('Chargement PeerJS impossible :', err);
             if (this.handlers.onError) this.handlers.onError({
@@ -897,10 +942,24 @@ class BridgePeerConnection {
             return;
         }
         peerPerf('peer-signaling-start', { role: 'guest' });
-        this.peer = new Peer({ config: iceConfig, debug: 1 });
+        let attemptPeer;
+        try { attemptPeer = new Peer({ config: iceConfig, debug: 1 }); this.peer = attemptPeer; }
+        catch (cause) {
+            this._clearTimers();
+            if (this.handlers.onError) this.handlers.onError({type:'peer-initialization-failed',message:'Initialisation de PeerJS impossible.',cause});
+            return;
+        }
+        const isCurrent = () => generation === this._roomJoinGeneration && this.peer === attemptPeer;
+        let transportOpen = false;
+        this._guestSignalTimeoutId = setTimeout(() => {
+            this._guestSignalTimeoutId = null;
+            if (isCurrent() && !transportOpen) this._retryInitialGuest(metadata,generation,attemptPeer,'signal-timeout');
+        }, GUEST_SIGNAL_ATTEMPT_TIMEOUT_MS);
 
-        this.peer.on('open', () => {
-            if (generation !== this._roomJoinGeneration) return;
+        attemptPeer.on('open', () => {
+            if (!isCurrent() || transportOpen) return;
+            transportOpen = true;
+            this._clearGuestAttemptTimers();
             peerPerf('peer-signaling-open', { role: 'guest' });
             this._log('Peer invité ouvert, tentative de connexion à', targetId);
             const isSignalingReconnect = this._everOpened;
@@ -929,27 +988,33 @@ class BridgePeerConnection {
             // Sur une réouverture de signalisation après une connexion historique, les
             // timeouts initiaux ont déjà été désarmés. Donner au nouveau canal son propre
             // délai borné évite alors un état intermédiaire sans aucune échéance. Sur le
-            // tout premier join, on garde au contraire le chrono GLOBAL démarré avant
-            // PeerJS (R37), sans le remettre à zéro ici.
-            if (isSignalingReconnect) {
+            // tout premier join, même si le WebSocket a déjà rouvert, on garde au
+            // contraire le chrono GLOBAL démarré avant PeerJS (R37) tant que le
+            // DataChannel invité n’a jamais été connecté.
+            if (isSignalingReconnect && this._guestEverConnected) {
                 this._clearTimers();
+                this._settled = false;
                 this._armTimeouts();
             }
-            const conn = this.peer.connect(targetId, { reliable: true, metadata: metadata || {} });
+            const conn = attemptPeer.connect(targetId, { reliable: true, metadata: metadata || {} });
             this.conns = [conn];
             this._wireConnection(conn, 0);
             if (this.handlers.onOpen) this.handlers.onOpen('guest', this.roomCode);
         });
 
-        this.peer.on('disconnected', () => {
-            if (generation !== this._roomJoinGeneration) return;
+        attemptPeer.on('disconnected', () => {
+            if (!isCurrent()) return;
             this.signalingOpen = false;
+            transportOpen = false;
             // Voir le correctif symétrique côté hôte (_attemptCreateRoom) : même bug de
             // boucle infinie possible ici pendant la toute première tentative de
             // connexion, pour la même raison (reconnect() ici entrant en conflit avec le
             // retry borné de 'error'). On ne tente ce reconnect() automatique qu'après une
             // première ouverture réussie.
-            if (!this._everOpened) return;
+            if (!this._everOpened) {
+                this._retryInitialGuest(metadata,generation,attemptPeer,'network');
+                return;
+            }
             this._log('Peer invité déconnecté du serveur de signalisation, tentative de reconnexion automatique...');
             // Voir échange avec Guillaume : c'est très probablement ce cas précis qui
             // laissait le bouton "🔌 Se reconnecter" ne jamais apparaître. La coupure au
@@ -972,27 +1037,23 @@ class BridgePeerConnection {
                 return;
             }
             this._postOpenReconnectAttempts++;
-            if (this.peer && !this.peer.destroyed) this.peer.reconnect();
+            if (!attemptPeer.destroyed) attemptPeer.reconnect();
             if (this.handlers.onSignalingDisconnected) this.handlers.onSignalingDisconnected();
         });
 
-        this.peer.on('error', (err) => {
-            if (generation !== this._roomJoinGeneration) return;
+        attemptPeer.on('error', (err) => {
+            if (!isCurrent()) return;
             this._log('Erreur Peer (invité) :', err.type, err);
             // Retry uniquement pour la toute première connexion (jamais ouverte ne serait-
             // ce qu'une fois) — passé ce cap, une erreur relève de 'disconnected'/reconnect()
             // ci-dessus, pas de ce mécanisme-ci. Contrairement à l'hôte, pas de cas
             // 'unavailable-id' possible ici : ce Peer n'a pas d'identifiant imposé.
-            const canRetry = !this._everOpened && this._connectRetries < MAX_INITIAL_CONNECT_RETRIES
-                && RETRIABLE_ERROR_TYPES.includes(err.type);
-            if (canRetry) {
-                this._connectRetries++;
-                this._log(`Nouvelle tentative de connexion (${this._connectRetries}/${MAX_INITIAL_CONNECT_RETRIES}) dans ${INITIAL_CONNECT_RETRY_DELAY_MS}ms...`);
-                if (this.peer && !this.peer.destroyed) this.peer.destroy();
-                setTimeout(() => this._attemptJoinRoom(metadata, generation), INITIAL_CONNECT_RETRY_DELAY_MS);
-                return;
-            }
+            if (this._retryInitialGuest(metadata,generation,attemptPeer,err.type)) return;
             this._clearTimers();
+            if (!this._everOpened) {
+                this.peer = null;
+                try { if (!attemptPeer.destroyed) attemptPeer.destroy(); } catch (_) {}
+            }
             if (this.handlers.onError) this.handlers.onError(err);
         });
     }

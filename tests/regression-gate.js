@@ -700,3 +700,5 @@ console.log('PLAY regression gate PASS');
 require('./host-startup-gate.js');
 require('./reservation-retry-gate.js');
 require('./robot-resilience-gate.js');
+
+require('./guest-startup-gate.js');
