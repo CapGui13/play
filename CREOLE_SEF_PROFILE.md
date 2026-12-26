@@ -63,3 +63,6 @@ Les deux accords sont confirmés. La nouvelle politique de recherche V16 ajoute 
 
 La nouvelle graine uniforme 2026122611 de 1000 donnes donne +26 IMP à V14/V15/V16, aucune différence appariée en résultat ; 61 suites insuffisamment couvertes et 14 conflits réservés pour V16. La recette intégrale ciblée de fit limite montre un gain relatif V15 +55 entre variantes mais un écart absolu −114 IMP face à GIB. Le Gambling reste expérimentale : 142/150 cas non contestés terminés, 8 non couverts et 0 annonce illégale ; concurrence et défense à résoudre.
 GC confirme à 01h08–01h10 : 1♠–2SA–3♥ naturel 4 cartes, forcing de manche, choix de manche ; 1M–2SA–3SA 5332 généralement 18–19, proposition naturelle malgré fit. Prochaine variante V17 sur ces choix.
+
+## V17/V18 : choix de manches sur 2SA limite
+V17 teste les accords 3♥/3SA. Sur 350 inédites structurées, V17 −242 contre V16 −214 : ne pas la retenir sans améliorer le jugement, même si les significations sont fixées. V18 expérimente la redemande 3SA naturelle sur 5332 18–19 H, plutôt que suivre un 4SA natif qui lit à tort Jacoby FM, et réserve 3♥ à un jeu réellement de manche avec quatre cœurs de qualité ou cinq cœurs. Options SEF_LIMIT_NATURAL_CHOICES + SEF_LIMIT_CHOICE_REFINEMENT. Recette indépendante engagée ; aucun branchement runtime.

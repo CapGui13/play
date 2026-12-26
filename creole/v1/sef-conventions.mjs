@@ -164,7 +164,7 @@ export function interpretRKCB3041(hand,trump,call){
  if(!possible.length)return null;
  return {trump,possibleCombined:possible,queenKnown:own.queen||reply.queen===true,own,reply};
 }
-export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,openingJudgment,userAgreementV13,completionStops,limitCalibration,vul}={}){
+export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,openingJudgment,userAgreementV13,completionStops,limitCalibration,vul,limitNaturalChoices,limitChoiceRefinement}={}){
  const h=readHand(hand),a=cleanAuction(dealer,seat,history);if(!h||!a)return null;
  const c=a.calls.join(' '),p=h.points,L=s=>h.cards[s].length;
  const qualityMinor=['C','D'].find(m=>L(m)>=5&&(/[AK]/.test(h.cards[m])||(/Q/.test(h.cards[m])&&/J/.test(h.cards[m]))));
@@ -296,6 +296,23 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,ope
  const limit=/^1([HS]) (2NT|3[HS])$/.exec(c);
  if(limit&&(limit[2]==='2NT'||limit[2]==='3'+limit[1])&&L(limit[1])>=5){
   const m=limit[1],f=fitEvaluation(hand,m,limit[2]==='2NT'?3:4);
+  if(limitNaturalChoices&&limit[2]==='2NT'&&f){
+   // GC explicitly confirmed 1S-2NT-3H = four+ hearts, forcing
+   // game, not a short-suit slam try. Only enter with game values.
+   const ownVul=vul==='All'||vul==='Both'||vul===('NS'.includes(seat)?'NS':'EW');
+   const gameValues=f.hld>=16||(limitCalibration&&f.hld===15&&ownVul);
+   if(m==='S'&&L('H')>=4&&gameValues&&(!limitChoiceRefinement||(f.hld>=16&&(L('H')>=5||/[AKQ]/.test(h.cards.H)))))
+    return result('3H','major-limit-natural-hearts',{...f,continuation:'limit-natural-hearts'});
+   // GC confirmed natural 3NT proposition on 5332, typically 18–19.
+   // Preserve the model's natural choice in that range and do not
+   // convert a real 4NT slam enquiry into a notrump game.
+   const stopper=s=>h.cards[s].includes('A')||(L(s)>=2&&h.cards[s].includes('K'))||(L(s)>=3&&h.cards[s].includes('Q'));
+   const sideStopped=[...SUITS].filter(t=>t!==m).every(stopper);
+   const weakTrump=[...h.cards[m]].filter(r=>'AKQ'.includes(r)).length<=1;
+   if(h.shape==='5332'&&p>=17&&p<=19&&(limitChoiceRefinement?p>=18||nativeCall==='3NT':nativeCall==='3NT'||(p>=18&&sideStopped&&weakTrump&&nativeCall!=='4NT'))){
+    return result('3NT','major-limit-natural-nt-proposal',{...f,continuation:'limit-nt-proposal'});
+   }
+  }
   // Preregistered 15-HLD calibration: 300 boundary deals, independent
   // 300 boundary holdout; objective duplicate IMP of 4M vs 3M. Only use
   // public fit count, own nominal HLD and actual vulnerability. Restrict
@@ -317,6 +334,24 @@ export function experimentalSefDecision({dealer,seat,history,hand,nativeCall,ope
   // 15 HLD and strong regular hands without a natural side suit need judgment.
 
  }
+ if(limitNaturalChoices&&c==='1S 2NT 3H'&&majorSupportClass(hand,'S')?.kind==='limit-three'){
+  // GC: opener already forces game. A genuine 4-4 heart fit is an
+  // attractive second game; without it, return to agreed spades.
+  return result(L('H')>=4?'4H':'4S','major-limit-choose-major',{continuation:'limit-game'});
+ }
+ if(limitNaturalChoices&&/^1S 2NT 3H 4[HS]$/.test(c)&&a.bids[0]?.seat===seat){
+  const f=fitEvaluation(hand,'S',3);if(f&&p<=17&&f.hld<=19)return result('PASS','major-limit-second-fit-game-stop');
+ }
+ const proposalNT=/^1([HS]) 2NT 3NT$/.exec(c);
+ if(limitNaturalChoices&&proposalNT&&majorSupportClass(hand,proposalNT[1])?.kind==='limit-three'){
+  const m=proposalNT[1],regular=['4333','4432','5332'].includes(h.shape);
+  // A proposal, not a mandatory continuation: flat hands can accept
+  // the notrump game while shortness is a reason to return to trump.
+  if(regular)return result('PASS','major-limit-accept-nt-proposal');
+  return result('4'+m,'major-limit-decline-nt-proposal',{continuation:'limit-game'});
+ }
+ if(limitNaturalChoices&&/^1([HS]) 2NT 3NT 4\1$/.test(c)&&a.bids[0]?.seat===seat&&p>=17&&p<=19&&h.shape==='5332')
+  return result('PASS','major-limit-nt-proposal-game-stop');
  const limitExplore=/^1([HS]) 2NT ([34])([CDHS])$/.exec(c);
  if(limitExplore&&limitExplore[1]!==limitExplore[3]){
   const m=limitExplore[1],f=majorSupportClass(hand,m);
