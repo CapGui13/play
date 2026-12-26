@@ -874,3 +874,67 @@ export function gcNaturalStaymanGame(q){
   return r('PASS','gc-natural-stayman-game-pass',true);
  return null;
 }
+
+// V83 research only. GC 26/12 17:44: direct 3NT after minor Texas
+// proposes that contract and shows shortage in the other minor. Preserve
+// native choice, never force 3NT just because a shortage is present.
+export function gcStrongMinorTexasV83(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const x=minorTexasRoute(h),base=q.nativeCall;
+ if(x){const {m,tail}=x,other=m==='C'?'D':'C',responder=h.b[1].seat===q.seat;
+  if(!tail.length&&responder&&h.p>=8&&h.L(m)>=6&&base==='3NT'&&h.L(other)<=1)
+    return h.r('3NT','gc-texas-other-minor-short',false);
+  if(tail.join(' ')==='3NT'&&!responder&&h.reg&&h.p>=15&&h.p<=17){
+   // The opener retains judgment; certify only compatible accepting or
+   // natural fit choices. In particular don't manufacture 5m with no fit.
+   if(base==='PASS'&&h.stop(other))return h.r(base,'gc-texas-nt-accept',true);
+   if(base==='5'+m&&h.L(m)>=2)return h.r(base,'gc-texas-nt-decline',true);
+   if(base==='4'+m&&h.L(m)>=3)return h.r(base,'gc-texas-nt-slam-try');
+  }
+  if(tail.join(' ')==='3NT 5'+m&&responder&&base==='PASS')return h.r(base,'gc-texas-minor-game-stop',true);
+ }
+ return gcStrongMinorTexasDecision(q);
+}
+// Only agreed trump auctions in the existing whitelist (plus direct 1H
+// Blackwood and French minor Texas). Recognition is exact and competitive
+// auctions are intentionally excluded. A new enquiry is not prescribed:
+// responses to the already asked queen/king question are encoded explicitly.
+export function gcSpecificKeycardContinuation(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,L,r,a}=h,idx=b.findIndex(e=>e.call==='4NT');if(idx<1||idx+2>=b.length)return null;
+ const prefix=b.slice(0,idx+1).map(e=>e.call),response=b[idx+1].call;
+ if(!['5C','5D','5H','5S'].includes(response))return null;
+ let trump=agreedTrumpRKCB(prefix);
+ if(!trump&&prefix.join(' ')==='1H 4NT')trump='H';
+ if(!trump&&q.strongMinorTexasKeycards===true){const x=minorTexasRoute(h);if(x&&x.tail[0]==='4NT')trump=x.m;}
+ if(!trump)return null;
+ const asker=b[idx].seat,partner=b[idx+1].seat,own=countKeycards(q.hand,trump),suits='CDHS';
+ const ordered=['5C','5D','5H','5S','5NT','6C','6D','6H','6S','6NT','7C','7D','7H','7S','7NT'];
+ const cmp=(v,w)=>ordered.indexOf(v)-ordered.indexOf(w);
+ const ask=ordered.slice(ordered.indexOf(response)+1).find(x=>x[0]==='5'&&x!=='5'+trump&&x!=='5NT');
+ const extra=b.slice(idx+2).map(e=>e.call);
+ const naturalContract=c=>['5'+trump,'6'+trump,'7'+trump,'6NT','7NT'].includes(c);
+ const advancedAsk=extra[0]==='5NT'||(['5C','5D'].includes(response)&&extra[0]===ask);
+ const plausibleReply=extra[0]==='5NT'?/^6[CDHS]$/.test(extra[1]||''):/^[56][CDHS]$/.test(extra[1]||'');
+ if(advancedAsk&&plausibleReply&&extra.length===2&&q.seat===asker){
+  if(q.nativeCall==='PASS'&&naturalContract(extra[1]))return r('PASS','gc-rkcb-advanced-stop',true);
+  if(naturalContract(q.nativeCall)&&L(trump)>=3)return r(q.nativeCall,'gc-rkcb-advanced-contract',true);
+ }
+ if(advancedAsk&&plausibleReply&&extra.length===3&&q.seat===partner&&naturalContract(extra[2])&&q.nativeCall==='PASS')return r('PASS','gc-rkcb-advanced-terminal-pass',true);
+ const kings=[...suits].filter(s=>s!==trump&&q.hand.split('.')[S.indexOf(s)].includes('K'));
+ const sideKing=kings.map(s=>'6'+s).find(x=>cmp(x,'6'+trump)<0&&isCallLegal(a,x,q.seat));
+ const queenKing=ordered.find(x=>/^[56][CDHS]$/.test(x)&&kings.includes(x[1])&&cmp(x,'6'+trump)<0&&isCallLegal(a,x,q.seat));
+ // Standard specific-king response: show cheapest side king below 6 trump;
+ // 6 trump denies a side king. Above-trump side kings are not guessed.
+ if(extra.length===1&&extra[0]==='5NT'&&q.seat===partner){
+  if(sideKing)return r(sideKing,'gc-rkcb-specific-king');
+  if(!kings.length)return r('6'+trump,'gc-rkcb-no-side-king');
+  return null;
+ }
+ if(extra.length!==1||!['5C','5D'].includes(response)||extra[0]!==ask||q.seat!==partner)return null;
+ const cheapestTrump=['5'+trump,'6'+trump].find(x=>isCallLegal(a,x,q.seat));
+ if(!own.queen)return cheapestTrump?r(cheapestTrump,'gc-rkcb-deny-queen'):null;
+ if(queenKing)return r(queenKing,'gc-rkcb-queen-and-king');
+ if(!kings.length&&cheapestTrump==='5'+trump)return r('6'+trump,'gc-rkcb-queen-no-side-king');
+ return null;
+}
