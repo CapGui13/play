@@ -1101,13 +1101,61 @@ function preferredRobotEngine(){return normalizeRobotEngine(loadStringPref('brid
 let robotEngine = preferredRobotEngine();
 function isServerCapableEngine(engine=robotEngine){return engine==='creole-server'||engine==='creole-auto';}
 
+// Présentation uniquement : le profil SEF exige un hôte live, un siège humain
+// et exactement trois robots. Les modes et décisions restent inchangés.
+function creoleSefDisplayEligible(engine = robotEngine) {
+    if (!CREOLE_SEF_BETA_BUILD || myRole !== 'host' || robotBiddingMode === 'passOnly' ||
+        !['creole', 'creole-auto', 'creole-server'].includes(engine)) return false;
+    const robotSeats = deals ? autoPassSeats : SEATS.filter(seat => !seatAssignment[seat]);
+    const deferred = deals ? deferredRoomMode : SEATS.some(seat => seatAssignment[seat] === SEAT_PENDING);
+    if (deferred || !Array.isArray(robotSeats) || robotSeats.length !== 3 || new Set(robotSeats).size !== 3) return false;
+    if (deals) {
+        const deal = deals[boardIndex], key = sefBoardKey(deal, robotSeats);
+        if (!key || sefLegacyBoards.has(key)) return false;
+        // Une ancienne donne sans journal vérifié peut rester native. Ne pas
+        // annoncer SEF sur une reprise qu'on sait inéligible.
+        try {
+            if (sessionStorage.getItem(sefJournalStorageKey(key) + ':legacy') === '1') return false;
+            const history = deal.auctionHistory || [];
+            if (history.some(entry => robotSeats.includes(entry.seat))) {
+                const journal = JSON.parse(sessionStorage.getItem(sefJournalStorageKey(key)) || 'null');
+                if (!Array.isArray(journal) || !history.every((entry, i) => !robotSeats.includes(entry.seat) ||
+                    journal.some(r => r.at === i && r.seat === entry.seat && r.call === entry.call))) return false;
+            }
+        } catch (_) {
+            if ((deal.auctionHistory || []).some(entry => robotSeats.includes(entry.seat))) return false;
+        }
+    }
+    return true;
+}
+
 function robotEngineLabel(engine = robotEngine) {
-    if (engine === 'creole-auto') return 'Creole';
-    if (engine === 'creole') return 'Creole (local)';
-    if (engine === 'creole-server') return 'Creole (serveur)';
-    if (engine === 'brl-sl') return 'BRL-SL';
-    if (engine === 'brl-rl-fsp') return 'BRL-RL-FSP';
-    return 'PONS';
+    if (['creole-auto', 'creole', 'creole-server'].includes(engine)) return creoleSefDisplayEligible(engine) ? 'Creole SEF' : 'Creole';
+    if (engine === 'brl-sl' || engine === 'brl-rl-fsp') return 'BRL';
+    return 'Pons';
+}
+
+function updateRobotEngineLabels() {
+    const select = document.getElementById('robotEngineSelect');
+    if (!select) return;
+    const option = select.querySelector?.('option[value="creole-auto"]');
+    const eligible = creoleSefDisplayEligible('creole-auto');
+    const seats = deals ? autoPassSeats : SEATS.filter(seat => !seatAssignment[seat]);
+    const deferred = deals ? deferredRoomMode : SEATS.some(seat => seatAssignment[seat] === SEAT_PENDING);
+    const detail = eligible
+        ? 'Creole SEF : nouvelles donnes live, un humain et trois robots.'
+        : robotBiddingMode === 'passOnly' ? 'Robots désactivés. Le profil SEF exige un humain et trois robots en live.'
+        : !seats?.length ? 'Aucun robot : le moteur est inactif.'
+        : deferred ? 'Creole SEF indisponible en différé. Avec des robots, choisissez Pons.'
+        : 'Creole natif ici : SEF réservé au live avec un humain et trois robots.';
+    if (option) {
+        const label = eligible ? 'Creole SEF' : 'Creole';
+        if (option.textContent !== label) option.textContent = label;
+        option.title = detail;
+    }
+    const selected = select.value === 'creole-auto';
+    select.title = selected ? detail : '';
+    select.setAttribute('aria-label', "Moteur d'enchères des robots" + (selected ? '. ' + detail : ''));
 }
 
 function updateRobotEngineOptionUi() {
@@ -1116,6 +1164,7 @@ function updateRobotEngineOptionUi() {
         select.value = normalizeRobotEngine(robotEngine);
         select.disabled = robotBiddingMode === 'passOnly';
     }
+    updateRobotEngineLabels();
     const shortNtCheckbox = document.getElementById('robotShortNtModeCheckbox');
     if (shortNtCheckbox) {
         shortNtCheckbox.checked = !!robotShortNtMode;
@@ -1526,7 +1575,7 @@ async function decideSefBoardIfEligible(turnSeat,deal,hist,robotSeats){
  if(engine==='creole'&&!creoleEngine?.isReady())await ensureCreoleClientReady();
  if(engine==='creole-auto')prepareAutoCache();
  const runtime=await getSefBoardRuntime();
- try{const o=await runtime.decide({host:true,boardKey:key,deal,history:hist,seat:turnSeat,robotSeats,isCurrent:stillCurrent});if(o.coverage==='unresolved-continuation')pushDebugLog('Créole SEF : jugement naturel non certifié ('+o.source+')');return {call:o.call,explanation:'Creole · SEF',engine:'creole-sef'};}
+ try{const o=await runtime.decide({host:true,boardKey:key,deal,history:hist,seat:turnSeat,robotSeats,isCurrent:stillCurrent});if(o.coverage==='unresolved-continuation')pushDebugLog('Créole SEF : jugement naturel non certifié ('+o.source+')');return {call:o.call,explanation:'Creole SEF',engine:'creole-sef'};}
  catch(e){if(e?.code!=='resume-sef-history-unverified')throw e;sefLegacyBoards.add(key);try{sessionStorage.setItem(sefJournalStorageKey(key)+':legacy','1');}catch{}pushDebugLog('Créole natif : reprise d’une ancienne donne sans journal SEF ; profil SEF sur la prochaine donne.');return null;}
 }
 
@@ -9460,6 +9509,7 @@ function renderLobby() {
     renderParticipantsList();
     renderSeatAssignmentGrid();
     renderHostTransferWidget();
+    updateRobotEngineLabels();
 }
 
 // Vrai si ce participant occupe un siège à la table — utilisé pour la coloration de son
@@ -11350,7 +11400,7 @@ async function startGameAsHostOnce(actionToken) {
                 setHostSetupMessage('Le moteur PONS n’a pas pu être chargé. Le diagnostic ci-dessous indique maintenant l’étape exacte.', false);
                 showPonsFailureDiagnostic();
             } else if (isServerCapableEngine(launchEngine)) {
-                setHostSetupMessage('Creole : '+remoteErrorText(err)+' Relance pour réessayer, ou choisis PONS / BRL-SL si le problème persiste.',false);
+                setHostSetupMessage('Creole : '+remoteErrorText(err)+' Relance pour réessayer, ou choisis Pons / BRL si le problème persiste.',false);
             } else if (launchEngine === 'creole') {
                 setHostSetupMessage('Creole : ' + (creoleFailureText || 'Préparation interrompue.') + ' Relance pour réessayer, ou copie le diagnostic.', false);
             } else {
