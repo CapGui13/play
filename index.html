@@ -184,13 +184,6 @@
                 <button id="joinRoomBtn" class="btn btn-secondary" data-ui-touchstart="blur-active" data-ui-click="join-room">Rejoindre</button>
             </div>
         </div>
-        <details id="creoleLandingCacheSettings" class="creole-cache-settings" hidden>
-          <summary>Options de connexion</summary>
-          <div class="creole-cache-settings-content">
-            <label><input id="creoleLandingCacheCheckbox" type="checkbox" data-ui-change="creole-auto-cache"> Préparer Creole en arrière-plan sur cet appareil</label>
-            <p>Environ 65 Mio, une fois par version. Sans cache, Creole utilise le serveur.</p>
-          </div>
-        </details>
         <div id="landingError" class="error-banner" role="alert" style="display:none;"></div>
         <div style="text-align:center;margin:0.75rem 0"><button type="button" class="btn btn-secondary btn-small" data-ui-click="report-entry-bug" title="Partager les traces locales du dernier incident">🐞 Diagnostic / dernier incident</button></div>
 
@@ -284,9 +277,8 @@
                         <label for="robotEngineSelect">Moteur d'enchères</label>
                         <select id="robotEngineSelect" data-ui-change="robot-engine" aria-label="Moteur d'enchères des robots">
                             <option value="pons">PONS v2.61</option>
-                            <option value="brl-sl">BRL-SL — recommandé (style WBridge5)</option>
+                            <option value="brl-sl">BRL-SL</option>
                             <option value="creole-auto">Creole</option>
-                            <option value="brl-rl-fsp" disabled>BRL-RL-FSP — désactivé (expérimental self-play)</option>
                         </select>
                     </div>
                 </div>
@@ -316,14 +308,6 @@
 
         <div id="ponsBuildBadge" style="max-width:980px;margin:6px auto;font:700 12px Segoe UI;color:#d9b84c;">MOTEURS ROBOTS : PONS BIG v2.61 + BRL-SL + Creole (bêta)</div>
         <div id="ponsEngineStatus" class="wbridge-status is-offline">🧠 PONS : prêt à charger au besoin</div>
-        <details id="creoleAutoCacheRow" class="creole-cache-settings" hidden>
-          <summary>Options de connexion</summary>
-          <div class="creole-cache-settings-content">
-            <label><input id="creoleAutoCacheCheckbox" type="checkbox" data-ui-change="creole-auto-cache"> Préparer Creole en arrière-plan sur cet appareil</label>
-            <p>Environ 65 Mio, une fois par version. Sans cache, Creole utilise le serveur.</p>
-            <div id="creoleEngineStatus" class="wbridge-status is-offline" hidden></div>
-          </div>
-        </details>
         <button type="button" class="btn btn-secondary btn-small" id="creoleEngineDiagnostic" data-ui-click="report-entry-bug" hidden>Copier le diagnostic Creole</button>
 
         <div id="hostSetupPanel" class="host-setup-panel" style="display:none;">

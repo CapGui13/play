@@ -11,7 +11,7 @@ function make(){
  const run=s=>vm.runInContext(s,ctx), downloads=()=>workers.map(w=>w.sent?.download);
  return {ctx,workers,run,downloads,prefs,boxes};
 }
-let h=make();h.run('prepareAutoCache()');h.run('uiSetCreoleCacheEnabled(true)');assert.deepEqual(h.downloads(),[false]);h.workers[0].emit('missing');assert.deepEqual(h.downloads(),[false,true],'early tap must start download before lobby');assert.equal(h.prefs.bridgeBidCreoleCacheEnabled,true);assert.equal(h.boxes.creoleLandingCacheCheckbox.checked,true);h.workers[1].emit('missing');assert.deepEqual(h.downloads(),[false,true],'no download retry loop');
+let h=make();h.run('prepareAutoCache()');h.run('uiSetCreoleCacheEnabled(true)');assert.deepEqual(h.downloads(),[false]);h.workers[0].emit('missing');assert.deepEqual(h.downloads(),[false,true],'early tap must start download before lobby');assert.equal(h.prefs.bridgeBidCreoleCacheEnabled,true);assert.equal(h.boxes.entryDiagnosticCreoleCache.checked,true);h.workers[1].emit('missing');assert.deepEqual(h.downloads(),[false,true],'no download retry loop');
 h=make();h.run('prepareAutoCache()');h.workers[0].emit('missing');h.run('uiSetCreoleCacheEnabled(true)');assert.deepEqual(h.downloads(),[false,true],'late tap');
 for(const condition of ['navigator.onLine=false','document.visibilityState="hidden"','constrained=true','myRole="guest"','robotEngine="pons"','robotBiddingMode="passOnly"','location.search="?room=1234"','myRole="host";seatAssignment={N:"host",E:"guest",S:"host",W:"guest"}']){
  h=make();h.run('prepareAutoCache()');h.run('uiSetCreoleCacheEnabled(true)');h.run(condition);h.workers[0].emit('missing');assert.deepEqual(h.downloads(),[false],condition);
