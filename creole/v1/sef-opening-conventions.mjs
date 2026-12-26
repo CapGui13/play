@@ -27,6 +27,15 @@ export function roudiDecision(q){
  const sixInvite=q.roudiRefinement||q.roudiPolicy==='six';
  const otherMajor=q.roudiRefinement||q.roudiPolicy==='other';
  const nt13=q.roudiRefinement||q.roudiPolicy==='nt13';
+ // Natural weak return to diamonds: retain Creole's actual 2D decision
+ // only when the hand fits the natural target meaning, then stop opposite.
+ // Do not infer this equivalence in competition or upgrade a weak reply.
+ if(q.roudiNaturalDiamond){
+  const weak=/^1([CD]) 1([HS]) 1NT$/.exec(seq);
+  if(weak&&L(weak[2])===4&&L('D')>=5&&p.hl>=5&&p.hl<=10&&q.nativeCall==='2D')return choice(q,'2D','roudi-natural-diamond-equivalent',{continuation:'natural-diamond-stop'});
+  const stop=/^1[CD] 1[HS] 1NT 2D$/.exec(seq);
+  if(stop&&regular&&p.points>=12&&p.points<=14)return choice(q,'PASS','roudi-natural-diamond-stop',{terminal:true});
+ }
  const r=/^1[CD] 1([HS]) 1NT(?: (2C)(?: (2[HSD]))?)?$/.exec(seq);
  if(r){
   const m=r[1],other=m==='H'?'S':'H',weakClubs=L(m)===4&&L('C')>=6&&p.hl>=5&&p.hl<=10;
