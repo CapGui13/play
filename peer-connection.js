@@ -56,6 +56,8 @@ const INITIAL_CONNECT_RETRY_DELAY_MS = 1500;
 // Un socket silencieux ne doit pas consommer tout le budget de 45 s.
 const HOST_SIGNAL_ATTEMPT_TIMEOUT_MS = 18000;
 const GUEST_SIGNAL_ATTEMPT_TIMEOUT_MS = 18000;
+// Un hôte peut encore être en train de s’enregistrer quand le serveur annonce EXPIRE.
+const GUEST_HOST_LOOKUP_RETRY_DELAYS_MS = [2500, 5000];
 // Reconnexions automatiques via peer.reconnect() APRÈS une première connexion réussie
 // (voir 'disconnected' dans _attemptCreateRoom/_attemptJoinRoom) : bornées elles aussi,
 // par sécurité, au cas où le réseau resterait durablement indisponible même après un
@@ -573,6 +575,7 @@ class BridgePeerConnection {
         // PeerJS — qui a justement besoin de onicecandidate pour transmettre les candidats
         // à l'autre joueur. Écraser cette référence casserait l'échange ICE en silence.
         const attachPCDiagnostics = () => {
+            if (!isCurrentGuestChannel()) return;
             const pc = conn.peerConnection;
             if (!pc) {
                 if (!conn.open) setTimeout(attachPCDiagnostics, 150);
@@ -593,6 +596,7 @@ class BridgePeerConnection {
             // jamais rien ici.
             let iceStuckTimer = null;
             pc.addEventListener('iceconnectionstatechange', () => {
+                if (!isCurrentGuestChannel()) return;
                 this._log(`[#${guestIndex}] État ICE (peerConnection) :`, pc.iceConnectionState);
                 const state = pc.iceConnectionState;
                 if (state === 'disconnected' || state === 'failed') {
@@ -616,6 +620,7 @@ class BridgePeerConnection {
                 }
             });
             pc.addEventListener('icecandidate', (event) => {
+                if (!isCurrentGuestChannel()) return;
                 if (event.candidate) {
                     const parts = event.candidate.candidate.split(' ');
                     const typIndex = parts.indexOf('typ');
@@ -626,6 +631,7 @@ class BridgePeerConnection {
                 }
             });
             pc.addEventListener('icecandidateerror', (event) => {
+                if (!isCurrentGuestChannel()) return;
                 this._log(`[#${guestIndex}] Erreur candidat ICE :`, event.errorCode, event.errorText, event.url);
             });
         };
@@ -901,20 +907,32 @@ class BridgePeerConnection {
     // de salon, lui, ne change pas d'une tentative à l'autre (contrairement à
     // _attemptCreateRoom côté hôte).
     _retryInitialGuest(metadata, generation, attemptPeer, reason) {
-        if (generation !== this._roomJoinGeneration || this.peer !== attemptPeer || this._everOpened) return false;
+        const hostLookup = reason === 'peer-unavailable' && this._everOpened;
+        if (generation !== this._roomJoinGeneration || this.peer !== attemptPeer || this._guestEverConnected) return false;
+        if (this._everOpened && !hostLookup) return false;
         if (this._connectRetries >= MAX_INITIAL_CONNECT_RETRIES) return false;
-        if (!(reason === 'signal-timeout' || RETRIABLE_ERROR_TYPES.includes(reason))) return false;
+        if (!(hostLookup || reason === 'signal-timeout' || RETRIABLE_ERROR_TYPES.includes(reason))) return false;
+        const delay = hostLookup ? GUEST_HOST_LOOKUP_RETRY_DELAYS_MS[this._connectRetries] : INITIAL_CONNECT_RETRY_DELAY_MS;
         this._connectRetries++;
         this._clearGuestAttemptTimers();
         // Détacher AVANT destroy : événements synchrones ou tardifs du Peer abandonné.
         this.peer = null;
+        this.signalingOpen = false;
+        this._everOpened = false;
+        this._settled = false;
+        // EXPIRE chez PeerJS 1.5.4 n’identifie pas la DataConnection. Un Peer neuf
+        // isole donc les événements tardifs de l’ancien essai, sans redemander le TURN.
+        const obsoleteConnections = this.conns;
+        this.conns = [];
+        obsoleteConnections.forEach(conn => { try { if (conn) conn.close(); } catch (_) {} });
         try { if (!attemptPeer.destroyed) attemptPeer.destroy(); } catch (_) {}
-        peerPerf('join-signaling-retry', { reason, reuseCode:true });
+        peerPerf('join-signaling-retry', { reason, reuseCode:true, delay });
         this._log(`Nouvelle tentative de signalisation invitée (${this._connectRetries}/${MAX_INITIAL_CONNECT_RETRIES})`);
         this._guestRetryTimeoutId = setTimeout(() => {
             this._guestRetryTimeoutId = null;
             if (generation === this._roomJoinGeneration) this._attemptJoinRoom(metadata,generation);
-        }, INITIAL_CONNECT_RETRY_DELAY_MS);
+        }, delay);
+        if (hostLookup && this.handlers.onInitialPeerUnavailable) this.handlers.onInitialPeerUnavailable();
         return true;
     }
 
@@ -1050,10 +1068,9 @@ class BridgePeerConnection {
             // 'unavailable-id' possible ici : ce Peer n'a pas d'identifiant imposé.
             if (this._retryInitialGuest(metadata,generation,attemptPeer,err.type)) return;
             this._clearTimers();
-            if (!this._everOpened) {
-                this.peer = null;
-                try { if (!attemptPeer.destroyed) attemptPeer.destroy(); } catch (_) {}
-            }
+            // L’ouverture de la seule signalisation ne prouve pas qu’un hôte a répondu.
+            // Si le premier canal n’a jamais ouvert, abandonner réellement le dernier essai.
+            if (!this._guestEverConnected) this.destroy();
             if (this.handlers.onError) this.handlers.onError(err);
         });
     }

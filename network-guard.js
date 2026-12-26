@@ -3,6 +3,7 @@
 'use strict';
 const KEY='playNetworkTraceV1', MAX=160;
 let memory=[], seq=0, traceLoaded=false, traceTimer=null, traceDirty=false;
+const TIMING_FIELDS=['headersMs','dnsMs','connectMs','tlsMs','waitMs','bodyMs','reserveServerMs'];
 function loadTrace() {
     if(traceLoaded)return;
     traceLoaded=true;
@@ -24,6 +25,7 @@ function record(label,phase,detail={}) {
     if(Number.isFinite(detail.ms)) e.ms=Math.round(detail.ms);
     if(Number.isFinite(detail.status)) e.status=detail.status;
     if(typeof detail.id==='string') e.id=detail.id.slice(0,80);
+    for(const k of TIMING_FIELDS){const v=detail[k];if(Number.isFinite(v)&&v>=0&&v<=600000)e[k]=Math.round(v);}
     memory.push(e);if(memory.length>MAX)memory.splice(0,memory.length-MAX);
     traceDirty=true;scheduleTrace();
     incidentFromNetwork(e.label,phase,e.status);
@@ -35,10 +37,35 @@ function clear(){
     try{root.sessionStorage.removeItem(KEY)}catch(_){}
 }
 if(typeof root.addEventListener==='function')root.addEventListener('pagehide',flushTrace);
+// Read the browser's existing Resource Timing entry, never send a probe or store a URL.
+// A cross-origin service without Timing-Allow-Origin hides most timestamps. Missing
+// timestamps must stay absent (zero would falsely suggest an instant network phase).
+function resourceTiming(url, started) {
+    try {
+        const perf=root.performance;
+        if(!perf||!Number.isFinite(started)||typeof perf.getEntriesByName!=='function')return {};
+        const name=new URL(String(url),root.location?.href).href;
+        const candidates=perf.getEntriesByName(name,'resource').filter(e=>e.initiatorType==='fetch'&&e.startTime>=started-1&&e.responseEnd>0);
+        if(candidates.length!==1)return {};
+        const e=candidates[0], out={};
+        const interval=(key,a,b)=>{if(Number.isFinite(a)&&Number.isFinite(b)&&a>0&&b>=a)out[key]=b-a;};
+        interval('dnsMs',e.domainLookupStart,e.domainLookupEnd);
+        interval('connectMs',e.connectStart,e.connectEnd);
+        interval('tlsMs',e.secureConnectionStart,e.connectEnd);
+        interval('waitMs',e.requestStart,e.responseStart);
+        interval('bodyMs',e.responseStart,e.responseEnd);
+        const reserve=(e.serverTiming||[]).find(t=>t.name==='reserve');
+        if(reserve&&Number.isFinite(reserve.duration)&&reserve.duration>=0)out.reserveServerMs=reserve.duration;
+        return out;
+    } catch (_) {return {};}
+}
 async function boundedFetch(label,url,options={},timeoutMs=12000){
     const started=Date.now(),id=started.toString(36)+'-'+Math.random().toString(36).slice(2,8)+'-'+(++seq);
     const controller=new AbortController(), upstream=options.signal;
-    let timer,timedOut=false;
+    let timer,timedOut=false,headersMs;
+    let startedPerformance=null;
+    try{if(typeof root.performance?.now==='function')startedPerformance=root.performance.now();}catch(_){}
+    const observedTiming=()=>({...resourceTiming(url,startedPerformance),headersMs});
     const forwardAbort=()=>controller.abort();
     if(upstream){if(upstream.aborted) forwardAbort();else upstream.addEventListener('abort',forwardAbort,{once:true});}
     record(label,'begin',{id});
@@ -49,15 +76,16 @@ async function boundedFetch(label,url,options={},timeoutMs=12000){
         },timeoutMs);});
         const request=(async()=>{
             const r=await root.fetch(url,{...options,signal:controller.signal});
+            headersMs=Date.now()-started;
             // fetch se résout aux en-têtes ; attendre aussi le corps.
             if(typeof r.clone==='function') await r.clone().arrayBuffer();
             return r;
         })();
         const r=await Promise.race([request,deadline]);
-        record(label,r.ok?'ok':'http-error',{id,ms:Date.now()-started,status:r.status});
+        record(label,r.ok?'ok':'http-error',{id,ms:Date.now()-started,status:r.status,...observedTiming()});
         return r;
     }catch(error){
-        record(label,timedOut?'timeout':controller.signal.aborted?'aborted':'error',{id,ms:Date.now()-started});
+        record(label,timedOut?'timeout':controller.signal.aborted?'aborted':'error',{id,ms:Date.now()-started,...observedTiming()});
         if(timedOut){const e=new Error('Délai réseau dépassé : '+label);e.name='TimeoutError';throw e;}
         throw error;
     }finally{clearTimeout(timer);if(upstream)upstream.removeEventListener('abort',forwardAbort);}
