@@ -385,3 +385,45 @@ export function gcMinor54SlamProjected(q){
  if(gcMinor54SlamView(q))return null;
  return gcMinor54ProjectedRefined(q);
 }
+
+// V54: GC answered yes 26/12 12h34 to 4m natural forcing, 5-card
+// minor with slam ambition, after 1NT–3M(short)–3NT. Follow-ups below
+// are transparent research hypotheses, not accepted convention changes.
+// Only the bidder's own hand and public auction are used; one native query.
+export function gcMinor54NaturalTry(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,c,L,p,pts,r}=h;
+ const start=/^1NT 3([HS]) 3NT$/.exec(c);
+ if(start&&b[1].seat===q.seat&&p>=13&&Math.min(L('C'),L('D'))===4&&Math.max(L('C'),L('D'))===5&&L(start[1])===1&&L(start[1]==='H'?'S':'H')===3){
+  const trump=L('C')===5?'C':'D';if(pts(trump)>=4&&(!q.naturalTrySelective||q.nativeCall==='4'+trump))return r('4'+trump,'gc54-natural-five-card-slam-try');
+ }
+ const trial=/^1NT 3([HS]) 3NT 4([CD])(?: (.*))?$/.exec(c);
+ if(!trial)return null;
+ const short=trial[1],trump=trial[2],rest=(trial[3]||'').split(' ').filter(Boolean),opener=b[0].seat===q.seat,responder=b[1].seat===q.seat;
+ if(!opener&&!responder)return null;
+ if(responder&&L(trump)!==5)return null; // actual 4m promises a five-card minor
+ const keyI=rest.indexOf('4NT');
+ if(rest.length&&/^[56][CD]$/.test(rest.at(-1))&&(keyI<0||rest.length>keyI+2))return r('PASS','gc54-natural-try-final',true);
+ // With no fit, 4NT is a natural retreat: no invented Blackwood without agreed fit.
+ if(!rest.length&&opener&&L(trump)<3)return r('4NT','gc54-natural-try-no-fit');
+ if(rest.length===1&&rest[0]==='4NT'&&responder)return r('PASS','gc54-natural-try-nt-final',true);
+ if(opener&&L(trump)<3)return null;
+ const own=countKeycards(q.hand,trump),sides=[...S].filter(s=>s!==trump),card=s=>q.hand.split('.')[S.indexOf(s)],control=s=>L(s)<=1||/[AK]/.test(card(s)),controls=new Set(rest.slice(0,keyI<0?rest.length:keyI).map(x=>x.at(-1)));controls.add(short);
+ if(keyI>=0){
+  if(keyI===0)return null; // a prior cue explicitly agreed the fit
+  if(rest.length===keyI+1){const ans=encodeRKCB3041(own.keycards,own.queen);return ans?r(ans,'gc54-natural-try-keycard-response'):null;}
+  if(rest.length===keyI+2){const info=interpretRKCB3041(q.hand,trump,rest.at(-1));if(!info)return null;if(Math.min(...info.possibleCombined)>=4&&info.queenKnown)return r('6'+trump,'gc54-natural-try-chelem',true);if(rest.at(-1)==='5'+trump)return r('PASS','gc54-natural-try-keycard-stop',true);if(isCallLegal(h.a,'5'+trump,q.seat))return r('5'+trump,'gc54-natural-try-keycard-stop',true);return null;}
+  return null;
+ }
+ // A 4-level side-suit cue means acceptance of the fit in this candidate.
+ // Do not jump to keycards with no fit announcement; 5m is signoff.
+ const fitConfirmed=rest.length>0&&rest.every(x=>/^4[CDHS]$/.test(x)&&x.at(-1)!==trump);
+ if(rest.length&&!fitConfirmed)return null;
+ if(opener&&!rest.length&&p<=15)return r('5'+trump,'gc54-natural-try-minimum',true);
+ const all=sides.every(s=>controls.has(s)||control(s));
+ if(fitConfirmed&&all&&own.keycards>=3&&own.queen&&isCallLegal(h.a,'4NT',q.seat))return r('4NT','gc54-natural-try-keycards');
+ const next=['4D','4H','4S'].find(call=>call.at(-1)!==trump&&!controls.has(call.at(-1))&&control(call.at(-1))&&isCallLegal(h.a,call,q.seat));
+ if(next)return r(next,'gc54-natural-try-control');
+ // If only the singleton has been shown and no cue is legal, stop safely.
+ return r('5'+trump,'gc54-natural-try-signoff',true);
+}
