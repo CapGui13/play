@@ -14469,7 +14469,117 @@ function renderMyHands() {
 // CALCUL de l'explication continue de tourner et d'être stocké sur chaque entrée
 // (utile ailleurs, ex. export de session), seul le petit point tapable est désactivé ici.
 // Pour le réactiver : décommenter le bloc `if (!explanation) return inner;` ci-dessous.
-function formatCallCellHtml(entry) {
+function isCreoleSefExplanation(value){return value==='Creole SEF'||value==='Creole · SEF';}
+// Public-only convention card. No hands, model logits, journal, HCP evaluation or
+// decision-state input. Every text describes the agreed meaning, not actual holdings.
+function creolePublicAlert(dealer, history, index) {
+    if (!Array.isArray(history) || !SEATS.includes(dealer) || !Number.isInteger(index) || index<0 || index>=history.length || index>=47) return null;
+    const target=history[index];
+    if (!isCreoleSefExplanation(target?.explanation) || !/^[1-7](?:NT|[CDHS])$/.test(target.call||'')) return null;
+    const a=[];
+    for (let i=0;i<=index;i++) {
+        const x=history[i];
+        if (!x || typeof x.call!=='string' || !/^(?:PASS|X|XX|[1-7](?:NT|[CDHS]))$/.test(x.call) || x.seat!==currentTurnSeat(dealer,a) || !isCallLegal(a,x.call,x.seat)) return null;
+        a.push({seat:x.seat,call:x.call});
+    }
+    const b=a.map((x,at)=>({...x,at})).filter(x=>x.call!=='PASS');
+    if (!b.length || b.some(x=>x.call==='X'||x.call==='XX')) return null;
+    const c=b.map(x=>x.call).join(' '), same=(x,y)=>partnershipOf(x)===partnershipOf(y), own=b.every(x=>same(x.seat,target.seat));
+    const suit={C:'trèfle',D:'carreau',H:'cœur',S:'pique'}, alert=(title,text)=>({title,text:'Accord du système : '+text});
+    const opening=b[0],partner=b[1];
+    if (own && b.some((x,i)=>x.seat!==b[i%2].seat)) return null;
+    if (own && b.length===1) {
+        if(c==='2C') return alert('2♣ fort','ouverture forte, artificielle.');
+        if(c==='3NT') return alert('3SA Gambling','ouverture de barrage avec une longue mineure affranchie.');
+        return null;
+    }
+    if (own && c==='2C 2D') return alert('Relais fort','2♦ relais d’attente sur 2♣ fort.');
+    if (own && b.length===2 && opening.call==='1NT') {
+        const t={
+            '2C':['Stayman','recherche d’une majeure quatrième ; une invitation sans majeure reste possible selon la main.'],
+            '2D':['Texas cœur','demande de nommer les cœurs.'],
+            '2H':['Texas pique','demande de nommer les piques.'],
+            '2S':['Texas trèfle','demande de nommer les trèfles.'],
+            '2NT':['Texas carreau','demande de nommer les carreaux.'],
+            '3C':['Double Stayman','recherche d’une majeure cinquième.'],
+            '3D':['Bicolore mineur','au moins cinq cartes dans chaque mineure, forcing de manche.'],
+            '3H':['Courte à cœur','courte à cœur et trois cartes à pique, bicolore mineur.'],
+            '3S':['Courte à pique','courte à pique et trois cartes à cœur, bicolore mineur.']
+        }[target.call]; if(t)return alert(...t);
+    }
+    if (own && c==='1NT 2C 2D') return alert('Réponse Stayman','pas de majeure quatrième.');
+    if (own && c==='1NT 2C 2NT') return alert('Réponse Stayman','les deux majeures quatrièmes, zone minimum.');
+    if (own && c==='1NT 2C 3C') return alert('Réponse Stayman','les deux majeures quatrièmes, zone maximum.');
+    if (own && c==='1NT 3C 3D') return alert('Réponse double Stayman','pas de majeure cinquième.');
+    if (own && /^1NT (?:2C 2D|3C 3D) 3[HS]$/.test(c)) {
+        const opposite=target.call.endsWith('H')?'pique':'cœur';
+        return alert(c.startsWith('1NT 2C')?'Chassé-croisé':'Double Stayman croisé',c.startsWith('1NT 2C')?'majeure cinquième à '+opposite+', quatre cartes dans la majeure nommée.':'majeure quatrième à '+opposite+'.');
+    }
+    if (own && c==='1NT 2S 2NT') return alert('Texas trèfle positif','modulation positive dans les trèfles.');
+    if (own && c==='1NT 2NT 3C') return alert('Texas carreau positif','modulation positive dans les carreaux.');
+    if (own && /^1NT (?:2S 2NT|2S 3C|2NT 3C|2NT 3D) 3[HS]$/.test(c)) return alert('Texas mineur : courte','courte à '+suit[target.call.at(-1)]+'.');
+    if (own && /^1NT (?:2S 2NT|2S 3C|2NT 3C|2NT 3D) 4NT$/.test(c)) return alert('Blackwood','demande de clés à l’atout mineur du Texas.');
+    if (own && /^1[HS] (?:2NT|2C)$/.test(c)) {
+        const m=opening.call.at(-1), passed=a.slice(0,opening.at).some(x=>x.seat===target.seat&&x.call==='PASS');
+        if(target.call==='2C'&&passed&&opening.at>=2) return alert('Drury','soutien limite à '+suit[m]+' avec trois ou quatre atouts.');
+        if(target.call==='2NT'&&!passed) return alert('2SA fitté','soutien limite à '+suit[m]+', 11–12 HLD et trois atouts.');
+    }
+    if (own && /^1[HS] 2C 2D$/.test(c)&&opening.at>=2&&a.slice(0,opening.at).some(x=>x.seat===partner.seat&&x.call==='PASS')) return alert('Réponse Drury','ouverture normale, intérêt pour la manche.');
+    if (own && /^1[CD] 1[HS] 1NT 2C$/.test(c)) return alert('Roudi','relais qui demande de préciser la force et le soutien dans la majeure du répondant.');
+    if (own && /^1[CD] 1[HS] 1NT 2C 2D$/.test(c)) return alert('Réponse Roudi','pas de soutien de trois cartes dans la majeure du répondant.');
+    if (own && /^1[CD] 1[HS] 1NT 2C 2H$/.test(c)) return alert('Réponse Roudi','trois cartes dans la majeure du répondant, ouverture minimum.');
+    if (own && /^1[CD] 1[HS] 1NT 2C 2S$/.test(c)) return alert('Réponse Roudi','trois cartes dans la majeure du répondant, ouverture maximum.');
+    if (own && /^1H (?:3S|4C|4D)$|^1S (?:4C|4D|4H)$/.test(c)&&!a.slice(0,opening.at).some(x=>x.seat===target.seat&&x.call==='PASS')) return alert('Splinter','fit dans la majeure ouverte et courte à '+suit[target.call.at(-1)]+'.');
+    if (own && c==='1H 1S 1NT 3H 3NT') return alert('3SA non sérieux','coopération pour le chelem à cœur, sans enthousiasme ; ce n’est pas une proposition naturelle de jouer 3SA.');
+    if (own && /^1H 1S 1NT 3H 3NT 4[CDS]$/.test(c)) return alert('Contrôle','contrôle à '+suit[target.call.at(-1)]+' dans une recherche de chelem à cœur.');
+    if (own && c==='1H 1S 1NT 3H 3NT 4NT') return alert('Blackwood','demande de clés à l’atout cœur.');
+    if (own && /^1[HS] 2NT 4NT$/.test(c)) return alert('Blackwood','demande de clés dans la majeure fittée.');
+    if (own && /^3NT [45]C$/.test(c)) return alert('Gambling : passe ou corrige','jouer la mineure longue de l’ouvreur au palier choisi.');
+    // Direct Multi-Landy. No ambiguous double, no intervention after another bid.
+    if (!own && opening.call==='1NT' && b.length===2 && !same(opening.seat,target.seat)&&index===opening.at+1) {
+        const x={'2C':['Landy','bicolore majeur.'],'2D':['Multi-Landy','unicolore dans une majeure non précisée.'],'2H':['Multi-Landy','cœurs et une mineure.'],'2S':['Multi-Landy','piques et une mineure.']}[target.call];if(x)return alert(...x);
+    }
+    if (!own && c==='1NT 2C 2D' && b[1].at===opening.at+1 && same(partner.seat,target.seat) && !same(opening.seat,target.seat) && target.seat!==partner.seat) return alert('Réponse Landy','pas de préférence entre les deux majeures.');
+    if (!own && c==='1NT 2D 2H' && b[1].at===opening.at+1 && same(partner.seat,target.seat) && !same(opening.seat,target.seat) && target.seat!==partner.seat) return alert('Réponse Multi-Landy','passe ou corrige dans l’autre majeure.');
+    return null;
+}
+
+let creoleAlertDialogContext=null;
+function creoleAlertContext(index) {
+    if(!CREOLE_SEF_BETA_BUILD||!deals?.[boardIndex])return null;
+    const deal=currentDeal(),alert=creolePublicAlert(deal.dealer,auctionHistory,index);
+    if(!alert)return null;
+    return {deal,index,alert,signature:JSON.stringify(auctionHistory.slice(0,index+1).map(x=>[x.seat,x.call,isCreoleSefExplanation(x.explanation)]))};
+}
+function creoleAlertContextCurrent(old) {
+    if(!old)return null;
+    const next=creoleAlertContext(old.index);
+    return next&&next.deal===old.deal&&next.signature===old.signature?next:null;
+}
+function closeCreoleConventionDialog() {
+    const d=document.getElementById('creoleConventionDialog');
+    if(d?.open)d.close();
+}
+function uiShowCreoleConvention(index) {
+    const ctx=creoleAlertContext(index);
+    if(!ctx)return;
+    let d=document.getElementById('creoleConventionDialog');
+    if(!d){
+        d=document.createElement('dialog');d.id='creoleConventionDialog';d.className='creole-convention-dialog';d.setAttribute('aria-labelledby','creoleConventionTitle');d.setAttribute('aria-describedby','creoleConventionText');
+        const title=document.createElement('h2');title.id='creoleConventionTitle';
+        const text=document.createElement('p');text.id='creoleConventionText';
+        const close=document.createElement('button');close.type='button';close.className='creole-convention-close';close.textContent='Fermer';close.addEventListener('click',()=>d.close());
+        d.append(title,text,close);document.body.appendChild(d);
+        d.addEventListener('close',()=>{const old=creoleAlertDialogContext;creoleAlertDialogContext=null;if(creoleAlertContextCurrent(old))document.querySelector('.creole-alert-mark[data-alert-index="'+old.index+'"]')?.focus();});
+        d.addEventListener('click',e=>{if(e.target===d){const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)d.close();}});
+    }
+    creoleAlertDialogContext=ctx;
+    document.getElementById('creoleConventionTitle').textContent=ctx.alert.title;
+    document.getElementById('creoleConventionText').textContent=ctx.alert.text;
+    if(!d.open)d.showModal();
+}
+
+function formatCallCellHtml(entry, alert=null, alertIndex=-1) {
     const call = (typeof entry === 'string') ? entry : entry.call;
 
     const b = parseBid(call);
@@ -14477,6 +14587,7 @@ function formatCallCellHtml(entry) {
         ? escapeHtml(formatCallForDisplay(call)) // Passe / X / XX : pas de couleur de suite
         : `<span class="call-suit ${SUIT_CLASSES[b.strain] || 'notrump'}">${b.level}${formatStrainLabel(b.strain)}</span>`;
 
+    if(alert && Number.isInteger(alertIndex) && alertIndex>=0) return inner + `<button type="button" class="creole-alert-mark" data-ui-click="creole-convention" data-alert-index="${alertIndex}" aria-label="${escapeHtml('Alerte : '+alert.title)}" aria-haspopup="dialog">A</button>`;
     return inner;
 
     // Outil de diagnostic (désactivé, voir commentaire plus haut) :
@@ -14651,7 +14762,7 @@ function renderAuctionLedger() {
 
     const dealerIdx = SEATS.indexOf(deal.dealer);
     const slots = new Array(dealerIdx).fill('');
-    auctionHistory.forEach(entry => slots.push(formatCallCellHtml(entry)));
+    auctionHistory.forEach((entry,index) => slots.push(formatCallCellHtml(entry,CREOLE_SEF_BETA_BUILD?creolePublicAlert(deal.dealer,auctionHistory,index):null,index)));
     // Index de la toute dernière enchère jouée (pas juste la dernière case du tableau,
     // qui peut être vide en fin de ligne) : sert à lui appliquer un bref flash visuel à
     // chaque NOUVELLE annonce.
@@ -14687,6 +14798,7 @@ function renderAuctionLedger() {
     // Une annonce qui reste dans la même rangée ne change pas la géométrie : aucune
     // correction. La compensation n'intervient qu'à la création/suppression réelle d'une
     // rangée (séquence longue, undo, reset...).
+    if(creoleAlertDialogContext&&!creoleAlertContextCurrent(creoleAlertDialogContext))closeCreoleConventionDialog();
     if(keepNewest)historyViewport.scrollTop=historyViewport.scrollHeight;
     syncPlayTurnClock();
     if (body.children.length !== previousRowCount) {
