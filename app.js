@@ -1084,12 +1084,13 @@ let robotBiddingMode = loadBoolPref('bridgeBidRobotPassOnly', false) ? 'passOnly
 // adaptée ; toutes les autres enchères continuent d'être décidées par PONS inchangé.
 let robotShortNtMode = loadBoolPref('bridgeBidRobotShortNT', false);
 
-// Moteur d'enchères sélectionné dans le salon. Creole automatique devient le défaut
-// des nouvelles installations de cette bêta ; les préférences explicites restent intactes. BRL-RL-FSP est volontairement
-// désactivé dans PLAY : toute ancienne préférence qui le sélectionnait est migrée vers BRL-SL.
+// Creole est un choix utilisateur unique ; le routage local/serveur est
+// interne. Migrer les anciennes préférences et salons vers le mode automatique
+// sans modifier les choix explicites PONS ou BRL-SL.
 function normalizeRobotEngine(value) {
     if (value === 'brl-rl-fsp') return 'brl-sl';
-    return ['pons', 'brl-sl', 'creole', 'creole-server', 'creole-auto'].includes(value) ? value : 'pons';
+    if (value === 'creole' || value === 'creole-server') return 'creole-auto';
+    return ['pons', 'brl-sl', 'creole-auto'].includes(value) ? value : 'pons';
 }
 const DEFAULT_ROBOT_ENGINE = 'creole-auto';
 function preferredRobotEngine(){return normalizeRobotEngine(loadStringPref('bridgeBidRobotEngine', DEFAULT_ROBOT_ENGINE));}
@@ -1097,7 +1098,7 @@ let robotEngine = preferredRobotEngine();
 function isServerCapableEngine(engine=robotEngine){return engine==='creole-server'||engine==='creole-auto';}
 
 function robotEngineLabel(engine = robotEngine) {
-    if (engine === 'creole-auto') return 'Creole (automatique)';
+    if (engine === 'creole-auto') return 'Creole';
     if (engine === 'creole') return 'Creole (local)';
     if (engine === 'creole-server') return 'Creole (serveur)';
     if (engine === 'brl-sl') return 'BRL-SL';
@@ -1169,7 +1170,7 @@ function updateCreoleLobbyStatus() {
     if (!selected) return;
     if (serverSelected) {
         if(robotEngine==='creole-auto'){
-            el.textContent='Creole automatique : '+(robotBiddingMode==='passOnly'?'robots désactivés.':creoleEngine?.isReady()?'moteur local prêt.':autoCacheState==='ready'?(creoleLoadState==='error'?'serveur disponible ; moteur local indisponible.':'cache prêt ; initialisation locale en cours.'):autoCacheState==='loading'?'serveur disponible ; '+autoCacheDetail:remoteCreoleFailure||'serveur, sans attendre le téléchargement.');
+            el.textContent='Creole : '+(robotBiddingMode==='passOnly'?'robots désactivés.':creoleEngine?.isReady()?'moteur local prêt.':autoCacheState==='ready'?(creoleLoadState==='error'?'serveur disponible ; moteur local indisponible.':'cache prêt ; initialisation locale en cours.'):autoCacheState==='loading'?'serveur disponible ; '+autoCacheDetail:remoteCreoleFailure||'serveur, sans attendre le téléchargement.');
             el.className='wbridge-status '+(creoleEngine?.isReady()||remoteCreoleEngine?.isReady()?'is-online':'is-offline');
             if(diag)diag.hidden=true;return;
         }
@@ -7506,11 +7507,20 @@ function uiReportEntryBug() {
     const showCopy = () => {
         const previous = document.getElementById('entryDiagnosticCopy');
         if (previous) previous.remove();
+        const opener = document.activeElement;
         const panel = document.createElement('div');
         panel.id = 'entryDiagnosticCopy';
         panel.setAttribute('role','dialog');
         panel.setAttribute('aria-label','Diagnostic PLAY');
+        panel.setAttribute('aria-modal','true');
         panel.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#f6f7f3;color:#193b31;padding:16px;display:flex;flex-direction:column;gap:12px;box-sizing:border-box';
+        const dismiss = () => { panel.remove(); if (opener?.isConnected && typeof opener.focus === 'function') opener.focus({preventScroll:true}); };
+        const header = document.createElement('div'); header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0';
+        const title = document.createElement('strong'); title.textContent = 'Diagnostic PLAY';
+        const cross = document.createElement('button'); cross.type = 'button'; cross.id = 'entryDiagnosticClose';
+        cross.textContent = '×'; cross.setAttribute('aria-label','Fermer le diagnostic'); cross.title = 'Fermer le diagnostic';
+        cross.style.cssText = 'min-width:44px;min-height:44px;border:1px solid #53675c;border-radius:8px;background:transparent;color:#193b31;font:700 28px/1 sans-serif;cursor:pointer;flex-shrink:0';
+        cross.addEventListener('click',dismiss); header.append(title,cross);
         const area = document.createElement('textarea');
         area.value = text; area.readOnly = true; area.setAttribute('aria-label','Rapport de diagnostic');
         area.style.cssText = 'flex:1;min-height:0;width:100%;font-size:16px;box-sizing:border-box';
@@ -7519,8 +7529,13 @@ function uiReportEntryBug() {
             if(navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(()=>{copy.textContent='Rapport copié';}).catch(()=>{copy.textContent='Sélectionné — copie le texte';});
             else {try {if(document.execCommand('copy'))copy.textContent='Rapport copié';}catch(_){}}
         });
-        const close = document.createElement('button');close.className='btn btn-secondary';close.textContent='Fermer';close.addEventListener('click',()=>panel.remove());
-        panel.append(copy,area,close);document.body.append(panel);
+        const close = document.createElement('button');close.className='btn btn-secondary';close.textContent='Fermer';close.addEventListener('click',dismiss);
+        panel.addEventListener('keydown',e=>{
+            if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dismiss();}
+            else if(e.key==='Tab'&&e.shiftKey&&document.activeElement===cross){e.preventDefault();close.focus();}
+            else if(e.key==='Tab'&&!e.shiftKey&&document.activeElement===close){e.preventDefault();cross.focus();}
+        });
+        panel.append(header,copy,area,close);document.body.append(panel);cross.focus({preventScroll:true});
     };
     if (typeof navigator.share === 'function' && isMobileOrTabletDevice()) {
         try { navigator.share({title:'Diagnostic PLAY',text}).catch(err=>{if(err?.name!=='AbortError')showCopy();}); }
@@ -10989,7 +11004,7 @@ async function startGameAsHostOnce(actionToken) {
                 setHostSetupMessage('Le moteur PONS n’a pas pu être chargé. Le diagnostic ci-dessous indique maintenant l’étape exacte.', false);
                 showPonsFailureDiagnostic();
             } else if (isServerCapableEngine(launchEngine)) {
-                setHostSetupMessage('Creole serveur : '+remoteErrorText(err)+' Relance pour réessayer, ou choisis explicitement PONS / Creole local.',false);
+                setHostSetupMessage('Creole : '+remoteErrorText(err)+' Relance pour réessayer, ou choisis PONS / BRL-SL si le problème persiste.',false);
             } else if (launchEngine === 'creole') {
                 setHostSetupMessage('Creole : ' + (creoleFailureText || 'Préparation interrompue.') + ' Relance pour réessayer, ou copie le diagnostic.', false);
             } else {

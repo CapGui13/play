@@ -546,6 +546,36 @@ body:not(.on-landing-screen) #offlineBanner {
 
 .pwa-inline-note .btn { margin-top: 8px; }
 
+/* Creole se prépare automatiquement. Les réglages facultatifs restent
+   accessibles sans imposer un panneau d'avertissement au démarrage. */
+.creole-cache-settings {
+    max-width: 480px;
+    margin: 0.6rem auto;
+    padding: 0 0.75rem;
+    color: var(--text);
+    font-size: 0.85rem;
+    text-align: center;
+}
+.creole-cache-settings[hidden] { display: none; }
+.creole-cache-settings summary {
+    cursor: pointer;
+    width: fit-content;
+    margin: auto;
+    padding: 0.3rem 0.5rem;
+    opacity: 0.83;
+    border-radius: 4px;
+}
+.creole-cache-settings summary:focus-visible { outline: 2px solid currentColor; }
+.creole-cache-settings-content {
+    margin: 0.35rem 0;
+    padding: 0.5rem;
+    border: 1px solid currentColor;
+    border-radius: 6px;
+    text-align: left;
+}
+.creole-cache-settings-content p { margin: 0.35rem 0 0; font-size: 0.8rem; }
+
+
 /* ===== Écran d'accueil ===== */
 .screen { padding-top: 20px; }
 
