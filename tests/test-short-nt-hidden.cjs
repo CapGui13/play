@@ -1,0 +1,17 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const src=fs.readFileSync(path.join(__dirname,'..','app.js'),'utf8'),html=fs.readFileSync(path.join(__dirname,'..','index.html'),'utf8');
+const flag=src.match(/const ROBOT_SHORT_NT_UI_ENABLED = false;\nlet robotShortNtMode[^;]*;/)[0];
+const setter=src.match(/function uiSetRobotShortNtMode\(enabled\) \{[\s\S]*?\n\}/)[0];
+const create=src.slice(src.indexOf('function uiCreateRoom()'),src.indexOf('deferredRoomMode = false;',src.indexOf('function uiCreateRoom()')));
+const visibility=src.match(/document.getElementById\('hostShortNtModeGroup'\).style.display =[^;]*;/)[0];
+assert.match(html,/<div id="hostShortNtModeGroup"[^>]*style="display:none;">/);
+assert.match(html,/id="robotShortNtModeCheckbox"/);
+assert.match(src,/shortNT: robotShortNtMode/);
+assert.match(src,/robotShortNtMode = !!setup.robotShortNtMode/);
+let saved=[],group={style:{}},ctx={myRole:'host',loadBoolPref:()=>true,saveBoolPref:(...a)=>saved.push(a),document:{getElementById:()=>group},playEntryBusy:()=>false,navigator:{onLine:true},preferredRobotEngine:()=>'pons',robotEngine:'pons'};
+vm.createContext(ctx);
+vm.runInContext(flag+'\n'+setter,ctx);assert.equal(vm.runInContext('robotShortNtMode',ctx),false);
+vm.runInContext('uiSetRobotShortNtMode(true)',ctx);assert.equal(vm.runInContext('robotShortNtMode',ctx),false);assert.equal(saved.length,0);
+vm.runInContext(visibility,ctx);assert.equal(group.style.display,'none');
+vm.runInContext('robotShortNtMode=true;'+create+'}\nuiCreateRoom()',ctx);assert.equal(vm.runInContext('robotShortNtMode',ctx),false);
+console.log('PASS short NT hidden and inactive for new rooms; feature code and existing transfer retained');

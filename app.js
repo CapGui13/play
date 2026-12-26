@@ -1082,7 +1082,9 @@ let robotBiddingMode = loadBoolPref('bridgeBidRobotPassOnly', false) ? 'passOnly
 // Variante système optionnelle : les robots actifs jouent une ouverture de 1SA faible
 // (12-14H au lieu de 15-17H). Seule la branche issue d'une vraie ouverture de 1SA est
 // adaptée ; toutes les autres enchères continuent d'être décidées par PONS inchangé.
-let robotShortNtMode = loadBoolPref('bridgeBidRobotShortNT', false);
+// Feature flag: preservée pour réactivation future, non proposée dans la bêta.
+const ROBOT_SHORT_NT_UI_ENABLED = false;
+let robotShortNtMode = ROBOT_SHORT_NT_UI_ENABLED && loadBoolPref('bridgeBidRobotShortNT', false);
 
 // Creole est un choix utilisateur unique ; le routage local/serveur est
 // interne. Migrer les anciennes préférences et salons vers le mode automatique
@@ -7821,6 +7823,7 @@ function rememberRoomAccessFromUrl(params) {
 function uiCreateRoom() {
     if (playEntryBusy() || navigator.onLine === false) return;
     robotEngine=preferredRobotEngine();
+    if (!ROBOT_SHORT_NT_UI_ENABLED) robotShortNtMode = false;
     deferredRoomMode = false;
     hostReconnectInFlight = false;
     if (typeof beginPlayEntryDiagnostic === 'function') beginPlayEntryDiagnostic();
@@ -9070,7 +9073,7 @@ function enterLobbyScreen() {
     // avec la même condition.
     document.getElementById('hostRobotModeGroup').style.display = myRole === 'host' ? 'flex' : 'none';
     document.getElementById('hostRobotEngineGroup').style.display = myRole === 'host' ? 'flex' : 'none';
-    document.getElementById('hostShortNtModeGroup').style.display = myRole === 'host' ? 'flex' : 'none';
+    document.getElementById('hostShortNtModeGroup').style.display = myRole === 'host' && ROBOT_SHORT_NT_UI_ENABLED ? 'flex' : 'none';
     document.getElementById('guestWaitingNote').style.display = myRole === 'host' ? 'none' : 'block';
     if (myRole !== 'host') { cancelAutoCache(); cancelCreoleBoot(); cancelServerCreole(); updateCreoleLobbyStatus(); }
 
@@ -9934,7 +9937,7 @@ function uiSetRobotEngine(engine) {
 // de « Robots actifs » : s'il est mémorisé pendant que les robots sont coupés, le
 // système 12-14H reprend immédiatement dès qu'ils sont réactivés.
 function uiSetRobotShortNtMode(enabled) {
-    if (myRole !== 'host') return;
+    if (myRole !== 'host' || !ROBOT_SHORT_NT_UI_ENABLED) return;
     robotShortNtMode = !!enabled;
     saveBoolPref('bridgeBidRobotShortNT', robotShortNtMode);
 }
