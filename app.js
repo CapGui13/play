@@ -60,7 +60,7 @@ function recordPlayPerfMilestone(name, detail) {
     const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     const entry = { name: String(name), t: Math.round(now * 10) / 10 };
     if (detail !== undefined) entry.detail = detail;
-    if (/^peer[.: -]|^peerjs-|^turn-credential-|^create-attempt-|^create-room-code-/.test(entry.name)) updatePlayLoadingFromPerf(entry.name, detail);
+    if (/^peer[.: -]|^peerjs-|^turn-credential-|^create-attempt-|^create-room-code-|^create-signaling-|^reserve-/.test(entry.name)) updatePlayLoadingFromPerf(entry.name, detail);
     playPerfTrace.push(entry);
     if (typeof recordPlayNetworkEvent === 'function') recordPlayNetworkEvent('perf.' + entry.name, 'milestone');
     if (playPerfTrace.length > 80) playPerfTrace.shift();
@@ -7282,6 +7282,10 @@ function describePlayLoadingStage(name, detail) {
         'turn-credential-fallback-legacy': 'Relais WebRTC de secours',
         'turn-credential-cache-hit': 'Accès au relais déjà disponibles',
         'create-attempt-start': 'Réservation du code de salle',
+        'reserve-start': 'Réservation du code de salle',
+        'reserve-response': 'Code de salle reçu',
+        'create-signaling-retry': 'Nouvelle tentative de signalisation',
+        'peer-signaling-transport-open': 'Signalisation ouverte, préparation du relais',
         'create-room-code-ready': 'Code de salle réservé',
         'peer-signaling-start': 'Connexion au serveur de signalisation',
         'peer-signaling-open': 'Signalisation établie, liaison en préparation'

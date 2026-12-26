@@ -53,6 +53,8 @@ const CONNECTION_TIMEOUT_MS = 45000; // au-delà, on considère que ça n'abouti
 // fois déjà connecté (ce cas-là est géré séparément par peer.reconnect(), voir 'disconnected').
 const MAX_INITIAL_CONNECT_RETRIES = 2; // donc 3 tentatives au total
 const INITIAL_CONNECT_RETRY_DELAY_MS = 1500;
+// Un socket silencieux ne doit pas consommer tout le budget de 45 s.
+const HOST_SIGNAL_ATTEMPT_TIMEOUT_MS = 18000;
 // Reconnexions automatiques via peer.reconnect() APRÈS une première connexion réussie
 // (voir 'disconnected' dans _attemptCreateRoom/_attemptJoinRoom) : bornées elles aussi,
 // par sécurité, au cas où le réseau resterait durablement indisponible même après un
@@ -416,6 +418,10 @@ class BridgePeerConnection {
         this._connectTimeoutId = null;
         this._slowHintTimeoutId = null;
         this._hostOpenTimeoutId = null;
+        this._hostSignalTimeoutId = null;
+        this._hostRetryTimeoutId = null;
+        this._pendingRoomCode = null;
+        this._pendingIceConfig = null;
         this._settled = false; // vrai une fois au moins une connexion établie (désarme les timeouts)
         // Vrai tant que la connexion au serveur de signalisation PeerJS tient (voir
         // isConnected ci-dessous et l'événement 'disconnected' dans createRoom/joinRoom) :
@@ -460,10 +466,16 @@ class BridgePeerConnection {
     _clearTimers() {
         if (this._connectTimeoutId) { clearTimeout(this._connectTimeoutId); this._connectTimeoutId = null; }
         if (this._slowHintTimeoutId) { clearTimeout(this._slowHintTimeoutId); this._slowHintTimeoutId = null; }
-        if (this._hostOpenTimeoutId) { clearTimeout(this._hostOpenTimeoutId); this._hostOpenTimeoutId = null; }
+        this._clearHostOpenTimeout();
+    }
+
+    _clearHostAttemptTimers() {
+        if (this._hostSignalTimeoutId !== null) { clearTimeout(this._hostSignalTimeoutId); this._hostSignalTimeoutId = null; }
+        if (this._hostRetryTimeoutId !== null) { clearTimeout(this._hostRetryTimeoutId); this._hostRetryTimeoutId = null; }
     }
 
     _clearHostOpenTimeout() {
+        this._clearHostAttemptTimers();
         if (this._hostOpenTimeoutId) {
             clearTimeout(this._hostOpenTimeoutId);
             this._hostOpenTimeoutId = null;
@@ -484,6 +496,7 @@ class BridgePeerConnection {
             // Invalide aussi un await encore suspendu : sa continuation pourra finir plus
             // tard, mais ne pourra plus recréer un Peer fantôme après cet abandon.
             this._roomCreateGeneration++;
+            this._clearHostAttemptTimers();
             const stalePeer = this.peer;
             this.peer = null;
             if (stalePeer && !stalePeer.destroyed) {
@@ -628,72 +641,133 @@ class BridgePeerConnection {
         this._settled = false;
         this.signalingOpen = false;
         this._forcedRoomCode = forcedRoomCode || null;
+        this._pendingRoomCode = null;
+        this._pendingIceConfig = null;
         const generation = ++this._roomCreateGeneration;
         this._armHostOpenTimeout(generation);
         this._attemptCreateRoom(cap, generation);
     }
 
-    // Une tentative de création, isolée pour pouvoir être rejouée telle quelle en cas
-    // d'aléa réseau transitoire (voir RETRIABLE_ERROR_TYPES et le handler 'error' plus bas).
-    // Génère un NOUVEAU code à chaque tentative — utile en particulier pour 'unavailable-id'
-    // (collision d'identifiant, très improbable mais possible), que ça résout au passage.
-    // SAUF si `this._forcedRoomCode` est posé (voir createRoom ci-dessus) : dans ce cas
-    // précis, le code reste fixe même d'une tentative à l'autre — un 'unavailable-id' y
-    // signifie alors que quelqu'un d'autre détient déjà ce code précis (collision de
-    // reprise, voir échange avec Guillaume), pas une simple malchance à contourner en
-    // changeant de code.
+    // Réutiliser la réservation cloud encore valide après un aléa de signalisation.
+    // Ne changer de code qu'en cas de collision PeerJS attestée. Les accès TURN du
+    // même code restent valables pendant le budget global de création.
+    _retryInitialHost(cap, generation, attemptPeer, reason) {
+        if (generation !== this._roomCreateGeneration || this.peer !== attemptPeer || this._everOpened) return false;
+        const collision = reason === 'unavailable-id';
+        if (collision && this._forcedRoomCode) return false;
+        if (this._connectRetries >= MAX_INITIAL_CONNECT_RETRIES) return false;
+        if (!(collision || reason === 'signal-timeout' || RETRIABLE_ERROR_TYPES.includes(reason))) return false;
+        this._connectRetries++;
+        this._clearHostAttemptTimers();
+        if (collision) { this._pendingRoomCode = null; this._pendingIceConfig = null; }
+        // Détacher AVANT destroy : certains événements obsolètes sont synchrones.
+        this.peer = null;
+        try { if (!attemptPeer.destroyed) attemptPeer.destroy(); } catch (_) {}
+        peerPerf('create-signaling-retry', { reason, reuseCode: !collision });
+        this._log(`Nouvelle tentative de signalisation (${this._connectRetries}/${MAX_INITIAL_CONNECT_RETRIES})`);
+        this._hostRetryTimeoutId = setTimeout(() => {
+            this._hostRetryTimeoutId = null;
+            if (generation === this._roomCreateGeneration) this._attemptCreateRoom(cap, generation);
+        }, INITIAL_CONNECT_RETRY_DELAY_MS);
+        return true;
+    }
+
     async _attemptCreateRoom(cap, generation = this._roomCreateGeneration) {
-        // Réservation Vercel/Redis et téléchargement de PeerJS sont indépendants : on les
-        // lance en parallèle pour que le clic « Créer » paie le MAX des deux délais, pas
-        // leur somme. Sur une reprise forcée, seul PeerJS est nécessaire.
+        if (generation !== this._roomCreateGeneration) return;
         peerPerf('create-attempt-start', { retry: this._connectRetries });
         const peerReadyPromise = ensurePeerJsReady().catch(cause => { throw {type:'peer-library-load-failed',cause}; });
-        const roomCodePromise = this._forcedRoomCode
-            ? Promise.resolve(this._forcedRoomCode)
-            : (typeof reserveFreshRoomCode === 'function'
-                ? reserveFreshRoomCode()
-                : Promise.resolve(makeRoomCode()));
+        const existingCode = this._forcedRoomCode || this._pendingRoomCode;
+        const roomCodePromise = existingCode
+            ? Promise.resolve(existingCode)
+            : (typeof reserveFreshRoomCode === 'function' ? reserveFreshRoomCode() : Promise.resolve(makeRoomCode()));
         let nextRoomCode;
-        let iceConfig;
         try {
             [nextRoomCode] = await Promise.all([roomCodePromise.catch(cause => { throw {type:'room-code-reservation-failed',cause}; }), peerReadyPromise]);
-            if (generation !== this._roomCreateGeneration) return;
-            iceConfig = await ensureFreshIceConfig(nextRoomCode).catch(cause => { throw {type:'ice-config-failed',cause}; });
         } catch (err) {
             if (generation !== this._roomCreateGeneration) return;
             const type = err?.type || 'room-code-reservation-failed';
-            const message = type === 'peer-library-load-failed' ? 'Impossible de charger PeerJS.' : type === 'ice-config-failed' ? 'Impossible de préparer le relais WebRTC.' : 'Impossible de réserver un code de salle libre.';
+            const message = type === 'peer-library-load-failed' ? 'Impossible de charger PeerJS.' : 'Impossible de réserver un code de salle libre.';
             this._clearHostOpenTimeout();
             this._log(message);
             if (this.handlers.onError) this.handlers.onError({type,message,cause:err?.cause});
             return;
         }
         if (generation !== this._roomCreateGeneration) return;
-        peerPerf('create-room-code-ready', { code: nextRoomCode });
+        this._pendingRoomCode = nextRoomCode;
         this.roomCode = nextRoomCode;
-        const id = PEER_ID_PREFIX + this.roomCode;
-        this._log('Création de la partie, id =', id, this._connectRetries ? `(tentative ${this._connectRetries + 1})` : '');
-        peerPerf('peer-signaling-start', { role: 'host' });
-        try { this.peer = new Peer(id, { config: iceConfig, debug: 1 }); }
+        peerPerf('create-room-code-ready', { code: nextRoomCode });
+
+        // PeerJS 1.5.4 n'utilise config ICE que pour créer les RTCPeerConnection
+        // (pas pour ouvrir son WebSocket). Le nouvel ID reste privé jusqu'à ce
+        // que le socket ET le vrai relais soient prêts. En reprise d'un code
+        // connu, garder le chemin séquentiel : un invité peut déjà le connaître.
+        let iceConfig = this._pendingIceConfig;
+        let iceReady = !!iceConfig;
+        if (this._forcedRoomCode && !iceReady) {
+            try { iceConfig = await ensureFreshIceConfig(nextRoomCode); }
+            catch (cause) {
+                if (generation !== this._roomCreateGeneration) return;
+                this._clearHostOpenTimeout();
+                if (this.handlers.onError) this.handlers.onError({type:'ice-config-failed',message:'Impossible de préparer le relais WebRTC.',cause});
+                return;
+            }
+            if (generation !== this._roomCreateGeneration) return;
+            iceReady = true; this._pendingIceConfig = iceConfig;
+        }
+        const config = iceConfig || staticStunConfig();
+        const id = PEER_ID_PREFIX + nextRoomCode;
+        this._log('Création de la partie, id =', id);
+        peerPerf('peer-signaling-start', { role:'host' });
+        let attemptPeer;
+        try { attemptPeer = new Peer(id, { config, debug:1 }); this.peer = attemptPeer; }
         catch (cause) {
             this._clearHostOpenTimeout();
             if (this.handlers.onError) this.handlers.onError({type:'peer-initialization-failed',message:'Initialisation de PeerJS impossible.',cause});
             return;
         }
-
-        this.peer.on('open', () => {
-            if (generation !== this._roomCreateGeneration) return;
+        let initialFailed = false;
+        const isCurrent = () => !initialFailed && generation === this._roomCreateGeneration && this.peer === attemptPeer;
+        let transportReady = false;
+        const announceReady = () => {
+            if (!isCurrent() || !transportReady || !iceReady) return;
             this._clearHostOpenTimeout();
-            peerPerf('peer-signaling-open', { role: 'host' });
-            this._log('Peer hôte ouvert, en attente de connexions...');
-            this.signalingOpen = true; // aussi vrai en cas de succès d'un reconnect() après coupure
+            peerPerf('peer-signaling-open', { role:'host' });
+            this.signalingOpen = true;
             this._everOpened = true;
-            this._postOpenReconnectAttempts = 0; // nouveau crédit de tentatives à chaque succès
+            this._postOpenReconnectAttempts = 0;
             if (this.handlers.onOpen) this.handlers.onOpen('host', this.roomCode);
+        };
+        attemptPeer.on('open', () => {
+            if (!isCurrent()) return;
+            transportReady = true;
+            if (this._hostSignalTimeoutId !== null) { clearTimeout(this._hostSignalTimeoutId); this._hostSignalTimeoutId = null; }
+            peerPerf('peer-signaling-transport-open', { role:'host' });
+            announceReady();
         });
+        this._hostSignalTimeoutId = setTimeout(() => {
+            this._hostSignalTimeoutId = null;
+            if (isCurrent() && !transportReady) this._retryInitialHost(cap,generation,attemptPeer,'signal-timeout');
+        }, HOST_SIGNAL_ATTEMPT_TIMEOUT_MS);
+        if (!iceReady) {
+            ensureFreshIceConfig(nextRoomCode).then(fresh => {
+                if (!isCurrent()) return;
+                // config est le même objet passé à Peer, conservé par 1.5.4.
+                // Échouer proprement si une version future change ce contrat.
+                if (attemptPeer.options && attemptPeer.options.config !== config) throw new Error('Contrat PeerJS de configuration ICE modifié.');
+                Object.assign(config,fresh);
+                this._pendingIceConfig = fresh;
+                iceReady = true;
+                announceReady();
+            }).catch(cause => {
+                if (!isCurrent()) return;
+                initialFailed = true;
+                this._clearHostOpenTimeout();
+                if (this.handlers.onError) this.handlers.onError({type:'ice-config-failed',message:'Impossible de préparer le relais WebRTC.',cause});
+            });
+        }
 
-        this.peer.on('connection', (conn) => {
-            if (generation !== this._roomCreateGeneration) {
+        attemptPeer.on('connection', (conn) => {
+            if (!isCurrent() || !this._everOpened) {
                 try { conn.close(); } catch (e) {}
                 return;
             }
@@ -713,9 +787,10 @@ class BridgePeerConnection {
             this._wireConnection(conn, guestIndex);
         });
 
-        this.peer.on('disconnected', () => {
-            if (generation !== this._roomCreateGeneration) return;
+        attemptPeer.on('disconnected', () => {
+            if (!isCurrent()) return;
             this.signalingOpen = false;
+            transportReady = false;
             // Voir le journal de diagnostic de Guillaume (4G, ne marchait toujours pas) :
             // 'disconnected' se déclenche AUSSI pendant la toute première tentative de
             // connexion (en plus de 'error', déjà géré par le retry borné ci-dessous) — un
@@ -726,7 +801,10 @@ class BridgePeerConnection {
             // n'a de sens QUE pour une connexion déjà établie une première fois (le cas
             // qu'il visait à l'origine : coupure après coup, voir plus bas) — pendant la
             // première tentative, on laisse le retry borné de 'error' faire seul son travail.
-            if (!this._everOpened) return;
+            if (!this._everOpened) {
+                this._retryInitialHost(cap,generation,attemptPeer,'network');
+                return;
+            }
             this._log('Peer hôte déconnecté du serveur de signalisation, tentative de reconnexion automatique...');
             // Distinct de 'close' sur une DataConnection (voir onPeerDisconnected) : ici,
             // c'est la connexion au serveur de signalisation PeerJS lui-même qui est
@@ -755,27 +833,11 @@ class BridgePeerConnection {
             if (this.handlers.onSignalingDisconnected) this.handlers.onSignalingDisconnected();
         });
 
-        this.peer.on('error', (err) => {
-            if (generation !== this._roomCreateGeneration) return;
+        attemptPeer.on('error', (err) => {
+            if (!isCurrent()) return;
             this._log('Erreur Peer (hôte) :', err.type, err);
-            // Retry uniquement pour la toute première connexion (jamais ouverte ne serait-
-            // ce qu'une fois) — passé ce cap, une erreur relève de 'disconnected'/reconnect()
-            // ci-dessus, pas de ce mécanisme-ci (voir RETRIABLE_ERROR_TYPES en tête de fichier).
-            // Voir échange avec Guillaume (session du 23 juillet) : le retry sur
-            // 'unavailable-id' change habituellement de code pour contourner la collision —
-            // mais avec un code IMPOSÉ (`_forcedRoomCode`, voir createRoom), ce serait
-            // retenter exactement le même code déjà pris, donc futile. Dans ce cas précis,
-            // l'erreur remonte tout de suite à l'appelant plutôt que de gaspiller les
-            // tentatives bornées pour rien.
-            const canRetry = !this._everOpened && this._connectRetries < MAX_INITIAL_CONNECT_RETRIES
-                && (RETRIABLE_ERROR_TYPES.includes(err.type) || (err.type === 'unavailable-id' && !this._forcedRoomCode));
-            if (canRetry) {
-                this._connectRetries++;
-                this._log(`Nouvelle tentative de création (${this._connectRetries}/${MAX_INITIAL_CONNECT_RETRIES}) dans ${INITIAL_CONNECT_RETRY_DELAY_MS}ms...`);
-                if (this.peer && !this.peer.destroyed) this.peer.destroy();
-                setTimeout(() => this._attemptCreateRoom(cap, generation), INITIAL_CONNECT_RETRY_DELAY_MS);
-                return;
-            }
+            if (this._retryInitialHost(cap,generation,attemptPeer,err.type)) return;
+            if (!this._everOpened) initialFailed = true;
             this._clearHostOpenTimeout();
             if (this.handlers.onError) this.handlers.onError(err);
         });
