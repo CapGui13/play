@@ -1,3 +1,5 @@
+// SEF candidate: disabled in all source builds until explicitly released to PLAY-beta.
+const CREOLE_SEF_BETA_BUILD = false;
 // app.js — État de l'application et rendu de l'interface.
 // S'appuie sur bidding-rules.js (logique pure), deal-parser.js (lecture PBN/LIN)
 // et peer-connection.js (connexion WebRTC) chargés avant ce fichier.
@@ -1353,7 +1355,7 @@ async function waitForCreoleServiceWorker() {
 // a second import or worker. A retry joins an unresolved import, or uses a new URL
 // after a definitive rejection. If the import is stuck, the UI recommends a reload.
 function importCreoleAdapter() {
-    const url = new URL('./creole/v1/play-adapter.mjs', document.baseURI);
+    const url = new URL(CREOLE_SEF_BETA_BUILD?'./creole/v1/play-adapter-sef.mjs':'./creole/v1/play-adapter.mjs', document.baseURI);
     if (creoleModuleRetry) url.searchParams.set('boot', String(creoleModuleRetry));
     return import(url.href);
 }
@@ -1419,6 +1421,7 @@ const remoteRobotFailures = new Map(), remoteRobotScheduled = new Map();
 function isRemoteCreoleRoom() { return creoleServerRoom === true; }
 function remoteErrorText(err) { return err?.code==='host-required'?'L’autorité hôte n’est plus disponible.':remoteCreoleModule?.remoteCreoleMessage(err) || 'Creole serveur indisponible.'; }
 function cancelServerCreole() {
+    if(CREOLE_SEF_BETA_BUILD)cancelSefBoardRuntime();
     remoteCreoleEpoch++; remoteCreoleEngine?.destroy(); remoteCreoleEngine = null; remoteCreoleBoot = null;
     remoteCreoleStage = ''; remoteCreoleFailure = ''; remoteRobotFailures.clear(); remoteRobotScheduled.clear();
     if (remoteCreoleTimer) { clearInterval(remoteCreoleTimer); remoteCreoleTimer = null; }
@@ -1432,10 +1435,10 @@ function ensureServerCreoleReady() {
     const p = (async () => {
         remoteCreoleFailure = ''; remoteCreoleStage = 'Connexion au serveur…'; updateCreoleLobbyStatus();
         if (!remoteCreoleModule) {
-            let timer; try { remoteCreoleModule = await Promise.race([import(new URL('./creole/v1/server-adapter.mjs', document.baseURI).href),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error('timeout'),{code:'timeout'})),15000);})]); } finally {clearTimeout(timer);}
+            let timer; try { remoteCreoleModule = await Promise.race([import(new URL(CREOLE_SEF_BETA_BUILD?'./creole/v1/server-adapter-sef.mjs':'./creole/v1/server-adapter.mjs', document.baseURI).href),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error('timeout'),{code:'timeout'})),15000);})]); } finally {clearTimeout(timer);}
         }
         check();
-        if (!remoteCreoleEngine) remoteCreoleEngine = remoteCreoleModule.createRemoteCreoleEngine({onState: stage => {
+        if (!remoteCreoleEngine) remoteCreoleEngine = remoteCreoleModule.createRemoteCreoleEngine({sefResearch:CREOLE_SEF_BETA_BUILD,onState: stage => {
             if (epoch !== remoteCreoleEpoch) return; remoteCreoleStage=stage; updatePlayLoadingStage('engine',stage); updateCreoleLobbyStatus();
         }});
         await remoteCreoleEngine.preload(); check(); remoteCreoleStage='Moteur prêt.'; updateCreoleLobbyStatus(); return remoteCreoleEngine;
@@ -1477,6 +1480,7 @@ function uiRetryCreoleServer() {
     const localAlternative=robotEngine==='creole-auto'&&creoleEngine?.isReady();
     if(!localAlternative&&remoteCreoleEngine?.waitTime())return;
     const f=firstRemoteFailure();if(!f)return;
+    if(CREOLE_SEF_BETA_BUILD){const key=sefBoardKey(deals?.[f[0]],autoPassSeats);if(key)sefBoardRuntime?.retry(key);}
     remoteRobotFailures.delete(f[0]);renderRemoteCreoleStatus();
     if(f[0]===boardIndex)maybeRobotBid();else continueRobotBidsOnBoardInBackground(f[0]);
 }
@@ -1490,7 +1494,44 @@ async function ensureConfiguredRobotEngineReady() {
     return ensureBrlClientReady(robotEngine);
 }
 
+// Only an active live host with a single human and three robots uses the
+// experimental SEF profile. The transport model/cache is shared, not duplicated.
+let sefBoardRuntime=null,sefRuntimeBoot=null,sefRuntimeEpoch=0;
+const sefLegacyBoards=new Set();
+function cancelSefBoardRuntime(){sefRuntimeEpoch++;sefBoardRuntime?.reset();sefBoardRuntime=null;sefRuntimeBoot=null;sefLegacyBoards.clear();}
+function sefBoardKey(deal,robotSeats){
+ if(!deal||!deals||!Array.isArray(robotSeats)||robotSeats.length!==3)return null;
+ const i=deals.indexOf(deal);if(i<0)return null;
+ const identity=JSON.stringify([deal.dealer,deal.vulnerable,deal.board,deal.statisticalSeedId||null,SEATS.map(s=>deal.hands?.[s]),[...robotSeats].sort()]);
+ let hash=2166136261;for(let j=0;j<identity.length;j++)hash=Math.imul(hash^identity.charCodeAt(j),16777619);
+ return String(currentRoomCode||'local')+':'+i+':'+(hash>>>0).toString(16);
+}
+const sefJournalStorageKey=key=>'PLAY-beta:SEF-journal-v1:'+key;
+function sefEligibility(robotSeats){return CREOLE_SEF_BETA_BUILD&&myRole==='host'&&deferredRoomMode===false&&Array.isArray(robotSeats)&&robotSeats.length===3&&new Set(robotSeats).size===3&&['creole','creole-auto','creole-server'].includes(robotEngine);}
+function getSefBoardRuntime(){
+ if(sefBoardRuntime)return Promise.resolve(sefBoardRuntime);if(sefRuntimeBoot)return sefRuntimeBoot;
+ const epoch=sefRuntimeEpoch;
+ const p=import(new URL('./creole/v1/sef-board-coordinator.mjs',document.baseURI).href).then(m=>{
+  if(epoch!==sefRuntimeEpoch||myRole!=='host')throw Object.assign(Error('hôte live requis'),{code:'host-required'});
+  return sefBoardRuntime=m.createSefBoardCoordinator({enabled:true,strict:true,remote:{ready:()=>['creole-server','creole-auto'].includes(robotEngine)?remoteCreoleEngine?.ready?.():null,preload:async()=>{if(robotEngine==='creole')throw Object.assign(Error('local unavailable'),{code:'sef-transport-unavailable'});await ensureServerCreoleReady();},bid:packet=>remoteCreoleEngine.bid(packet)},local:{ready:()=>['creole','creole-auto'].includes(robotEngine)?creoleEngine?.ready?.():null,bid:packet=>creoleEngine.bid(packet)},loadJournal:key=>{try{return JSON.parse(sessionStorage.getItem(sefJournalStorageKey(key))||'null');}catch{return null;}},saveJournal:(key,value)=>{try{sessionStorage.setItem(sefJournalStorageKey(key),JSON.stringify(value));}catch{}}});
+ }).finally(()=>{if(sefRuntimeBoot===p)sefRuntimeBoot=null;});sefRuntimeBoot=p;return p;
+}
+async function decideSefBoardIfEligible(turnSeat,deal,hist,robotSeats){
+ if(!sefEligibility(robotSeats))return null;const key=sefBoardKey(deal,robotSeats);if(!key)throw Object.assign(Error('invalid-board-key'),{code:'invalid-board-key'});
+ // A pre-existing board from an older app has no validated SEF journal. Continue
+ // it with the unchanged native Creole transport; future boards use SEF.
+ if(sefLegacyBoards.has(key))return null;try{if(sessionStorage.getItem(sefJournalStorageKey(key)+':legacy')==='1')return null;}catch{}
+ const room=currentRoomCode,engine=robotEngine,initial=JSON.stringify(hist.map(x=>[x.seat,x.call])),epoch=sefRuntimeEpoch;
+ const stillCurrent=()=>myRole==='host'&&room===currentRoomCode&&engine===robotEngine&&epoch===sefRuntimeEpoch&&sefEligibility(robotSeats)&&sefBoardKey(deal,robotSeats)===key&&JSON.stringify((deal.auctionHistory||hist).map(x=>[x.seat,x.call]))===initial;
+ if(engine==='creole'&&!creoleEngine?.isReady())await ensureCreoleClientReady();
+ if(engine==='creole-auto')prepareAutoCache();
+ const runtime=await getSefBoardRuntime();
+ try{const o=await runtime.decide({host:true,boardKey:key,deal,history:hist,seat:turnSeat,robotSeats,isCurrent:stillCurrent});return {call:o.call,explanation:'Creole · SEF ('+o.source+')',engine:'creole-sef'};}
+ catch(e){if(e?.code!=='resume-sef-history-unverified')throw e;sefLegacyBoards.add(key);try{sessionStorage.setItem(sefJournalStorageKey(key)+':legacy','1');}catch{}pushDebugLog('Créole natif : reprise d’une ancienne donne sans journal SEF ; profil SEF sur la prochaine donne.');return null;}
+}
+
 async function decideConfiguredRobotCall(turnSeat, deal, hist, robotSeats) {
+    if(CREOLE_SEF_BETA_BUILD){const sef=await decideSefBoardIfEligible(turnSeat,deal,hist,robotSeats);if(sef)return sef;}
     // Snapshot the ready local engine for this decision only. A server request already
     // selected is allowed to finish; the following robot turn can use the local model.
     const localEngine=robotEngine==='creole-auto'&&creoleEngine?.isReady()?creoleEngine:null;
