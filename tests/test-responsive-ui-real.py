@@ -28,7 +28,7 @@ def no_overflow(p,w,label):
  assert r['doc']==w,(label,r)
 def menu(p,open=True):
  d=p.locator('.ux-table-menu')
- if (d.get_attribute('open') is not None)!=open:click(p,'.ux-table-menu > summary')
+ if (d.get_attribute('open') is not None)!=open:click(p,'.ux-menu-toggle')
 def escape(p):p.keyboard.press('Escape')
 def modal(p,id):
  view(p,id)
@@ -146,7 +146,9 @@ with sync_playwright() as pw:
    assert ev.value.suggested_filename.endswith('.pbn')
    menu(p,False);cases.extend(['résultat/PAR/double mort','export donne','export session local'])
    click(p,'#screen-game .play-connection-chip');view(p,'#connectionDetailsModal');escape(p);hidden(p,'#connectionDetailsModal')
-   if mob:click(p,'#chatToggleBtn')
+   if mob:
+    if p.locator('#chatPanel').is_visible():click(p,'#chatToggleBtn')
+    click(p,'#chatToggleBtn')
    else:menu(p);click(p,'.ux-chat-shortcut');menu(p,False)
    view(p,'#chatPanel');snap(p,'chat',w);cases.extend(['diagnostic réseau','chat'])
    # Role gates: guest cannot launch, reset, rotate or reveal all hands. Kibitz does see all.

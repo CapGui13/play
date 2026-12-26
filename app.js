@@ -7022,16 +7022,54 @@ function initPlayUiLayout(){
     keypadWrap.append(createPlayUiElement('summary','btn btn-secondary btn-small','Saisir le code'));
     const quick=createPlayUiElement('div','ux-quick-actions');
     const menu=createPlayUiElement('details','ux-table-menu');
-    const menuSummary=createPlayUiElement('summary','btn btn-secondary btn-small','Menu');
-    menuSummary.setAttribute('aria-label','Ouvrir les actions de table');
+    const menuSummary=createPlayUiElement('summary','btn btn-secondary btn-small','Fermer le menu');
+    const menuToggle=createPlayUiElement('button','btn btn-secondary btn-small ux-menu-toggle','Menu');
+    menuToggle.type='button';menuToggle.setAttribute('aria-controls','uxTableMenu');menuToggle.setAttribute('aria-expanded','false');
+    menu.id='uxTableMenu';
     const menuContent=createPlayUiElement('div','ux-table-menu-content');
     const roomTitle=createPlayUiElement('h3','','Salle et connexion');
     const chat=createPlayUiElement('button','btn btn-secondary btn-small ux-chat-shortcut','Chat');
     chat.type='button';chat.dataset.uiClick='scroll-chat';chat.setAttribute('aria-controls','chatPanel');
     const actionTitle=createPlayUiElement('h3','','Actions de table');
     const optionTitle=createPlayUiElement('h3','','Affichage');
-    menuContent.append(roomTitle,chat,actionTitle,optionTitle);
-    menu.append(menuSummary,menuContent);quick.append(menu);
+    const menuClose=createPlayUiElement('button','btn btn-secondary btn-small ux-menu-close','Fermer le menu');
+    menuClose.type='button';
+    menuContent.append(roomTitle,chat,actionTitle,optionTitle,menuClose);
+    menu.append(menuSummary,menuContent);quick.append(menuToggle);
+    const chatClose=createPlayUiElement('button','btn btn-secondary btn-small ux-chat-close','Fermer');
+    chatClose.type='button';chatClose.setAttribute('aria-label','Fermer le chat');
+    document.querySelector('#chatPanel .chat-panel-header').append(chatClose);
+    const chatToggle=document.getElementById('chatToggleBtn');
+    const chatSlot=slot(chatToggle,'chat-toggle');
+    chatToggle.addEventListener('click',event=>{
+        if(!isPlayResponsiveUi()||!document.body.classList.contains('on-game-screen'))return;
+        event.stopPropagation();
+        const open=playUiLayout.chatCollapsed||!chatPanelOpen;
+        setPlayUiChatCollapsed(!open);
+        if(open){if(!chatPanelOpen)uiEnsureChatVisible(false);document.getElementById('chatPanel').scrollIntoView({block:'nearest'});}
+    });
+    menuToggle.addEventListener('click',()=>{
+        const open=!menu.open;menu.open=open;
+        menuToggle.setAttribute('aria-expanded',String(open));
+        if(open&&innerWidth<740)menuSummary.scrollIntoView({block:'nearest'});
+        if(!open)menuToggle.focus({preventScroll:true});
+    });
+    menu.addEventListener('toggle',()=>menuToggle.setAttribute('aria-expanded',String(menu.open)));
+    menuSummary.addEventListener('click',()=>requestAnimationFrame(()=>{
+        if(!menu.open){menuToggle.focus({preventScroll:true});menuToggle.scrollIntoView({block:'nearest'});}
+    }));
+    menuClose.addEventListener('click',()=>{
+        menu.open=false;menuToggle.focus({preventScroll:true});menuToggle.scrollIntoView({block:'nearest'});
+    });
+    menu.addEventListener('keydown',event=>{
+        if(event.key==='Escape'){event.preventDefault();event.stopPropagation();menu.open=false;menuToggle.focus({preventScroll:true});menuToggle.scrollIntoView({block:'nearest'});}
+    });
+    chatClose.addEventListener('click',()=>setPlayUiChatCollapsed(true,true));
+    document.getElementById('chatPanel').addEventListener('keydown',event=>{
+        if(event.key==='Escape'&&isPlayResponsiveUi()&&document.body.classList.contains('on-game-screen')){
+            event.preventDefault();event.stopPropagation();setPlayUiChatCollapsed(true,true);
+        }
+    });
     const history=createPlayUiElement('div','ux-auction-history');
     history.tabIndex=0;history.setAttribute('role','region');history.setAttribute('aria-label','Historique des enchères');
     const button=createPlayUiElement('button','btn btn-secondary btn-small ux-ui-toggle');
@@ -7039,7 +7077,7 @@ function initPlayUiLayout(){
     const prefix=createPlayUiElement('span','ux-ui-toggle-prefix','Interface : ');
     const label=createPlayUiElement('span','ux-ui-toggle-label','Classique ⇄');
     button.append(prefix,label);
-    playUiLayout={keypad,launch,room,connection,action1,action2,overview,undo,options,ledger,keypadWrap,quick,menu,menuContent,roomTitle,chat,actionTitle,optionTitle,history,button,label,historyBoard:null,historyRoom:null,historyDeal:null,historyScroll:0,applied:false};
+    playUiLayout={keypad,launch,room,connection,action1,action2,overview,undo,options,ledger,keypadWrap,quick,menu,menuContent,roomTitle,chat,actionTitle,optionTitle,menuClose,history,button,label,menuToggle,menuSummary,chatClose,chatSlot,chatCollapsed:false,historyBoard:null,historyRoom:null,historyDeal:null,historyScroll:0,applied:false};
     // Preserve an editor while the layout button is tapped. A regular keyboard
     // activation still behaves as a native button and has its own focus.
     button.addEventListener('pointerdown',event=>{
@@ -7093,9 +7131,13 @@ function setPlayUiLayout(responsive,persist=true){
         u.launch.node.hidden=myRole!=='host';
         u.action1.marker.after(u.quick);
         u.quick.prepend(u.overview.node,u.undo.node,u.connection.node);
+        document.querySelector('.game-body').append(u.menu);
+        // Keep chat in the document flow; its header control is docked only in a live game.
+        syncPlayUiChatDock();
+        if(document.getElementById('chatPanel').contains(active))setPlayUiChatCollapsed(false);
         u.actionTitle.before(u.room.node);
         u.optionTitle.before(u.action1.node,u.action2.node);
-        u.menuContent.append(u.options.node);
+        u.menuClose.before(u.options.node);
         if(movingFocus&&u.menuContent.contains(active))u.menu.open=true;
         u.ledger.marker.after(u.history);u.history.append(u.ledger.node);
         u.history.dataset.board=String(boardIndex);
@@ -7106,10 +7148,11 @@ function setPlayUiLayout(responsive,persist=true){
         restore(u.room);restore(u.connection);restore(u.action1);restore(u.action2);
         restore(u.overview);restore(u.undo);restore(u.options);restore(u.keypad);
         restore(u.launch);u.launch.node.hidden=false;restore(u.ledger);
-        u.keypadWrap.remove();u.quick.remove();u.history.remove();
+        u.keypadWrap.remove();u.quick.remove();u.history.remove();u.menu.remove();restore(u.chatSlot);
         document.documentElement.classList.remove('play-ui-responsive');
     }
     u.applied=responsive;
+    syncPlayUiChatDock();
     playUiStaticLabels(responsive);
     u.label.textContent=responsive?'Refonte ⇄':'Classique ⇄';
     u.button.setAttribute('aria-pressed',String(responsive));
@@ -7129,6 +7172,34 @@ function setPlayUiLayout(responsive,persist=true){
         const delta=anchor.e.getBoundingClientRect().top-anchor.top;
         window.scrollBy(0,delta);
     }else if(oldY<8)window.scrollTo(0,0);
+}
+
+// Visual disclosure only: chat messages/participants and unread state stay live.
+function setPlayUiChatCollapsed(collapsed,restoreFocus=false){
+    const u=playUiLayout;if(!u)return;
+    u.chatCollapsed=!!collapsed;
+    syncPlayUiChatDock();
+    if(restoreFocus){u.chatSlot.node.focus({preventScroll:true});u.chatSlot.node.scrollIntoView({block:'nearest'});}
+}
+function syncPlayUiChatDock(){
+    const u=playUiLayout;if(!u)return;
+    const game=isPlayResponsiveUi()&&document.body.classList.contains('on-game-screen');
+    const panel=document.getElementById('chatPanel'),button=u.chatSlot.node;
+    if(game){
+        const dock=document.querySelector('#screen-game .board-nav-row');
+        if(button.parentElement!==dock)dock.append(button);
+        panel.classList.toggle('ux-chat-collapsed',u.chatCollapsed);
+        const visible=chatPanelOpen&&!u.chatCollapsed;
+        button.setAttribute('aria-expanded',String(visible));
+        button.setAttribute('aria-label',visible?'Fermer le chat':'Ouvrir le chat');
+        button.title=visible?'Fermer le chat':'Ouvrir le chat';
+    }else{
+        if(button.parentElement!==u.chatSlot.marker.parentElement)u.chatSlot.marker.after(button);
+        panel.classList.remove('ux-chat-collapsed');
+        button.setAttribute('aria-expanded',String(chatPanelOpen));
+        button.setAttribute('aria-label','Aller au chat');
+        button.removeAttribute('title');
+    }
 }
 
 function showScreen(id) {
@@ -7192,6 +7263,8 @@ function showScreen(id) {
     if (id !== 'screen-game') syncPlayTurnClock();
     document.body.classList.toggle('on-lobby-screen', id === 'screen-lobby');
     dockPlayUiToggle(id);
+    if(id!=='screen-game'&&playUiLayout){playUiLayout.menu.open=false;if(id==='screen-landing')playUiLayout.chatCollapsed=false;}
+    syncPlayUiChatDock();
     if (typeof syncPlayWakeLock === 'function') syncPlayWakeLock();
 
     // Une mise à jour PWA détectée reste volontairement en attente pendant toute la vie
@@ -13312,6 +13385,7 @@ function uiEnsureChatVisible(focusInput = false) {
         if (input && typeof input.focus === 'function') input.focus({ preventScroll: true });
     }
 
+    syncPlayUiChatDock();
     requestAnimationFrame(markChatReadIfLatestVisible);
 }
 
@@ -13338,6 +13412,7 @@ function prefersReducedMotion() {
 }
 
 function uiScrollToChat() {
+    if(isPlayResponsiveUi()&&document.body.classList.contains('on-game-screen'))setPlayUiChatCollapsed(false);
     uiEnsureChatVisible(false);
     const panel = document.getElementById('chatPanel');
     if (!panel) return;

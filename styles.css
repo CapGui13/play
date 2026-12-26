@@ -5050,3 +5050,61 @@ button[data-play-busy="true"]::after { content:" …"; }
   #screen-game .play-save-row .play-save-indicator { font-size:.72rem; }
 }
 @media(max-width:350px) { .ux-ui-toggle { font-size:.72rem;padding:4px 6px; } }
+
+/* V12 responsive table: use document-flow docks, never overlap cards/auction.
+   Classic keeps its historical DOM geometry and chat behaviour. */
+.ux-chat-close { display:none; }
+:where(html.play-ui-responsive) body.on-game-screen .ux-chat-close { display:inline-flex;min-height:44px;align-items:center; }
+:where(html.play-ui-responsive) body.on-game-screen .chat-panel-header { display:flex;padding:5px 10px; }
+:where(html.play-ui-responsive) body.on-game-screen .chat-panel.ux-chat-collapsed { display:none!important; }
+:where(html.play-ui-responsive) body.on-game-screen .game-body > .ux-table-menu:not([open]) { display:none; }
+:where(html.play-ui-responsive) body.on-game-screen .game-body > .ux-table-menu { grid-column:1/-1;position:static;min-width:0;width:100%;margin:0;align-self:start; }
+:where(html.play-ui-responsive) body.on-game-screen .ux-table-menu > summary { min-height:44px;display:flex;align-items:center;justify-content:center; }
+:where(html.play-ui-responsive) body.on-game-screen .ux-table-menu-content { position:static;min-width:0;max-width:none;width:100%;max-height:none;box-shadow:none;padding:10px;margin-top:6px;overflow:visible; }
+:where(html.play-ui-responsive) body.on-game-screen .ux-table-menu[open] > summary { width:100%; }
+:where(html.play-ui-responsive) body.on-game-screen #chatToggleBtn { position:static;min-height:44px;min-width:44px;flex-shrink:0;margin:0; }
+:where(html.play-ui-responsive) body.on-game-screen .ux-menu-toggle[aria-expanded=true],:where(html.play-ui-responsive) body.on-game-screen #chatToggleBtn[aria-expanded=true] { border-color:var(--brass); }
+:where(html.play-ui-responsive) body.on-game-screen .game-content-row .chat-panel.chat-panel-docked { z-index:auto;min-width:0;margin-top:0;width:100%;max-width:100%;height:clamp(280px,48vh,480px);max-height:none; }
+:where(html.play-ui-responsive) body.on-game-screen .room-board { min-width:0; }
+:where(html.play-ui-responsive) body.on-game-screen .chat-input-row { min-width:0; }
+:where(html.play-ui-responsive) body.on-game-screen .chat-input { min-width:0; }
+@media (min-width:740px) {
+  :where(html.play-ui-responsive) body.on-game-screen .game-body { grid-template-columns:minmax(0,.72fr) minmax(0,1.28fr);grid-template-rows:auto 1fr; }
+  :where(html.play-ui-responsive) body.on-game-screen .game-body:has(.ux-table-menu[open]) > .auction-panel { grid-column:2;grid-row:1/span 2; }
+  :where(html.play-ui-responsive) body.on-game-screen .game-body > .ux-table-menu { grid-column:1;grid-row:2; }
+  :where(html.play-ui-responsive) body.on-game-screen #myHandsContainer .hand-card { max-width:440px;margin:0; }
+}
+@media (min-width:1400px) {
+  :where(html.play-ui-responsive) body.on-game-screen .game-content-row { flex-direction:row;align-items:flex-start; }
+  :where(html.play-ui-responsive) body.on-game-screen .game-content-row .chat-panel.chat-panel-docked { width:clamp(260px,19vw,340px);max-width:340px;flex:0 0 clamp(260px,19vw,340px); }
+  :where(html.play-ui-responsive) body.on-game-screen .game-body { grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr); }
+}
+@media (max-width:739px) {
+  :where(html.play-ui-responsive) body.on-game-screen .game-body > .ux-table-menu { grid-row:3; }
+  :where(html.play-ui-responsive) body.on-game-screen .ux-quick-actions { gap:3px; }
+  :where(html.play-ui-responsive) body.on-game-screen #chatToggleBtn { min-width:40px;padding:4px 6px; }
+}
+@media (max-height:500px) and (orientation:landscape) {
+  :where(html.play-ui-responsive) body.on-game-screen { padding-top:calc(6px + var(--safe-top)); }
+  :where(html.play-ui-responsive) body.on-game-screen .game-header { margin-bottom:5px;padding-bottom:5px; }
+  :where(html.play-ui-responsive) body.on-game-screen .ux-auction-history { max-height:90px; }
+}
+:where(html.play-ui-responsive) body.on-game-screen .hands-panel { container-type:inline-size; }
+@container (max-width:520px) {
+  :where(html.play-ui-responsive) body.on-game-screen .all-hands-diagram { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  :where(html.play-ui-responsive) body.on-game-screen .all-hands-diagram .hand-N { grid-column:1/span 2;grid-row:1; }
+  :where(html.play-ui-responsive) body.on-game-screen .all-hands-diagram .hand-W { grid-column:1;grid-row:2; }
+  :where(html.play-ui-responsive) body.on-game-screen .all-hands-diagram .hand-E { grid-column:2;grid-row:2; }
+  :where(html.play-ui-responsive) body.on-game-screen .all-hands-diagram .hand-S { grid-column:1/span 2;grid-row:3; }
+}
+:where(html.play-ui-responsive) body.on-game-screen .ux-menu-close { width:100%;margin-top:4px; }
+/* No empty fixed connection band after the chat shortcut moves into the table.
+   Reserve the original height while a reconnect action is actually showing. */
+@media (min-width:740px) {
+  :where(html.play-ui-responsive) body.on-game-screen:has(#reconnectBtn:is([style*="display:none"],[style*="display: none"])) { padding-top:calc(16px + var(--safe-top)); }
+  :where(html.play-ui-responsive) body.on-game-screen:has(#reconnectBtn:is([style*="display:none"],[style*="display: none"])) .connection-bar { display:none!important; }
+  :where(html.play-ui-responsive) body.on-game-screen .play-save-row:has(.ux-ui-toggle) { justify-content:flex-start;gap:12px; }
+}
+@media (max-width:739px) {
+  :where(html.play-ui-responsive) body.on-game-screen .connection-bar { display:none!important; }
+}
