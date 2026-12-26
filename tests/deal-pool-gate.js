@@ -17,7 +17,7 @@ assert(app.includes('contractChancePoolRawEntriesForCell'), 'réutilisation V2 a
 assert(app.includes("action: 'enqueue-precompute'"), 'enqueue pré-calcul prioritaire absent');
 assert(app.includes("action: 'precompute-status'"), 'poll pré-calcul prioritaire absent');
 assert(app.includes('contractChanceHydratePoolPrecompute'), 'hydratation progressive distante absente');
-assert(/bridge-encheres-brl-r14[45]-20260921-statpar-(?:consolidation|resilience)/.test(sw), 'cache service worker non versionné');
+assert(/const CACHE_NAME = 'play-normal-shell-(?:source|[0-9a-f]{8})';/.test(sw), 'cache PLAY normal non versionné ou isolé');
 
 const hands = {
   N: { S: 'AKQJ', H: 'AKQ', D: 'AKQ', C: 'AKQ' },
