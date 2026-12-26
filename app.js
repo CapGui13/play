@@ -1169,7 +1169,7 @@ function updateCreoleLobbyStatus() {
     if (!selected) return;
     if (serverSelected) {
         if(robotEngine==='creole-auto'){
-            el.textContent='Creole automatique : '+(robotBiddingMode==='passOnly'?'robots désactivés.':creoleEngine?.isReady()?'moteur local prêt.':autoCacheState==='ready'?'cache prêt ; initialisation locale en cours.':autoCacheState==='loading'?'serveur disponible ; '+autoCacheDetail:remoteCreoleFailure||'serveur, sans attendre le téléchargement.');
+            el.textContent='Creole automatique : '+(robotBiddingMode==='passOnly'?'robots désactivés.':creoleEngine?.isReady()?'moteur local prêt.':autoCacheState==='ready'?(creoleLoadState==='error'?'serveur disponible ; moteur local indisponible.':'cache prêt ; initialisation locale en cours.'):autoCacheState==='loading'?'serveur disponible ; '+autoCacheDetail:remoteCreoleFailure||'serveur, sans attendre le téléchargement.');
             el.className='wbridge-status '+(creoleEngine?.isReady()||remoteCreoleEngine?.isReady()?'is-online':'is-offline');
             if(diag)diag.hidden=true;return;
         }
@@ -1276,11 +1276,9 @@ function cancelCreoleBoot() {
     if (a) settleCreoleAttempt(a, Object.assign(Error('boot-cancelled'), { code: 'boot-cancelled' }), true);
 }
 // Automatic mode: prefetch immutable assets, independent of server inference.
-// Unknown mobile data connections require a remembered user choice (Safari has no reliable signal).
-let autoCacheWorker=null,autoCacheState='idle',autoCacheDetail='',autoCacheTimer=null,autoCacheDownload=false;
-let autoCacheEnabled=loadBoolPref('bridgeBidCreoleCacheEnabled',!isLikelyMobileDevice());
-const autoBoardBackend=new Map();
-function autoBoardKey(deal){return currentRoomCode+':'+deals?.indexOf(deal);}
+// Download by default on mobile and desktop; honor explicit opt-out and constrained connections.
+let autoCacheWorker=null,autoCacheState='idle',autoCacheDetail='',autoCacheTimer=null;
+let autoCacheEnabled=loadBoolPref('bridgeBidCreoleCacheEnabled',true);
 function updateAutoCacheUi(){
  const row=document.getElementById('creoleAutoCacheRow'),box=document.getElementById('creoleAutoCacheCheckbox');
  if(row)row.hidden=myRole!=='host'||robotEngine!=='creole-auto'||robotBiddingMode==='passOnly';
@@ -1299,7 +1297,7 @@ function autoMayDownload(){return autoCacheEnabled&&navigator.onLine!==false&&!i
 function uiSetCreoleCacheEnabled(enabled){
  autoCacheEnabled=!!enabled;saveBoolPref('bridgeBidCreoleCacheEnabled',autoCacheEnabled);
  if(!enabled){cancelAutoCache();if(robotEngine==='creole-auto')cancelCreoleBoot();}
- else if(robotEngine==='creole-auto'){if(autoCacheState==='error'||autoCacheState==='missing')autoCacheState='idle';prepareAutoCache();}
+ else if(robotEngine==='creole-auto'){if(autoCacheState==='error'||autoCacheState==='missing')autoCacheState='idle';if(creoleLoadState==='error')creoleLoadState='idle';prepareAutoCache();}
  updateAutoCacheUi();
 }
 function prepareAutoCache(){
@@ -1309,7 +1307,7 @@ function prepareAutoCache(){
  if(autoCacheState==='ready'){if(myRole==='host'&&!creoleEngine?.isReady()&&creoleLoadState!=='error')ensureCreoleClientReady().catch(()=>{});return;}
  if(autoCacheWorker||autoCacheState==='error'||(autoCacheState==='missing'&&!allow))return;
  let worker;try{worker=new Worker(new URL('./creole/v1/cache-preload-worker.mjs',document.baseURI),{type:'module'});}catch(_){autoCacheState='error';updateAutoCacheUi();return;}
- autoCacheWorker=worker;autoCacheDownload=allow;autoCacheState='loading';autoCacheDetail='préparation du cache local…';updateAutoCacheUi();
+ autoCacheWorker=worker;autoCacheState='loading';autoCacheDetail='préparation du cache local…';updateAutoCacheUi();
  const finish=state=>{if(autoCacheWorker!==worker)return;clearTimeout(autoCacheTimer);autoCacheTimer=null;worker.terminate();autoCacheWorker=null;autoCacheState=state;updateAutoCacheUi();if(state==='ready'&&myRole==='host'&&robotEngine==='creole-auto')ensureCreoleClientReady().catch(()=>{});
   // A mobile user can opt in while the initial cache-only worker is still running.
   // Once it releases its slot, honor that new preference exactly once, without retrying
@@ -1325,13 +1323,8 @@ function scheduleAutoLandingPreload(){
  const run=()=>{if(document.body.classList.contains('on-landing-screen')||document.getElementById('screen-landing')?.style.display!=='none')prepareAutoCache();};
  if(window.requestIdleCallback)requestIdleCallback(run,{timeout:2500});else setTimeout(run,1200);
 }
-function autoBackendForDeal(deal){
- const key=autoBoardKey(deal);let backend=autoBoardBackend.get(key);
- if(!backend){backend=creoleEngine?.isReady()?'local':'server';autoBoardBackend.set(key,backend);}
- return backend;
-}
-// A saved preference expresses intent. Never download for guests/landing, all-human
-// tables, offline devices, Save-Data or constrained networks without an explicit action.
+// The explicit-local mode keeps its stricter preloading policy. Auto mode has its own
+// non-blocking cache worker above, including the landing page.
 function scheduleCreoleLobbyPreload(explicit = false) {
     if(robotEngine==='creole-auto'){prepareAutoCache();return;}
     if (myRole !== 'host' || robotEngine !== 'creole' || robotBiddingMode === 'passOnly') return;
@@ -1483,7 +1476,6 @@ function uiRetryCreoleServer() {
     const localAlternative=robotEngine==='creole-auto'&&creoleEngine?.isReady();
     if(!localAlternative&&remoteCreoleEngine?.waitTime())return;
     const f=firstRemoteFailure();if(!f)return;
-    if(localAlternative)autoBoardBackend.set(autoBoardKey(deals[f[0]]),'local');
     remoteRobotFailures.delete(f[0]);renderRemoteCreoleStatus();
     if(f[0]===boardIndex)maybeRobotBid();else continueRobotBidsOnBoardInBackground(f[0]);
 }
@@ -1498,9 +1490,15 @@ async function ensureConfiguredRobotEngineReady() {
 }
 
 async function decideConfiguredRobotCall(turnSeat, deal, hist, robotSeats) {
-    if(robotEngine==='creole-auto'&&autoBackendForDeal(deal)==='local'){
-        try {const engine=creoleEngine;if(!engine?.isReady())throw Error('local unavailable');return await engine.decideRobotCallForApp(turnSeat,deal,hist,{system:'gib_bbo'});}
-        catch(err){autoBoardBackend.set(autoBoardKey(deal),'server');creoleEngine?.destroy();creoleEngine=null;creoleLoadState='error';recordPlayPerfMilestone('creole-auto-local-failed');}
+    // Snapshot the ready local engine for this decision only. A server request already
+    // selected is allowed to finish; the following robot turn can use the local model.
+    const localEngine=robotEngine==='creole-auto'&&creoleEngine?.isReady()?creoleEngine:null;
+    if(localEngine){
+        try {return await localEngine.decideRobotCallForApp(turnSeat,deal,hist,{system:'gib_bbo'});}
+        catch(err){
+            if(creoleEngine===localEngine){localEngine.destroy();creoleEngine=null;creoleLoadState='error';updateAutoCacheUi();}
+            recordPlayPerfMilestone('creole-auto-local-failed');
+        }
     }
     if (isServerCapableEngine()) {
         const engine = await ensureServerCreoleReady();
@@ -6925,7 +6923,7 @@ function defaultParticipantName(pid) {
 // ===== Navigation entre écrans =====
 
 function showScreen(id) {
-    if(id==='screen-landing'){cancelServerCreole();creoleServerRoom=false;autoBoardBackend.clear();robotEngine=preferredRobotEngine();updateAutoCacheUi();scheduleAutoLandingPreload();}
+    if(id==='screen-landing'){cancelServerCreole();creoleServerRoom=false;robotEngine=preferredRobotEngine();updateAutoCacheUi();scheduleAutoLandingPreload();}
     else if(id==='screen-lobby'&&!deals){creoleServerRoom=false;remoteRobotFailures.clear();remoteRobotScheduled.clear();}
     document.querySelectorAll('.app-home-btn').forEach(btn => {
         btn.href = currentAppHomeUrl();
@@ -11066,7 +11064,6 @@ async function startGameAsHostOnce(actionToken) {
 
         const botSeats = SEATS.filter(seat => !seatAssignment[seat]);
         autoPassSeats = botSeats;
-        autoBoardBackend.clear();
         creoleServerRoom = isServerCapableEngine() && robotBiddingMode!=='passOnly' && botSeats.length>0;
         remoteRobotFailures.clear(); remoteRobotScheduled.clear();
         deferredRoomMode = SEATS.some(seat => seatAssignment[seat] === SEAT_PENDING);
@@ -19357,7 +19354,8 @@ window.addEventListener('DOMContentLoaded', () => {
     const room = params.get('room');
     updateAutoCacheUi();
     if(!room)scheduleAutoLandingPreload();
-    document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible'&&autoCacheDownload)cancelAutoCache();else if(document.visibilityState==='visible'&&myRole!=='guest')prepareAutoCache();});
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&myRole!=='guest')prepareAutoCache();});
+    window.addEventListener('online',()=>{if(autoCacheState==='error'&&autoCacheEnabled)autoCacheState='idle';prepareAutoCache();});
     // Voir échange avec Guillaume (session du 23 juillet — reprise via localStorage) :
     // vérifiée AVANT le traitement du paramètre ?room= ci-dessous — si ce paramètre
     // correspond justement à la salle qu'on peut reprendre, la bannière de reprise prend
