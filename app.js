@@ -13,6 +13,9 @@
 // TOPOLOGIE : à partir de 2 invités, les invités ne sont jamais connectés entre eux —
 // l'hôte relaie tout message reçu d'un invité vers les autres (voir relayIfHost).
 
+// Le workflow Pages marque le code réellement chargé, indépendamment du SW actif.
+const PLAY_APP_BUILD = 'source';
+
 const SUIT_SYMBOLS = { S: '♠', H: '♥', D: '♦', C: '♣' };
 const SUIT_CLASSES = { S: 'spades', H: 'hearts', D: 'diamonds', C: 'clubs' };
 
@@ -74,6 +77,7 @@ if (typeof window !== 'undefined') {
 if (typeof initPlayIncidents === 'function') initPlayIncidents();
 if (typeof recoverPlayEntryDiagnostic === 'function') recoverPlayEntryDiagnostic();
 recordPlayPerfMilestone('app-script-ready');
+recordPlayPerfMilestone('app-build-' + PLAY_APP_BUILD);
 
 // Le seul utilitaire de l'ancien bidding-engine.js encore utilisé par l'UI. Le moteur
 // legacy complet (~519 ko brut) n'a donc plus besoin d'être parsé sur l'écran d'accueil.
@@ -7018,6 +7022,12 @@ function formatBugNetworkTrace(entries, maxChars) {
     return (kept < lines.length ? '[…trace tronquée, fin conservée…]\n' : '') + text;
 }
 
+function playRunningBuildLabel() {
+    let shellBuild = 'inconnu';
+    try { shellBuild = document.querySelector('meta[name="play-shell-build"]')?.content || shellBuild; } catch (_) {}
+    return 'Version PLAY normal : code ' + (typeof PLAY_APP_BUILD === 'string' ? PLAY_APP_BUILD : 'inconnu') + ' · page ' + shellBuild;
+}
+
 async function buildBugReportText(maxLogChars) {
     // Capture AVANT les appels du rapport, pour ne pas effacer l'incident par ses propres logs.
     let networkEntries = [];
@@ -7032,6 +7042,7 @@ async function buildBugReportText(maxLogChars) {
         `Sièges : ${(mySeats && mySeats.length) ? mySeats.join(', ') : '(aucun)'}`,
         `Heure : ${new Date().toLocaleString('fr-FR')}`,
         `Navigateur : ${navigator.userAgent}`,
+        playRunningBuildLabel(),
         ''
     ];
 
@@ -7117,6 +7128,7 @@ function uiReportEntryBug() {
         'PLAY — diagnostic local de création / chargement',
         'Heure : ' + new Date().toISOString(),
         'Navigateur : ' + navigator.userAgent,
+        playRunningBuildLabel(),
         'En ligne : ' + navigator.onLine,
         'Visibilité : ' + document.visibilityState,
         'Étape affichée : ' + (activePlayLoading?.stage || 'Accueil'),

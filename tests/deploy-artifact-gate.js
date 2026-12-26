@@ -130,6 +130,13 @@ for (const match of index.matchAll(/\b(?:src|href)=["']([^"']+)["']/g)) {
 
 // Vérifie que tout le pré-cache du Service Worker pointe vers un fichier réellement livré.
 const sw = fs.readFileSync(path.join(SITE, 'sw.js'), 'utf8');
+// Le diagnostic doit identifier le JS effectivement chargé et la page, pas seulement le SW.
+const deployedCacheBuild = sw.match(/const CACHE_NAME = 'play-normal-shell-([0-9a-f]{8})';/);
+const deployedAppBuild = appJs.match(/const PLAY_APP_BUILD = '([0-9a-f]{8})';/);
+const deployedHtmlBuild = index.match(/<meta name="play-shell-build" content="([0-9a-f]{8})">/);
+assert(deployedCacheBuild && deployedAppBuild && deployedHtmlBuild, 'Version PLAY normale non marquée dans l’artefact');
+assert(deployedCacheBuild[1] === deployedAppBuild[1] && deployedAppBuild[1] === deployedHtmlBuild[1], 'Versions cache / JS / HTML PLAY incohérentes');
+
 const assetsMatch = sw.match(/const\s+CORE_ASSETS\s*=\s*\[([\s\S]*?)\]\s*;/);
 assert(assetsMatch, 'R129: CORE_ASSETS introuvable dans sw.js');
 // Retire les commentaires avant d'extraire les littéraux : une apostrophe dans un

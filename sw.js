@@ -1,14 +1,35 @@
 // sw.js — Service worker de Table d'enchères.
 //
-// VERSIONING : ce fichier remplace le paramètre `?v=NN` qui existait auparavant sur
-// chaque <script>/<link> de index.html (pratique manuelle de cache-busting, redondante
-// une fois qu'un service worker gère lui-même l'invalidation). C'est CACHE_NAME qui fait
-// foi (voir l'événement 'activate', qui purge automatiquement les anciens caches) — et sa
-// valeur ci-dessous est volontairement versionnée à chaque paquet de release. Le dépôt
-// distribué ici n'embarque pas de workflow GitHub Actions qui la réécrive : elle doit donc
-// changer à chaque nouvelle release pour forcer l'installation du nouveau cache chez les
-// utilisateurs déjà passés par le Service Worker.
-const CACHE_NAME = 'bridge-encheres-brl-r145-20260921-statpar-resilience-20261023-seat-palette-turn-clock-20261214-incidents-20261223-statpar-stock-overlap-20261226-host-startup-v2-reserve-robot-recovery';
+// VERSIONING : le workflow Pages remplace CACHE_NAME par le SHA du commit validé.
+// Préfixe propre à PLAY normal : les caches du même domaine sont partagés entre
+// les Service Workers de PLAY, PLAY-beta, KOTP, QPJB, etc.
+const CACHE_NAME = 'play-normal-shell-source';
+const CACHE_PREFIX = 'play-normal-shell-';
+const OWN_SCOPE = new URL(self.registration.scope);
+
+function isOwnScopeUrl(value) {
+    try {
+        const u = new URL(value, OWN_SCOPE.href);
+        return u.origin === OWN_SCOPE.origin && u.pathname.startsWith(OWN_SCOPE.pathname);
+    } catch (_) { return false; }
+}
+
+// Les anciens noms `bridge-encheres-*` ne prouvent pas à eux seuls leur propriétaire.
+// Ne supprimer un cache historique que si ses clés prouvent qu'il ne contient QUE
+// des ressources du shell /play/. Toute ambiguïté (vide, CDN seul, autre projet,
+// ressources mixtes, erreur de lecture) implique de laisser ce cache intact.
+async function isProvenNormalLegacyCache(name) {
+    if (!name.startsWith('bridge-encheres-') || OWN_SCOPE.pathname.toLowerCase() !== '/play/') return false;
+    try {
+        const cache = await caches.open(name);
+        const keys = await cache.keys();
+        if (!keys.length || !keys.every(key => isOwnScopeUrl(key.url))) return false;
+        return keys.some(key => {
+            const path = new URL(key.url, OWN_SCOPE.href).pathname;
+            return path === OWN_SCOPE.pathname || path === OWN_SCOPE.pathname + 'index.html' || path === OWN_SCOPE.pathname + 'app.js';
+        });
+    } catch (_) { return false; }
+}
 
 // Ressources de la même origine : mises en cache de façon fiable via cache.addAll (un seul
 // échec fait échouer toute l'installation, ce qui est le comportement voulu ici — ce sont
@@ -91,29 +112,23 @@ self.addEventListener('message', (event) => {
 self.addEventListener('activate', (event) => {
     event.waitUntil(
         (async () => {
-            const cacheNames = await caches.keys();
-            await Promise.all(
-                cacheNames
-                    .filter((name) => name !== CACHE_NAME)
-                    .map((name) => caches.delete(name))
-            );
-            await self.clients.claim();
-
-            // Rattrapage d'une page qui aurait été servie par l'ANCIEN worker juste avant
-            // cette activation : son JavaScript est déjà en mémoire et ne change pas quand
-            // le contrôleur SW bascule. Les releases récentes retardaient justement
-            // l'enregistrement du worker tant qu'une salle/connexion était active ; on peut
-            // donc, après un délai de sécurité, recharger uniquement les fenêtres encore
-            // sur l'accueil (aucun ?room=...). Une salle, un lien d'invitation ou une partie
-            // en cours n'est jamais navigué automatiquement.
-            await new Promise(resolve => setTimeout(resolve, 15000));
-            const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-            await Promise.all(windows.map(async (client) => {
-                try {
-                    const url = new URL(client.url);
-                    if (!url.searchParams.has('room') && /\/play\/(?:index\.html)?$/.test(url.pathname)) await client.navigate(client.url);
-                } catch (e) { /* client disparu entre-temps */ }
+            let cacheNames = [];
+            try { cacheNames = await caches.keys(); } catch (_) { /* nettoyage facultatif */ }
+            await Promise.all(cacheNames.map(async name => {
+                if (name === CACHE_NAME) return;
+                // Un futur wrapper bêta peut réutiliser ce fichier avec un autre nom
+                // de cache : il ne doit jamais purger le namespace de PLAY normal.
+                const ownsNormalNamespace = OWN_SCOPE.pathname.toLowerCase() === '/play/' && CACHE_NAME.startsWith(CACHE_PREFIX);
+                if (ownsNormalNamespace && (name.startsWith(CACHE_PREFIX) || await isProvenNormalLegacyCache(name))) {
+                    try { await caches.delete(name); } catch (_) { /* activation non bloquée */ }
+                }
             }));
+            await self.clients.claim();
+            // NE PAS naviguer automatiquement un client : son URL peut encore être
+            // /play/ sans ?room= pendant la réservation ou la saisie du pseudo. Le
+            // worker ne sait pas si cette fenêtre est réellement inactive. L'application
+            // déjà chargée reste en mémoire ; la prochaine navigation utilisateur reçoit
+            // le nouveau shell, conformément à la politique côté app.js.
         })()
     );
 });
@@ -156,6 +171,9 @@ self.addEventListener('fetch', (event) => {
     if (shouldNeverCache(request.url)) return; // laisse passer sans intercepter (voir ci-dessus)
     // La page d'administration et ses scripts ne doivent jamais être servis depuis le cache PWA.
     const requestUrl = new URL(request.url);
+    // Une page PLAY contrôlée peut également demander un fichier d'un autre projet
+    // du même domaine. Ne jamais le lire ni l'écrire dans notre cache.
+    if (requestUrl.origin === OWN_SCOPE.origin && !isOwnScopeUrl(requestUrl.href)) return;
     if (requestUrl.origin === self.location.origin && /\/play\/admin(?:\/|$)/.test(requestUrl.pathname)) {
         event.respondWith(fetch(request, { cache: 'no-store' }));
         return;
@@ -202,7 +220,8 @@ self.addEventListener('fetch', (event) => {
 
     event.respondWith(
         (async () => {
-            const cached = await caches.match(request, { ignoreSearch: isSameOrigin });
+            const cache = await caches.open(CACHE_NAME);
+            const cached = await cache.match(request, { ignoreSearch: isSameOrigin });
             if (cached) return cached;
 
             try {
@@ -212,7 +231,6 @@ self.addEventListener('fetch', (event) => {
                 // valide à mettre en cache ; une vraie erreur réseau lève une exception,
                 // capturée plus bas.
                 if (response && (response.ok || response.type === 'opaque')) {
-                    const cache = await caches.open(CACHE_NAME);
                     cache.put(request, response.clone());
                 }
                 return response;

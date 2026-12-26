@@ -100,13 +100,21 @@ jobs:
       - name: Gate — pool / pré-calcul statistique
         run: node tests/deal-pool-gate.js
 
-      - name: Bump automatique de CACHE_NAME dans sw.js
-        # Chaque déploiement validé reçoit un cache unique dérivé du commit.
+      - name: Gate — isolation des caches et versions du shell PLAY normal
+        run: node tests/cache-isolation-gate.js
+
+      - name: Bump automatique du cache et des versions du shell PLAY normal
+        # Même commit, trois marqueurs indépendants : cache, JS réellement exécuté, HTML.
         run: |
-          NEW_CACHE_NAME="bridge-encheres-${GITHUB_SHA::8}"
+          BUILD_SHA="${GITHUB_SHA::8}"
+          NEW_CACHE_NAME="play-normal-shell-${BUILD_SHA}"
           sed -i "s/const CACHE_NAME = '[^']*';/const CACHE_NAME = '${NEW_CACHE_NAME}';/" sw.js
+          sed -i "s/const PLAY_APP_BUILD = '[^']*';/const PLAY_APP_BUILD = '${BUILD_SHA}';/" app.js
+          sed -i "s/<meta name=\"play-shell-build\" content=\"[^\"]*\">/<meta name=\"play-shell-build\" content=\"${BUILD_SHA}\">/" index.html
           echo "CACHE_NAME -> ${NEW_CACHE_NAME}"
-          grep CACHE_NAME sw.js
+          grep 'const CACHE_NAME' sw.js
+          grep 'const PLAY_APP_BUILD' app.js
+          grep 'name="play-shell-build"' index.html
 
       - name: Régénérer donnes/catalogue.json à partir du contenu réel du dossier
         run: |
