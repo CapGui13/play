@@ -6938,9 +6938,11 @@ function defaultParticipantName(pid) {
 // Optional presentation only. The classic DOM and CSS are the canonical baseline.
 // Each original element has one position marker; switching moves those same elements
 // without rebuilding a room, a board, its history, chat, input values or bidder state.
+// PLAY-beta : interface classique imposée. Garder le code de refonte dormant pour une éventuelle reprise, sans exposer de bascule.
+const PLAY_RESPONSIVE_UI_ENABLED = false;
 const PLAY_RESPONSIVE_UI_PREF = 'bridgeBidResponsiveUiV1';
 let playUiLayout = null;
-function isPlayResponsiveUi(){return document.documentElement.classList.contains('play-ui-responsive');}
+function isPlayResponsiveUi(){return PLAY_RESPONSIVE_UI_ENABLED&&document.documentElement.classList.contains('play-ui-responsive');}
 function createPlayUiElement(tag,cls,text){
     const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;
 }
@@ -6999,6 +7001,11 @@ function playUiStaticLabels(responsive) {
     }
 }
 function initPlayUiLayout(){
+    if(!PLAY_RESPONSIVE_UI_ENABLED){
+        document.documentElement.classList.remove('play-ui-responsive');
+        saveBoolPref(PLAY_RESPONSIVE_UI_PREF,false);
+        return;
+    }
     if(playUiLayout)return;
     const byId=id=>document.getElementById(id);
     const q=s=>document.querySelector(s);
@@ -7106,6 +7113,7 @@ function choosePlayUiScrollAnchor(){
     return best;
 }
 function setPlayUiLayout(responsive,persist=true){
+    if(!PLAY_RESPONSIVE_UI_ENABLED)return;
     const u=playUiLayout;if(!u)return;
     responsive=!!responsive;
     if(u.applied===responsive){
