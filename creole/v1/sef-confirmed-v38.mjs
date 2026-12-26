@@ -644,3 +644,78 @@ export function gcNaturalKeycardStop(q){
  if(tail.length===2&&q.seat!==ask&&tail[1].seat===ask&&new RegExp('^[567]'+trump+'$').test(tail[1].call)&&base==='PASS'&&L(trump)>=3)return r('PASS','gc-natural-keycard-terminal-pass',true);
  return null;
 }
+
+// Coverage-only: a previously recognised forcing change of suit followed
+// by an explicit delayed major fit. Natural 4M decline of slam interest
+// or a direct game fit and Pass preserve the native call. Excludes GC's
+// five-call special 1H--1S--2H--3m--3NT--4H, which is forcing.
+export function gcNaturalDelayedFitCompletion(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,c,L,r}=h,base=q.nativeCall,opener=b[0]?.seat===q.seat;
+ const m=/^1([HS]) ([12][CDHS]) ([123][CDHS]|[123]NT) ([34])([HS])(?: (4[HS]))?$/.exec(c);
+ if(!m||m[1]!==m[5]||m[2].at(-1)===m[1]||b[1].seat!==b[3].seat||b[0].seat!==b[2].seat)return null;
+ const trump=m[1];
+ if(m[4]==='3'&&!m[6]&&opener&&L(trump)>=5&&base==='4'+trump)return r(base,'gc-natural-delayed-fit-decline',true);
+ if(m[4]==='4'&&!m[6]&&opener&&L(trump)>=5&&base==='PASS')return r(base,'gc-natural-delayed-fit-game-stop',true);
+ if(m[4]==='3'&&m[6]==='4'+trump&&!opener&&L(trump)>=3&&base==='PASS')return r(base,'gc-natural-delayed-fit-game-stop',true);
+ return null;
+}
+
+// Coverage-only for the native-equivalent 2M major+minor intervention
+// after opposing 1NT. Direct Pass or natural same-major support is
+// unambiguous. Do not classify a new suit or ask-for-minor responses.
+export function gcNaturalMajorMinorSupport(q){
+ const h=inspect(q);if(!h)return null;
+ const {b,c,L,r}=h;if(b[0]?.call!=='1NT'||same(b[0].seat,q.seat)||!b[1]||!same(b[1].seat,q.seat))return null;
+ const m=/^1NT 2([HS])(?: (.*))?$/.exec(c);if(!m)return null;
+ const trump=m[1],overcaller=b[1].seat===q.seat,tail=m[2]?m[2].split(' '):[];
+ if(b.slice(2).some(x=>!same(x.seat,q.seat)))return null;
+ if(!tail.every(x=>new RegExp('^[34]'+trump+'$').test(x)))return null;
+ const base=q.nativeCall;
+ if(overcaller&&L(trump)<5)return null;
+ if(base==='PASS')return r(base,'gc-natural-major-minor-pass',true);
+ if(new RegExp('^[34]'+trump+'$').test(base||'')&&(overcaller?L(trump)>=5:L(trump)>=3))return r(base,'gc-natural-major-minor-raise',base[0]==='4');
+ return null;
+}
+
+// Coverage-only after an already recognised forcing response. Certify the
+// opener's natural 2NT with a regular opening hand, or a genuine economic
+// new 4+ card suit. Do not classify reverses, artificial jumps, or an
+// immediate 4NT when the trump is not agreed.
+export function gcNaturalForcingRebid(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,c,L,p,reg,r}=h,base=q.nativeCall,opener=b[0]?.seat===q.seat;
+ const m=/^1([HS]) 2([CDHS])$/.exec(c);
+ if(opener&&m&&m[1]!==m[2]){
+  if(base==='2NT'&&reg&&p>=12)return r(base,'gc-natural-forcing-nt-rebid');
+  const suit=/^2([CDHS])$/.exec(base||'');
+  if(suit&&suit[1]!==m[1]&&suit[1]!==m[2]&&'CDHS'.indexOf(suit[1])<'CDHS'.indexOf(m[1])&&L(suit[1])>=4)return r(base,'gc-natural-forcing-economic-rebid');
+ }
+ const final=/^1([HS]) 2([CDHS]) 2NT 3NT$/.exec(c);
+ if(final&&opener&&final[1]!==final[2]&&reg&&base==='PASS')return r(base,'gc-natural-forcing-nt-game-stop',true);
+ return null;
+}
+
+// Coverage-only extension for natural SA choices: after 1NT is already
+// opened, a single-major truthful Stayman answer remains truthful on 5422.
+// GC explicitly accepts the native choice of 3NT with a fit. After Roudi
+// 2D/H/S, 3NT is natural, not a new convention. Do not classify nonstandard
+// direct 2NT/3NT answers to 2C Roudi or an unagreed artificial response.
+export function gcNaturalNTJudgment(q){
+ const h=inspect(q);if(!h||!h.own)return null;
+ const {b,c,L,p,r}=h,base=q.nativeCall,opener=b[0]?.seat===q.seat;
+ if(c==='1NT 2C'&&opener&&p>=15&&p<=17){
+  const majors=['H','S'].filter(s=>L(s)>=4),expected=majors.length===0?'2D':majors.length===1?'2'+majors[0]:null;
+  if(expected&&base===expected)return r(base,'gc-natural-stayman-shape-response');
+ }
+ if(/^1NT 2C 2[HSD] 2NT$/.test(c)&&opener&&p>=15&&p<=17&&['PASS','3NT'].includes(base))return r(base,'gc-natural-stayman-shape-nt-choice',true);
+ if(c==='1NT 2C 2NT'&&!opener&&Math.max(L('H'),L('S'))<4&&base==='3NT')return r(base,'gc-natural-stayman-both-nt-choice',true);
+ if(c==='1NT 2C 2NT 3NT'&&opener&&base==='PASS')return r(base,'gc-natural-stayman-both-nt-stop',true);
+ const ro=/^1[CD] 1([HS]) 1NT 2C (2[HSD])$/.exec(c);
+ if(ro&&!opener&&L(ro[1])>=5){
+  if(base==='3NT'&&p>=11)return r(base,'gc-natural-roudi-game-choice',true);
+  if(ro[2]==='2D'&&base==='2NT'&&p>=10&&p<=12)return r(base,'gc-natural-roudi-nt-invite');
+ }
+ if(/^1[CD] 1[HS] 1NT 2C 2[HSD] 3NT$/.test(c)&&opener&&base==='PASS')return r(base,'gc-natural-roudi-game-pass',true);
+ return null;
+}
