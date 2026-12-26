@@ -702,3 +702,6 @@ require('./reservation-retry-gate.js');
 require('./robot-resilience-gate.js');
 
 require('./guest-startup-gate.js');
+require('./guest-cloud-resume-gate.js');
+require('./cold-pull-storage-gate.js');
+require('./timing-gate.cjs');

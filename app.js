@@ -7004,7 +7004,9 @@ function formatBugNetworkTrace(entries, maxChars) {
         const time = new Date(e.at).toLocaleTimeString('fr-FR');
         const duration = Number.isFinite(e.ms) ? ' · ' + (e.ms / 1000).toFixed(2) + ' s' : '';
         const status = Number.isFinite(e.status) ? ' · HTTP ' + e.status : '';
-        return '[' + time + '] ' + e.label + ' · ' + e.phase + duration + status + (e.id ? ' · #' + e.id : '');
+        const timing = [['headersMs','en-têtes'],['dnsMs','DNS'],['connectMs','connexion'],['tlsMs','TLS'],['waitMs','attente réponse'],['bodyMs','corps'],['reserveServerMs','réservation serveur']]
+            .filter(([key]) => Number.isFinite(e[key])).map(([key,label]) => label + '=' + e[key] + ' ms').join(', ');
+        return '[' + time + '] ' + e.label + ' · ' + e.phase + duration + status + (timing ? ' · ' + timing : '') + (e.id ? ' · #' + e.id : '');
     });
     let text = '', kept = 0;
     for (let i = lines.length - 1; i >= 0; i--) {
@@ -7286,6 +7288,7 @@ function describePlayLoadingStage(name, detail) {
         'reserve-response': 'Code de salle reçu',
         'reserve-idempotent-retry': 'Nouvelle tentative de réservation du même code',
         'create-signaling-retry': 'Nouvelle tentative de signalisation',
+        'join-signaling-retry': 'Nouvelle tentative de liaison à l’hôte',
         'peer-signaling-transport-open': 'Signalisation ouverte, préparation du relais',
         'create-room-code-ready': 'Code de salle réservé',
         'peer-signaling-start': 'Connexion au serveur de signalisation',
@@ -8058,6 +8061,12 @@ function buildGuestHandlers() {
             if (deals) renderBoard();
             if (chatPanelOpen) { renderRoomBoard(); renderChat(); }
         },
+        onInitialPeerUnavailable: () => {
+            if (myAttemptToken !== guestJoinAttemptToken || everConnectedAsGuest || deals) return;
+            // Une salle différée peut rester accessible même sans Peer hôte. Ne pas
+            // attendre les retries du lien direct, mais n'effectuer qu'une recherche cloud.
+            offerCloudResume(currentRoomCode);
+        },
         onSlowConnection: () => {
             // Masque l'overlay ici (voir échange avec Guillaume) : sinon le message
             // "ça prend plus de temps..." resterait caché derrière l'écran de chargement
@@ -8104,8 +8113,9 @@ function buildGuestHandlers() {
 
             // Même logique que dans onError (cas 'peer-unavailable') : avant de conclure
             // à un échec, vérifier si ce code correspond à une partie différée reprenable.
-            offerCloudResume(roomCodeAttempted).then(offered => {
-                if (offered) return;
+            const terminalAttemptToken = guestJoinAttemptToken;
+            offerCloudResume(roomCodeAttempted, { previousAttemptToken: myAttemptToken }).then(offered => {
+                if (offered || terminalAttemptToken !== guestJoinAttemptToken || everConnectedAsGuest || deals || currentRoomCode !== roomCodeAttempted || myRole !== 'guest') return;
                 showScreen('screen-landing');
                 showLandingError(
                     "⚠️ La connexion n'a pas abouti après 45 secondes. Vérifie le code, que l'hôte est " +
@@ -8148,7 +8158,7 @@ function buildGuestHandlers() {
                     if (deals) return;
                     const roomCodeAttempted = currentRoomCode;
                     offerCloudResume(roomCodeAttempted).then(offered => {
-                        if (!offered && !deals) {
+                        if (!offered && myAttemptToken === guestJoinAttemptToken && !everConnectedAsGuest && !deals && currentRoomCode === roomCodeAttempted && myRole === 'guest') {
                             showLandingError("Aucune partie trouvée avec ce code. Vérifiez le code ou demandez à l'hôte de le repartager.");
                         }
                     });
@@ -18702,52 +18712,67 @@ window.addEventListener('pagehide', (event) => {
 // demander" — plus de bannière de confirmation intermédiaire). Renvoie true si une reprise
 // a effectivement été lancée (pour que l'appelant sache s'il doit encore afficher son
 // propre message d'erreur "Aucune partie trouvée" ou non).
-async function offerCloudResume(code) {
-    if (typeof pullSessionState !== 'function') return false;
-    // Voir échange avec Guillaume ("la ligne 'Reprise hôte' n'apparaît pas dans le
-    // journal combiné") : même correctif que uiResumeHostSession — posé tôt pour que les
-    // lignes journalisées ici remontent bien vers le journal partagé de la salle.
-    currentRoomCode = code;
+// Une seule recherche cloud par tentative invitée, même si EXPIRE, le contrôle
+// parallèle et le timeout sollicitent le même fallback. Le dernier handler de timeout
+// invalide les callbacks PeerJS mais peut reprendre sa propre recherche déjà en vol.
+let guestCloudResumeProbe = null;
+async function offerCloudResume(code, { previousAttemptToken = null } = {}) {
+    if (typeof pullSessionState !== 'function' || !code || myRole !== 'guest' ||
+        currentRoomCode !== code || everConnectedAsGuest || deals) return false;
+    const attemptToken = guestJoinAttemptToken;
+    if (guestCloudResumeProbe && guestCloudResumeProbe.code === code &&
+        (guestCloudResumeProbe.attemptToken === attemptToken ||
+         (previousAttemptToken !== null && guestCloudResumeProbe.attemptToken === previousAttemptToken))) {
+        guestCloudResumeProbe.attemptToken = attemptToken;
+        return guestCloudResumeProbe.promise;
+    }
+    const probe = { code, attemptToken, promise:null };
+    guestCloudResumeProbe = probe;
+    probe.promise = runGuestCloudResumeProbe(probe);
+    return probe.promise;
+}
+
+async function runGuestCloudResumeProbe(probe) {
+    const code = probe.code;
     const cloudCtx = captureCloudSyncContext(code);
+    const active = () => guestCloudResumeProbe === probe && probe.attemptToken === guestJoinAttemptToken &&
+        myRole === 'guest' && !everConnectedAsGuest && !deals && isCloudSyncContextActive(cloudCtx);
     let result = null;
     let normalPullError = null;
-
-    // 1) Chemin normal : capacité déjà mémorisée sur cet appareil (live ou différé).
+    const storedKey = typeof getSessionAccessKey === 'function' ? getSessionAccessKey(code) : null;
+    const coldKey = typeof deferredCodeOnlyAccessKey === 'function' ? deferredCodeOnlyAccessKey(code) : null;
     updatePlayLoadingStage('connection', 'Recherche d’une sauvegarde cloud en parallèle');
-    try {
-        result = await pullSessionState(code);
-        if (!isCloudSyncContextActive(cloudCtx)) return false;
-    } catch (e) {
-        normalPullError = e;
-    }
 
-    // 2) Nouveau chemin "code seul" : si cet appareil ne connaît encore aucun secret,
-    // essayer la capacité déterministe réservée aux salles DIFFÉRÉES. Une salle live
-    // conserve sa clé aléatoire : cette tentative y échoue simplement avec 401/403.
-    if (!result && typeof pullDeferredSessionStateByCode === 'function') {
+    // Une salle sécurisée n'est pas lisible avec un GET sans capacité. Sur un nouvel
+    // appareil, interroger directement le chemin code-seul réservé au différé.
+    if (storedKey) {
         try {
-            result = await pullDeferredSessionStateByCode(code);
-            if (!isCloudSyncContextActive(cloudCtx)) return false;
+            result = await pullSessionState(code);
+            if (!active()) return false;
+        } catch (e) {
+            if (!active()) return false;
+            normalPullError = e;
+        }
+    }
+    // La clé différée déjà mémorisée serait rigoureusement le même second GET.
+    // Un refus 401/403 de la clé code-seul sur une salle live reste normal et voulu.
+    if (!result && active() && storedKey !== coldKey && typeof pullDeferredSessionStateByCode === 'function') {
+        try {
+            result = await pullDeferredSessionStateByCode(code, active);
+            if (!active()) return false;
             if (result && typeof deferredCodeOnlyParticipantCredential === 'function') {
                 const credential = deferredCodeOnlyParticipantCredential(code);
                 if (credential) rememberGuestRoomCredential(code, credential);
             }
-        } catch (e) {
-            // Même sémantique que l'ancien chemin : l'échec cloud ne doit pas produire un
-            // écran différent tant qu'on ne sait pas qu'une session existe réellement.
-        }
+        } catch (_) { if (!active()) return false; }
     }
-
+    if (!active()) return false;
     if (!result) {
-        if (normalPullError) {
-            pushDebugLog('Reprise cloud : aucune session accessible pour ce code (' + ((normalPullError && normalPullError.message) || normalPullError) + ').');
-        }
+        if (normalPullError) pushDebugLog('Reprise cloud : aucune session accessible pour ce code (' + ((normalPullError && normalPullError.message) || normalPullError) + ').');
         return false;
     }
-
     result = prepareCloudResumeCandidate(result, code);
-    if (!result) return false;
-
+    if (!result || !active()) return false;
     cloudResumeCandidate = result;
     showConnectingOverlay('Reprise de la partie…', { kind: 'resume', stage: 'Restauration des donnes et des sièges' });
     uiResumeFromCloud();

@@ -180,13 +180,13 @@ function sessionSaveFailed(ctx) {
     catch (_) { /* diagnostic uniquement */ }
 }
 
-async function pullDeferredSessionStateByCode(roomCode) {
+async function pullDeferredSessionStateByCode(roomCode, isCurrent = () => true) {
     if (isLocalFileSessionMode()) return null;
-    sessionTrace('cloud.cold-pull.begin', { roomCode: normalizeSessionRoomCode(roomCode) });
     const code = normalizeSessionRoomCode(roomCode);
     const accessKey = deferredCodeOnlyAccessKey(code);
+    if (!code || !accessKey || !isCurrent()) return null;
     const saveCtx = sessionSaveContext(code);
-    if (!code || !accessKey) return null;
+    sessionTrace('cloud.cold-pull.begin', { roomCode: code });
     try {
         const resp = await sessionNetworkFetch('cloud.cold-pull', sessionApiUrl(code), {
             method: 'GET',
@@ -195,8 +195,11 @@ async function pullDeferredSessionStateByCode(roomCode) {
         });
         if (resp.status === 401 || resp.status === 403 || resp.status === 404) return null;
         if (!resp.ok) throw new Error(`pullDeferredSessionStateByCode: HTTP ${resp.status}`);
-        rememberSessionAccessKey(code, accessKey);
+        // Une réponse interrompue ou un ancien essai ne doit pas écraser la clé
+        // négociée depuis (notamment après ouverture P2P ou reconnexion au même code).
         const body = await resp.json();
+        if (!isCurrent()) return null;
+        rememberSessionAccessKey(code, accessKey);
         sessionTrace('cloud.cold-pull.success', { roomCode: code, version: body && body.version });
         sessionSaveProof(saveCtx, body);
         return body;
