@@ -78,7 +78,7 @@ export function multiLandyShape(hand){
  const options=multiLandyOptions(hand),h=readHand(hand);if(!h)return null;
  return options[0]||{kind:'none',call:null,points:h.points};
 }
-export function multiLandyProposal({dealer,seat,history,hand,nativeCall}={}){
+export function multiLandyProposal({dealer,seat,history,hand,nativeCall,landyNoPreference,landyNativeStop}={}){
  const a=cleanAuction(dealer,seat,history,{allowOpponents:true}),h=readHand(hand);if(!a||!h)return null;
  // Only direct or balancing action over a natural 1NT. Same convention versus
  // strong and weak ranges; shape is not permission to intervene on insufficient values.
@@ -105,6 +105,15 @@ export function multiLandyProposal({dealer,seat,history,hand,nativeCall}={}){
  const calls=a.calls.join(' '),own=b=>SEATS.indexOf(b.seat)%2===SEATS.indexOf(seat)%2,L=s=>h.cards[s].length;
  const direct=(call,kind)=>isCallLegal(a.history,call,seat)?{kind,call,points:h.points,judgmentRequired:false,continuation:'multi-landy'}:null;
  if(a.bids[0]?.call==='1NT'&&!own(a.bids[0])&&a.bids[1]&&own(a.bids[1])){
+  // On equal short majors, the relay requests the intervenor's longer major;
+  // the existing weak preference rule remains unchanged. A major fit is not
+  // manufactured because the nominal point strength exceeds 8H.
+  if(landyNoPreference&&calls==='1NT 2C'&&a.bids[1].seat!==seat&&h.points>=9&&h.points<=12&&L('H')===L('S')&&L('H')<=2)
+   return direct('2D','landy-equal-no-fit-relay');
+  if(landyNoPreference&&/^1NT 2C 2D 2[HS]$/.test(calls)&&a.bids[2]?.seat===seat&&h.points>=9&&h.points<=12&&L('H')===L('S')&&L('H')<=1)
+   return direct('PASS','landy-equal-short-stop');
+  if(landyNoPreference&&landyNativeStop&&/^1NT 2C 2D 2[HS]$/.test(calls)&&a.bids[2]?.seat===seat&&h.points>=9&&h.points<=12&&L('H')===2&&L('S')===2&&nativeCall==='PASS')
+   return {call:'PASS',kind:'landy-equal-native-stop',points:h.points,judgmentRequired:false,continuation:null,terminal:true};
   if(calls==='1NT 2C'&&a.bids[1].seat!==seat&&h.points<=8)
    return direct(L('H')===L('S')?'2D':L('H')>L('S')?'2H':'2S','landy-preference');
   if(calls==='1NT 2C 2D'&&a.bids[1].seat===seat&&own(a.bids[2])&&multiLandyShape(hand)?.kind==='both-majors')
