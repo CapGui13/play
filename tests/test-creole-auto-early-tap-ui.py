@@ -17,7 +17,7 @@ with sync_playwright() as pw:
  results=[]
  for width,height in [(320,568),(390,844),(768,1024)]:
   c=browser.new_context(viewport={'width':width,'height':height},is_mobile=True,has_touch=True,service_workers='block')
-  c.add_init_script(init);requests=[]; errors=[]
+  c.add_init_script("localStorage.setItem('PLAY-beta:v1:bridgeBidCreoleCacheEnabled','false');"); c.add_init_script(init);requests=[]; errors=[]
   def route(r):
    requests.append(r.request.url)
    return r.continue_() if r.request.url.startswith(url) else r.abort()
