@@ -1,5 +1,6 @@
 // SEF candidate: disabled in all source builds until explicitly released to PLAY-beta.
 const CREOLE_SEF_BETA_BUILD = false;
+const BRL_RL_BETA_BUILD = false;
 // app.js — État de l'application et rendu de l'interface.
 // S'appuie sur bidding-rules.js (logique pure), deal-parser.js (lecture PBN/LIN)
 // et peer-connection.js (connexion WebRTC) chargés avant ce fichier.
@@ -1094,11 +1095,33 @@ let robotShortNtMode = ROBOT_SHORT_NT_UI_ENABLED && loadBoolPref('bridgeBidRobot
 function normalizeRobotEngine(value) {
     if (value === 'brl-rl-fsp') return 'brl-sl';
     if (value === 'creole' || value === 'creole-server') return 'creole-auto';
-    return ['pons', 'brl-sl', 'creole-auto'].includes(value) ? value : 'pons';
+    return (['pons', 'brl-sl', 'creole-auto'].includes(value) || (BRL_RL_BETA_BUILD && value === 'brl-rl')) ? value : 'pons';
 }
 const DEFAULT_ROBOT_ENGINE = 'creole-auto';
 function preferredRobotEngine(){return normalizeRobotEngine(loadStringPref('bridgeBidRobotEngine', DEFAULT_ROBOT_ENGINE));}
 let robotEngine = preferredRobotEngine();
+// Only the beta remembers the selection that preceded BRL-RL; legacy V15
+// snapshots did not record local engines. Never apply a later RL preference
+// retroactively to a legacy room whose engine is not recorded.
+const LEGACY_LOCAL_ENGINE_PREF = 'bridgeBidRobotEnginePreBrlRl';
+const localRoomEngineValue = value => ['pons','brl-sl','brl-rl'].includes(value) ? value : null;
+let roomLocalRobotEngine = null;
+if (BRL_RL_BETA_BUILD && !loadStringPref(LEGACY_LOCAL_ENGINE_PREF, '')) {
+    saveStringPref(LEGACY_LOCAL_ENGINE_PREF, robotEngine === 'brl-sl' || robotEngine === 'brl-rl' ? 'brl-sl' : 'pons');
+}
+function localRoomEngineMetadata() {
+    return BRL_RL_BETA_BUILD && roomLocalRobotEngine ? {localRobotEngine: roomLocalRobotEngine} : {};
+}
+function restoreLocalRoomEngine(snapshot, roomCode) {
+    if (!BRL_RL_BETA_BUILD) return;
+    let recorded = localRoomEngineValue(snapshot?.localRobotEngine);
+    if (!recorded && roomCode) {
+        try { recorded = localRoomEngineValue(readResumableHostState(String(roomCode))?.localRobotEngine); } catch (_) {}
+    }
+    const legacy = loadStringPref(LEGACY_LOCAL_ENGINE_PREF, robotEngine === 'brl-sl' || robotEngine === 'brl-rl' ? 'brl-sl' : 'pons');
+    roomLocalRobotEngine = recorded || (legacy === 'brl-sl' ? 'brl-sl' : 'pons');
+    robotEngine = roomLocalRobotEngine;
+}
 function isServerCapableEngine(engine=robotEngine){return engine==='creole-server'||engine==='creole-auto';}
 
 // Enchères Creole SEF : hôte live uniquement, de un à quatre robots.
@@ -1131,6 +1154,7 @@ function creoleSefDisplayEligible(engine = robotEngine) {
 
 function robotEngineLabel(engine = robotEngine) {
     if (['creole-auto', 'creole', 'creole-server'].includes(engine)) return CREOLE_SEF_BETA_BUILD ? 'Creole SEF' : 'Creole';
+    if (engine === 'brl-rl' && BRL_RL_BETA_BUILD) return 'BRL-RL';
     if (engine === 'brl-sl' || engine === 'brl-rl-fsp') return 'BRL';
     return 'Pons';
 }
@@ -1162,6 +1186,8 @@ function updateRobotEngineLabels() {
 function updateRobotEngineOptionUi() {
     const select = document.getElementById('robotEngineSelect');
     if (select) {
+        const rlOption = select.querySelector?.('option[value=brl-rl]');
+        if (rlOption) { rlOption.hidden = !BRL_RL_BETA_BUILD; rlOption.disabled = !BRL_RL_BETA_BUILD; }
         select.value = normalizeRobotEngine(robotEngine);
         select.disabled = robotBiddingMode === 'passOnly';
     }
@@ -1181,7 +1207,7 @@ async function ensureBrlClientReady(engine = robotEngine) {
     if (!window.BrlEngine || typeof window.BrlEngine.ensureReady !== 'function') {
         throw new Error('Moteur BRL navigateur absent');
     }
-    const model = engine === 'brl-sl' ? 'sl' : 'rl-fsp';
+    const model = window.BrlEngine.modelNameFromEngine(engine);
     return window.BrlEngine.ensureReady(model);
 }
 
@@ -1622,7 +1648,7 @@ async function decideConfiguredRobotCall(turnSeat, deal, hist, robotSeats) {
         const pons = await ensurePonsClientReady();
         return pons.decideRobotCallForApp(turnSeat, deal, hist, robotSeats, { shortNT: robotShortNtMode });
     }
-    const model = robotEngine === 'brl-sl' ? 'sl' : 'rl-fsp';
+    const model = window.BrlEngine?.modelNameFromEngine(robotEngine);
     await ensureBrlClientReady(robotEngine);
     return window.BrlEngine.decideRobotCallForApp(turnSeat, deal, hist, { model });
 }
@@ -7319,8 +7345,8 @@ function syncPlayUiChatDock(){
 }
 
 function showScreen(id) {
-    if(id==='screen-landing'){cancelServerCreole();creoleServerRoom=false;robotEngine=preferredRobotEngine();updateAutoCacheUi();scheduleAutoLandingPreload();}
-    else if(id==='screen-lobby'&&!deals){creoleServerRoom=false;remoteRobotFailures.clear();remoteRobotScheduled.clear();}
+    if(id==='screen-landing'){cancelServerCreole();creoleServerRoom=false;roomLocalRobotEngine=null;robotEngine=preferredRobotEngine();updateAutoCacheUi();scheduleAutoLandingPreload();}
+    else if(id==='screen-lobby'&&!deals){creoleServerRoom=false;roomLocalRobotEngine=null;remoteRobotFailures.clear();remoteRobotScheduled.clear();}
     document.querySelectorAll('.app-home-btn').forEach(btn => {
         btn.href = currentAppHomeUrl();
     });
@@ -8555,7 +8581,7 @@ function buildHostHandlers(onOpenExtra) {
                     type: 'resync',
                     deals, boardIndex, auctionHistory,
                     yourSeats: seatsForThisGuest,
-                    botSeats: autoPassSeats, ...(creoleServerRoom?{creoleServerRoom:true}:{}),
+                    botSeats: autoPassSeats, ...(creoleServerRoom?{creoleServerRoom:true}:{}), ...localRoomEngineMetadata(),
                     // Voir ARCHITECTURE-P2P-SERVEUR.md (étape 4) : jeton de l'hôte
                     // actuel, toujours utile pour qu'un invité identifie correctement
                     // l'hôte dans ses propres échanges avec le serveur (voir
@@ -10332,7 +10358,7 @@ function uiSetRobotEngine(engine) {
         // Le choix seul n'éveille pas Railway. Connexion au lancement, uniquement si robots.
         updateCreoleLobbyStatus();
     } else {
-        const model = robotEngine === 'brl-sl' ? 'sl' : 'rl-fsp';
+        const model = window.BrlEngine?.modelNameFromEngine(robotEngine);
         if (window.BrlEngine && typeof window.BrlEngine.ensureReady === 'function') {
             window.BrlEngine.ensureReady(model).catch(err => console.warn('[PLAY/BRL] préchargement impossible', err));
         }
@@ -11495,6 +11521,7 @@ async function startGameAsHostOnce(actionToken) {
         const botSeats = SEATS.filter(seat => !seatAssignment[seat]);
         autoPassSeats = botSeats;
         creoleServerRoom = isServerCapableEngine() && robotBiddingMode!=='passOnly' && botSeats.length>0;
+        roomLocalRobotEngine = BRL_RL_BETA_BUILD && !creoleServerRoom ? localRoomEngineValue(robotEngine) : null;
         remoteRobotFailures.clear(); remoteRobotScheduled.clear();
         deferredRoomMode = SEATS.some(seat => seatAssignment[seat] === SEAT_PENDING);
         if (deferredRoomMode) ensureDeferredInviteCredentialRegistered(currentRoomCode);
@@ -11546,7 +11573,7 @@ async function startGameAsHostOnce(actionToken) {
                 const seatsForThisGuest = SEATS.filter(seat => seatAssignment[seat] === p.id);
                 peerConn.send({
                     type: 'start-game',
-                    deals, yourSeats: seatsForThisGuest, botSeats, ...(creoleServerRoom?{creoleServerRoom:true}:{}),
+                    deals, yourSeats: seatsForThisGuest, botSeats, ...(creoleServerRoom?{creoleServerRoom:true}:{}), ...localRoomEngineMetadata(),
                     hostReconnectToken: getReconnectToken(),
                     roomCreatorName,
                     deferredRoomMode
@@ -12155,6 +12182,7 @@ function handlePeerData(msg, guestIndex) {
             mySeats = msg.yourSeats;
             autoPassSeats = msg.botSeats || [];
             creoleServerRoom = msg.creoleServerRoom === true;
+            roomLocalRobotEngine = BRL_RL_BETA_BUILD && !creoleServerRoom ? localRoomEngineValue(msg.localRobotEngine) : null;
             boardIndex = 0;
             if (!deals[0].auctionHistory) deals[0].auctionHistory = [];
             auctionHistory = deals[0].auctionHistory;
@@ -12193,6 +12221,7 @@ function handlePeerData(msg, guestIndex) {
             mySeats = msg.yourSeats;
             autoPassSeats = msg.botSeats || [];
             creoleServerRoom = msg.creoleServerRoom === true;
+            roomLocalRobotEngine = BRL_RL_BETA_BUILD && !creoleServerRoom ? localRoomEngineValue(msg.localRobotEngine) : null;
             if (typeof msg.deferredRoomMode === 'boolean') deferredRoomMode = msg.deferredRoomMode;
             if (deferredRoomMode) {
                 boardIndex = msg.isNewJoiner || !hadLocalGameBeforeResync
@@ -12744,7 +12773,7 @@ function advanceRobotBidsOnAllBoards(excludeIdx) {
         const configuredReady = robotEngine === 'pons'
             ? !!(window.PonsEngine && window.PonsEngine.loaded)
             : robotEngine === 'creole' ? !!(creoleEngine && creoleEngine.isReady())
-            : !!(window.BrlEngine && window.BrlEngine.isReady(robotEngine === 'brl-sl' ? 'sl' : 'rl-fsp'));
+            : !!(window.BrlEngine && window.BrlEngine.isReady(window.BrlEngine.modelNameFromEngine(robotEngine)));
         if (!configuredReady) {
             ensureConfiguredRobotEngineReady()
                 .then(() => advanceRobotBidsOnAllBoards(excludeIdx))
@@ -18040,6 +18069,7 @@ function saveHostGameStateToStorage() {
         roomCode: currentRoomCode,
         deals, boardIndex, seatAssignment, participants, autoPassSeats,
         ...(creoleServerRoom?{creoleServerRoom:true,creoleAutoRoom:robotEngine==='creole-auto'}:{}),
+        ...localRoomEngineMetadata(),
         roomCreatorName, roomCreatorToken, deferredRoomMode,
         // Voir échange avec Guillaume (session du 23 juillet — "sauve aussi le chat") :
         // sans ça, la conversation repartait de zéro à chaque reprise, même s'il y
@@ -18389,7 +18419,7 @@ async function uiResumeHostSession(roomCode) {
     }
     autoPassSeats = saved.autoPassSeats || [];
     creoleServerRoom = saved.creoleServerRoom === true;
-    if(creoleServerRoom){robotEngine=saved.creoleAutoRoom===true?'creole-auto':'creole-server';robotBiddingMode='smart';}else if(isServerCapableEngine())robotEngine='pons';
+    if(creoleServerRoom){roomLocalRobotEngine=null;robotEngine=saved.creoleAutoRoom===true?'creole-auto':'creole-server';robotBiddingMode='smart';}else if(BRL_RL_BETA_BUILD){restoreLocalRoomEngine(saved,saved.roomCode);}else if(isServerCapableEngine())robotEngine='pons';
     // Voir échange avec Guillaume (session du 23 juillet — "sauve aussi le chat") :
     // restaure la conversation telle qu'elle était juste avant la fermeture de l'onglet.
     chatMessages = saved.chatMessages || [];
@@ -18856,6 +18886,7 @@ function buildCloudStatePayload() {
         // Redis/Pusher ni influencer les comparaisons de synchro.
         deals: cloneDealsForCloudPayload(deals), boardIndex, seatAssignment, participants, autoPassSeats, chatMessages,
         ...(creoleServerRoom?{creoleServerRoom:true,creoleAutoRoom:robotEngine==='creole-auto'}:{}),
+        ...localRoomEngineMetadata(),
         roomCreatorName, deferredRoomMode,
         // Voir ARCHITECTURE-P2P-SERVEUR.md (étape 3) : roomCreatorToken n'est jamais
         // renseigné localement côté invité (variable réservée à l'hôte) — l'utiliser
@@ -19453,6 +19484,7 @@ function applyCloudUpdate(result, options = {}) {
     deferredRoomMode = st.deferredRoomMode === true || deferredRoomMode || SEATS.some(seat => seatAssignment[seat] === SEAT_PENDING);
     autoPassSeats = SEATS.filter(seat => !seatAssignment[seat]);
     if(st.creoleServerRoom===true)creoleServerRoom=true;
+    if(BRL_RL_BETA_BUILD && myRole==='guest' && !creoleServerRoom && localRoomEngineValue(st.localRobotEngine)) roomLocalRobotEngine=st.localRobotEngine;
     st.chatMessages = stabilizeDeferredOptimisticChatMessages(st.chatMessages || []);
     chatMessages = st.chatMessages || [];
     // Voir échange avec Guillaume : la sauvegarde qu'on vient de lire reflète le point de
@@ -19740,7 +19772,8 @@ function uiResumeFromCloud() {
     const creatorToken = st.roomCreatorToken || st.hostReconnectToken || null;
     const isCreatorResume = !!creatorToken && hostToken === creatorToken;
     creoleServerRoom = st.creoleServerRoom===true;
-    if(isCreatorResume&&creoleServerRoom){robotEngine=st.creoleAutoRoom===true?'creole-auto':'creole-server';robotBiddingMode='smart';}else if(isCreatorResume&&isServerCapableEngine())robotEngine='pons';
+    roomLocalRobotEngine = BRL_RL_BETA_BUILD && !creoleServerRoom ? localRoomEngineValue(st.localRobotEngine) : null;
+    if(isCreatorResume&&creoleServerRoom){robotEngine=st.creoleAutoRoom===true?'creole-auto':'creole-server';robotBiddingMode='smart';}else if(isCreatorResume&&BRL_RL_BETA_BUILD){restoreLocalRoomEngine(st,codeToReclaim);}else if(isCreatorResume&&isServerCapableEngine())robotEngine='pons';
 
     const guestCredential = isCreatorResume ? null : getGuestRoomCredential(codeToReclaim, true);
     const myToken = isCreatorResume ? hostToken : (guestCredential ? guestCredential.participantId : null);
