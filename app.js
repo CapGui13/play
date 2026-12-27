@@ -1097,7 +1097,7 @@ function normalizeRobotEngine(value) {
     if (value === 'creole' || value === 'creole-server') return 'creole-auto';
     return (['pons', 'brl-sl', 'creole-auto'].includes(value) || (BRL_RL_BETA_BUILD && value === 'brl-rl')) ? value : 'pons';
 }
-const DEFAULT_ROBOT_ENGINE = 'creole-auto';
+const DEFAULT_ROBOT_ENGINE = BRL_RL_BETA_BUILD ? 'brl-rl' : 'creole-auto';
 function preferredRobotEngine(){return normalizeRobotEngine(loadStringPref('bridgeBidRobotEngine', DEFAULT_ROBOT_ENGINE));}
 let robotEngine = preferredRobotEngine();
 // Only the beta remembers the selection that preceded BRL-RL; legacy V15
@@ -1106,8 +1106,14 @@ let robotEngine = preferredRobotEngine();
 const LEGACY_LOCAL_ENGINE_PREF = 'bridgeBidRobotEnginePreBrlRl';
 const localRoomEngineValue = value => ['pons','brl-sl','brl-rl'].includes(value) ? value : null;
 let roomLocalRobotEngine = null;
+function legacyLocalRoomEngineFallback() {
+    // Derive legacy untagged rooms from an actually stored preference, never
+    // from the new default BRL-RL. A fresh browser retains the old Pons fallback.
+    const stored = normalizeRobotEngine(loadStringPref('bridgeBidRobotEngine', 'creole-auto'));
+    return stored === 'brl-sl' || stored === 'brl-rl' ? 'brl-sl' : 'pons';
+}
 if (BRL_RL_BETA_BUILD && !loadStringPref(LEGACY_LOCAL_ENGINE_PREF, '')) {
-    saveStringPref(LEGACY_LOCAL_ENGINE_PREF, robotEngine === 'brl-sl' || robotEngine === 'brl-rl' ? 'brl-sl' : 'pons');
+    saveStringPref(LEGACY_LOCAL_ENGINE_PREF, legacyLocalRoomEngineFallback());
 }
 function localRoomEngineMetadata() {
     return BRL_RL_BETA_BUILD && roomLocalRobotEngine ? {localRobotEngine: roomLocalRobotEngine} : {};
@@ -1118,7 +1124,7 @@ function restoreLocalRoomEngine(snapshot, roomCode) {
     if (!recorded && roomCode) {
         try { recorded = localRoomEngineValue(readResumableHostState(String(roomCode))?.localRobotEngine); } catch (_) {}
     }
-    const legacy = loadStringPref(LEGACY_LOCAL_ENGINE_PREF, robotEngine === 'brl-sl' || robotEngine === 'brl-rl' ? 'brl-sl' : 'pons');
+    const legacy = loadStringPref(LEGACY_LOCAL_ENGINE_PREF, legacyLocalRoomEngineFallback());
     roomLocalRobotEngine = recorded || (legacy === 'brl-sl' ? 'brl-sl' : 'pons');
     robotEngine = roomLocalRobotEngine;
 }
