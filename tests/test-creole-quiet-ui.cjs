@@ -5,11 +5,13 @@ const vm=require('node:vm');
 const root=path.resolve(__dirname,'..'),html=fs.readFileSync(path.join(root,'index.html'),'utf8'),js=fs.readFileSync(path.join(root,'app.js'),'utf8');
 const selector=html.match(/<select id="robotEngineSelect"[\s\S]*?<\/select>/)[0];
 assert.deepEqual([...selector.matchAll(/<option value="(creole[^"]*)">([^<]+)<\/option>/g)].map(x=>[x[1],x[2]]),[['creole-auto','Creole']]);
-assert.deepEqual([...selector.matchAll(/<option value="([^"]*)"[^>]*>([^<]+)<\/option>/g)].map(x=>[x[1],x[2]]),[['pons','Pons'],['brl-sl','BRL'],['creole-auto','Creole']]);
+assert.deepEqual([...selector.matchAll(/<option value="([^"]*)"[^>]*>([^<]+)<\/option>/g)].map(x=>[x[1],x[2]]),[['pons','Pons'],['brl-sl','BRL'],['brl-rl','BRL-RL'],['creole-auto','Creole']]);
+assert.match(selector,/<option value="brl-rl" hidden disabled>/);assert.match(js,/const BRL_RL_BETA_BUILD = false;/);
 for(const id of ['creoleLandingCacheSettings','creoleAutoCacheRow','creoleEngineStatus'])assert(!html.includes(id));
 assert(!html.includes('Options de connexion'));
 const norm=js.match(/function normalizeRobotEngine\(value\) \{[\s\S]*?\n\}/)[0];
-const context={};vm.runInNewContext(norm,context);
+const context={BRL_RL_BETA_BUILD:false};vm.runInNewContext(norm,context);
+assert.equal(context.normalizeRobotEngine('brl-rl'),'pons');context.BRL_RL_BETA_BUILD=true;assert.equal(context.normalizeRobotEngine('brl-rl'),'brl-rl');assert.equal(context.normalizeRobotEngine('brl-rl-fsp'),'brl-sl');
 for(const v of ['creole','creole-server','creole-auto'])assert.equal(context.normalizeRobotEngine(v),'creole-auto');
 assert.equal(context.normalizeRobotEngine('pons'),'pons');assert.equal(context.normalizeRobotEngine('brl-sl'),'brl-sl');
 const diag=js.slice(js.indexOf('function uiReportEntryBug()'),js.indexOf('async function uiReportBug()'));
@@ -21,7 +23,7 @@ const menuOption={textContent:'Creole',title:''};
 const menu={value:'creole-auto',disabled:false,querySelector:()=>menuOption,setAttribute(k,v){this[k]=v;}};
 const preferences=new Map(),session=new Map();
 const ui={
-    CREOLE_SEF_BETA_BUILD:true,myRole:'host',robotBiddingMode:'smart',SEATS:['N','E','S','W'],SEAT_PENDING:'pending',
+    BRL_RL_BETA_BUILD:true,CREOLE_SEF_BETA_BUILD:true,myRole:'host',robotBiddingMode:'smart',SEATS:['N','E','S','W'],SEAT_PENDING:'pending',
     seatAssignment:{N:null,E:null,S:'host',W:null},deals:null,autoPassSeats:[],deferredRoomMode:false,boardIndex:0,
     ROBOT_SHORT_NT_UI_ENABLED:false,robotShortNtMode:false,
     loadStringPref:(k,d)=>preferences.get(k)||d,saveStringPref:(k,v)=>preferences.set(k,v),
@@ -45,6 +47,9 @@ ui.seatAssignment.S='host';ui.robotBiddingMode='passOnly';ui.updateRobotEngineOp
 ui.robotBiddingMode='smart';ui.updateRobotEngineOptionUi();assert.equal(menuOption.textContent,'Creole SEF');assert.equal(menu.disabled,false);
 ui.uiSetRobotEngine('pons');assert.equal(menu.value,'pons');assert.equal(preferences.get('bridgeBidRobotEngine'),'pons');assert.equal(ui.robotEngineLabel(),'Pons');assert.equal(menuOption.textContent,'Creole SEF');
 ui.uiSetRobotEngine('brl-sl');assert.equal(menu.value,'brl-sl');assert.equal(preferences.get('bridgeBidRobotEngine'),'brl-sl');assert.equal(ui.robotEngineLabel(),'BRL');
+ui.uiSetRobotEngine('brl-rl');assert.equal(menu.value,'brl-rl');assert.equal(preferences.get('bridgeBidRobotEngine'),'brl-rl');assert.equal(ui.robotEngineLabel(),'BRL-RL');
+ui.restoreLocalRoomEngine({localRobotEngine:'brl-sl'},null);assert.equal(ui.selectedEngine(),'brl-sl');assert.equal(ui.localRoomEngineMetadata().localRobotEngine,'brl-sl');assert.equal(preferences.get('bridgeBidRobotEngine'),'brl-rl');
+ui.restoreLocalRoomEngine({localRobotEngine:'brl-rl'},null);assert.equal(ui.selectedEngine(),'brl-rl');
 ui.uiSetRobotEngine('creole-auto');assert.equal(menu.value,'creole-auto');assert.equal(preferences.get('bridgeBidRobotEngine'),'creole-auto');assert.equal(ui.robotEngineLabel(),'Creole SEF');
 ui.myRole='guest';ui.renderLobby();assert.equal(menuOption.textContent,'Creole SEF');assert.equal(ui.creoleSefDisplayEligible(),false);
 ui.myRole='host';ui.CREOLE_SEF_BETA_BUILD=false;ui.renderLobby();assert.equal(menuOption.textContent,'Creole');

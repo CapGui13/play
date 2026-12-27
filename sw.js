@@ -8,6 +8,7 @@
 // distribué ici n'embarque pas de workflow GitHub Actions qui la réécrive : elle doit donc
 // changer à chaque nouvelle release pour forcer l'installation du nouveau cache chez les
 // utilisateurs déjà passés par le Service Worker.
+const BRL_RL_BETA_SW = false;
 const CACHE_NAME = 'bridge-encheres-brl-r145-20260921-statpar-resilience-20261023-seat-palette-turn-clock-20261214-incidents-20261223-statpar-stock-overlap-creole-beta-v2-boot';
 
 // Ressources de la même origine : mises en cache de façon fiable via cache.addAll (un seul
@@ -241,6 +242,10 @@ self.addEventListener('fetch', (event) => {
         catch (e) { return false; }
     })();
     // IndexedDB owns this optional immutable download; avoid a second copy in CacheStorage.
+    // BRL-RL is verified and persisted in its own IDB; no duplicate SW entry.
+    if(BRL_RL_BETA_SW && isSameOrigin && requestUrl.pathname.endsWith('/brl/rl-2c470d9332c0a3949ff3dab5f5c658abc2caf3458e8a25129a124fbabfc55451.bin')) {
+        event.respondWith(fetch(request,{cache:'no-store'}));return;
+    }
     if (isSameOrigin && requestUrl.pathname.includes('/creole/v1/') && requestUrl.searchParams.has('__creole_idb')) {
         event.respondWith(fetch(request, {cache:'no-store'}));return;
     }

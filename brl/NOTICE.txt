@@ -16,3 +16,7 @@ PLAY's brl-engine.js is an independent browser adapter written for this applicat
 It reproduces the public PGX bridge_bidding observation layout required by the BRL model.
 
 The full Apache License 2.0 text applicable to BRL is included as LICENSE-BRL-APACHE-2.0.txt.
+
+RL candidate: weights from harukaki/brl commit fdd958ff8adcb44844d70ea2e233bed18d5a7b70, model-pretrained-rl.pkl, Apache-2.0.
+Converted by static extraction of float32 tensors, SHA-256 verified; no pickle execution.
+SPDX-License-Identifier: Apache-2.0 (weights).
