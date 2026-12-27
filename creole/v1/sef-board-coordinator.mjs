@@ -1,4 +1,4 @@
-import {createV107ResearchSession} from './v107-research-session.mjs';
+import {createV110ResearchSession} from './v110-research-session.mjs';
 import {currentTurnSeat,isAuctionOver,isCallLegal} from './play-rules.mjs';
 import {CREOLE_MASK_PROTOCOL,CREOLE_MODEL_VERSION,supportsMaskCapability} from './sef-transport-prototype.mjs';
 const cap={ready:true,version:CREOLE_MODEL_VERSION,capabilities:{protocol:CREOLE_MASK_PROTOCOL,maskedBid:true}};
@@ -8,7 +8,7 @@ const hand=(d,s)=>['S','H','D','C'].map(k=>Array.isArray(d.hands?.[s]?.[k])?d.ha
 const canon=p=>JSON.stringify([p.action,p.position?.dealer,p.position?.vul,p.position?.hand,p.position?.history,p.position?.system,p.position?.theirSystem,p.allowedCalls||null]);
 function seatsOK(seats){return Array.isArray(seats)&&seats.length===3&&new Set(seats).size===3&&seats.every(s=>typeof s==='string'&&s.length===1&&'NESW'.includes(s));}
 function validate(d,h,seat,robots){if(!d||!seatsOK(robots)||!robots.includes(seat)||!Array.isArray(h)||h.length>=47||!['N','E','S','W'].includes(d.dealer))throw fail('invalid-board-context');const a=[];for(const x of h){if(!x||currentTurnSeat(d.dealer,a)!==x.seat||!isCallLegal(a,x.call,x.seat))throw fail('invalid-history');a.push(x);}if(isAuctionOver(a)||currentTurnSeat(d.dealer,a)!==seat||hand(d,seat).replaceAll('.','').length!==13)throw fail('invalid-turn');}
-export function createSefBoardCoordinator({enabled=false,remote,local,strict=true,sessionFactory=createV107ResearchSession,maxBoards=120,loadJournal=()=>null,saveJournal=()=>{}}={}){
+export function createSefBoardCoordinator({enabled=false,remote,local,strict=true,sessionFactory=createV110ResearchSession,maxBoards=120,loadJournal=()=>null,saveJournal=()=>{}}={}){
  const boards=new Map();let generation=0,liveCalls=0,replayCalls=0;
  function reset(){generation++;boards.clear();}
  function state(key){if(typeof key!=='string'||!key||key.length>160)throw fail('invalid-board-key');let b=boards.get(key);if(!b){if(boards.size>=maxBoards){const idle=[...boards].find(([,v])=>!v.active);if(!idle)throw fail('board-journal-busy');boards.delete(idle[0]);}let stored;try{stored=loadJournal(key);}catch{}const journal=Array.isArray(stored)&&stored.length<=47&&stored.every(r=>r&&Number.isInteger(r.at)&&r.at>=0&&r.at<47&&'NESW'.includes(r.seat)&&r.seat.length===1&&typeof r.hand==='string'&&typeof r.prefix==='string'&&typeof r.packet==='string'&&r.packet.length<2048&&typeof r.call==='string'&&r.raw?.version===CREOLE_MODEL_VERSION&&typeof r.raw.call==='string')?stored:[];b={journal,active:null,failure:null};boards.set(key,b);}else{boards.delete(key);boards.set(key,b);}return b;}
