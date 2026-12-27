@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="fr" data-play-solo-build="beta">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://raw.githubusercontent.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'; upgrade-insecure-requests">
+<title>Table d'enchères — Bridge à distance</title>
+
+<!-- PWA : voir manifest.json + sw.js. theme_color/background_color y reprennent le vert
+     --felt-deep de l'appli (#0b3d2e), pas une couleur arbitraire, pour rester cohérent
+     avec l'identité visuelle existante. -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0b3d2e">
+
+<!-- Safari/iOS ne lit pas le manifest pour l'icône ni le mode plein écran : il faut ses
+     propres balises dédiées, en plus (pas à la place) du manifest standard ci-dessus. -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Enchères">
+<link rel="apple-touch-icon" href="icons/apple-icon-180.png">
+
+<!-- Connexions critiques du bouton « Créer une partie » : ouvrir DNS/TLS en avance
+     sans déclencher de requête applicative ni réveiller inutilement l'API. -->
+<link rel="preconnect" href="https://api-gen-beta.vercel.app" crossorigin>
+<link rel="dns-prefetch" href="//api-gen-beta.vercel.app">
+<!-- DDS statistique : deux lanes natives utilisées en priorité en production. -->
+<link rel="preconnect" href="https://play-dds-native.vercel.app" crossorigin>
+<link rel="dns-prefetch" href="//play-dds-native.vercel.app">
+<link rel="preconnect" href="https://0.peerjs.com" crossorigin>
+<link rel="dns-prefetch" href="//0.peerjs.com">
+
+<link rel="stylesheet" href="styles.css">
+</head>
+<body class="on-landing-screen">
+
+<div id="connectionBar" class="connection-bar">
+    <span id="connectionStatus" class="connection-status" role="status" aria-live="polite" aria-atomic="true">⚪ Pas encore connecté</span>
+    <button type="button" id="reconnectBtn" class="btn btn-primary btn-small" style="display:none;" data-ui-click="reconnect">🔌 Se reconnecter</button>
+    <!-- Masqué par défaut : inutile (et non fonctionnel, personne à qui parler) tant qu'on
+         est sur l'écran d'accueil, pas encore dans un salon/une partie. Affiché/masqué
+         ensuite depuis showScreen() dans app.js selon l'écran courant. -->
+    <button type="button" id="chatToggleBtn" class="debug-toggle-btn" style="display:none;" data-ui-click="scroll-chat" aria-label="Aller au chat" aria-controls="chatPanel" aria-expanded="true">💬<span id="chatUnreadBadge" class="chat-unread-badge" style="display:none;" aria-hidden="true"></span></button>
+    <!-- Masqué pour l'instant (voir échange avec Guillaume) : le panneau et toute sa
+         logique (pushDebugLog, uiToggleDebugPanel, testTurnConnectivity...) restent
+         intacts, il suffit de retirer ce commentaire et le style pour le réactiver. -->
+    <!-- <button type="button" class="debug-toggle-btn" data-ui-click="toggle-debug">🐞</button> -->
+</div>
+
+<!-- Chat écrit entre tous les participants (voir uiSendChatMessage/handlePeerData dans
+     app.js) : panneau flottant par défaut (salon, accueil) — sauf en pleine partie, où il
+     rejoint le flux normal de la page tout en bas (voir dockChatIntoGameScreen dans app.js
+     et échange avec Guillaume : sur mobile, le panneau flottant recouvrait la boîte
+     d'enchères, pile la zone où il faut pouvoir taper à tout moment). -->
+<div id="chatPanel" class="chat-panel" style="display:none;" role="region" aria-label="Chat">
+    <div class="chat-panel-header">
+        <span>💬 Chat</span>
+    </div>
+    <div id="roomBoard" class="room-board"></div>
+    <div id="chatMessages" class="chat-messages"></div>
+    <div class="chat-input-row">
+        <input type="text" id="chatInput" class="chat-input" maxlength="500" placeholder="Écrire un message…" data-ui-keydown="chat">
+        <button type="button" class="btn btn-primary btn-small" data-ui-click="send-chat">Envoyer</button>
+    </div>
+</div>
+
+<!-- Bannières PWA : invite à l'installation iOS, hors-ligne. La mise à jour, elle, n'a plus
+     de bannière : elle s'applique automatiquement dès qu'aucune salle n'est active (voir
+     tryAutoApplyUpdate dans app.js — échange avec Guillaume, qui préfère que ça se fasse
+     tout seul plutôt que de devoir cliquer "Recharger"). Un seul gestionnaire par bannière
+     restante dans app.js (iosInstallBanner / offlineBanner) ; masquées par défaut,
+     affichées/masquées en JS selon le contexte (voir initIosInstallHint,
+     initOfflineHandling). -->
+<div id="iosInstallBanner" class="pwa-banner" style="display:none;">
+    <span>📲 Sur iPhone : appuyez sur <strong>Partager</strong> puis <strong>Sur l'écran d'accueil</strong> pour installer l'appli.</span>
+    <button type="button" class="btn btn-secondary btn-small" data-ui-click="dismiss-ios-install">Fermer</button>
+</div>
+
+<div id="offlineBanner" class="pwa-banner pwa-banner-warning" style="display:none;">
+    ⚠️ Hors-ligne : impossible de créer ou rejoindre une partie tant que la connexion n'est pas revenue.
+</div>
+
+<div id="debugPanel" class="debug-panel" style="display:none;">
+    <div class="debug-panel-header">
+        <span>Journal de diagnostic</span>
+        <div>
+            <button type="button" class="btn btn-secondary btn-small" data-ui-click="test-turn">Tester TURN</button>
+            <button type="button" class="btn btn-secondary btn-small" data-ui-click="copy-debug">Copier</button>
+            <button type="button" class="btn btn-secondary btn-small" data-ui-click="toggle-debug">Fermer</button>
+        </div>
+    </div>
+    <pre id="debugLogContent" class="debug-log-content"></pre>
+</div>
+
+<div class="app-container">
+    <!-- Voir échange avec Guillaume : affiché dès qu'on clique "Créer" ou "Rejoindre",
+         pour que le joueur comprenne que ça travaille et évite de cliquer partout en
+         attendant — masqué dès la connexion établie (ou en cas d'erreur, voir
+         showConnectingOverlay/hideConnectingOverlay dans app.js). -->
+    <div id="connectingOverlay" class="connecting-overlay" style="display:none;">
+        <div class="connecting-spinner"></div>
+        <p id="connectingOverlayText" role="status" aria-live="polite" aria-atomic="true">Connexion en cours…</p>
+        <p id="connectingOverlayStage" class="loading-stage" role="status" aria-live="polite"></p>
+        <p id="connectingOverlayElapsed" class="loading-elapsed">Temps écoulé : 0 s</p>
+        <p id="connectingOverlayHint" class="loading-hint"></p>
+        <button type="button" class="btn btn-secondary btn-small" data-ui-click="report-entry-bug" aria-label="Copier ou partager le diagnostic du chargement">🐞 Diagnostic du chargement</button>
+        <button type="button" id="connectingOverlayCancel" class="btn btn-secondary btn-small" data-ui-click="cancel-loading" style="display:none;">Annuler</button>
+    </div>
+
+    <!-- Voir échange avec Guillaume : affiché juste avant de rejoindre une salle (bouton
+         "Rejoindre", ou lien direct ?room=XXXX) si aucun pseudo n'est encore enregistré sur
+         cet appareil — pour ne pas voir "Invité" traîner dans le relevé d'enchères et le
+         chat, notamment pour quelqu'un qui arrive directement en cours de partie (reprise
+         cloud) sans jamais passer par le salon, où ce champ existe déjà (myNameInput). -->
+    <div id="nicknamePromptOverlay" class="connecting-overlay" style="display:none;">
+        <div class="nickname-prompt-card">
+            <h2>Quel est votre pseudo ?</h2>
+            <p>Il sera visible par les autres joueurs de la partie.</p>
+            <!-- Voir échange avec Guillaume : le pseudo mémorisé n'est plus injecté comme
+                 valeur sélectionnée. Il est affiché en placeholder grisé : valider sans
+                 rien taper reprend ce pseudo, tandis que la toute première lettre saisie
+                 écrit directement un nouveau pseudo sans avoir à effacer l'ancien.
+                 Les suggestions/corrections automatiques du clavier sont aussi désactivées
+                 autant que le permet le navigateur mobile. -->
+            <label for="nicknamePromptInput" class="visually-hidden">Votre pseudo</label>
+            <input type="text" id="nicknamePromptInput" class="name-input" maxlength="20" enterkeyhint="go" data-ui-keydown="nickname" autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false">
+            <button type="button" class="btn btn-primary" data-ui-click="confirm-nickname">Rejoindre</button>
+        </div>
+    </div>
+
+    <!-- Écran d'accueil -->
+    <section id="screen-landing" class="screen">
+        <div class="felt-hero">
+            <div class="hero-suits">♠ ♥ ♦ ♣</div>
+            <h1>Table d'enchères</h1>
+            <p class="tagline">Entraînez-vous aux enchères à deux, à distance, sur les donnes que vous avez générées.</p>
+        </div>
+
+        <!-- Voir échange avec Guillaume (session du 23 juillet — persistance localStorage,
+             étendu session du 8 août en "multi room") : une entrée par partie hébergée par
+             CET appareil et encore récupérable (voir checkForResumableHostSession dans
+             app.js) — masquée par défaut, avant les cartes Créer/Rejoindre puisque c'est le
+             choix le plus probable dans ce cas. Le contenu de #resumeSessionList est généré
+             entièrement en JS (une ligne par salle), rien de statique ici. -->
+        <details id="resumeSessionBanner" class="resume-session-banner recent-rooms" style="display:none;">
+            <summary><span>Mes parties récentes</span> <span id="recentRoomCount" class="recent-room-count"></span></summary>
+            <div id="resumeSessionList"></div>
+            <p class="recent-rooms-note">Historique de cet appareil. La reprise dépend de la disponibilité de la salle.</p>
+        </details>
+
+        <p class="pwa-inline-note" style="display:block">PLAY solo beta : moteur PONS local par défaut. BRL local si disponible. Créole serveur, multijoueur, historique partagé et pool distant indisponibles ici. Le premier chargement des fichiers moteurs peut nécessiter Internet.</p><div style="text-align:center"><button type="button" class="btn btn-secondary" id="soloResumeBtn" hidden style="display:none">Reprendre ma partie solo</button><p id="soloResumeNote" role="status"></p><a href="index.html">Retour à PLAY en ligne</a></div><div class="landing-choices">
+            <div class="landing-card">
+                <h2>Jouer en solo</h2>
+                <p>Partie locale indépendante : vous contre les robots. Aucun code de salle, ni partage, ni sauvegarde cloud.</p>
+                <button id="createRoomBtn" class="btn btn-primary" data-ui-click="create-room">Nouvelle partie solo</button>
+            </div>
+            <div class="landing-card" hidden inert style="display:none">
+                <h2>Rejoindre une partie</h2>
+                <p>Entrez le code à 4 chiffres partagé par l'autre joueur.</p>
+                <input type="text" id="joinCodeInput" class="code-input" placeholder="EX: 4728" maxlength="4" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" data-ui-keydown="join-code">
+                <!-- Sur téléphone, PLAY active ce pavé numérique maison et rend le champ
+                     ci-dessus non éditable : aucun clavier système iOS/Android ne s'ouvre, donc
+                     aucune barre AutoFill (clé / carte / adresse) ne peut venir se superposer.
+                     Desktop conserve le champ clavier normal. -->
+                <div id="mobileRoomCodeKeypad" class="mobile-room-code-keypad" aria-label="Pavé numérique du code de salle">
+                    <button type="button" class="mobile-room-code-key" data-ui-click="join-code-digit" data-digit="1">1</button>
+                    <button type="button" class="mobile-room-code-key" data-ui-click="join-code-digit" data-digit="2">2</button>
+                    <button type="button" class="mobile-room-code-key" data-ui-click="join-code-digit" data-digit="3">3</button>
+                    <button type="button" class="mobile-room-code-key" data-ui-click="join-code-digit" data-digit="4">4</button>
+                    <button type="button" class="mobile-room-code-key" data-ui-click="join-code-digit" data-digit="5">5</button>
+                    <button type="button" class="mobile-room-code-key" data-ui-click="join-code-digit" data-digit="6">6</button>
+                    <button type="button" class="mobile-room-code-key" data-ui-click="join-code-digit" data-digit="7">7</button>
+                    <button type="button" class="mobile-room-code-key" data-ui-click="join-code-digit" data-digit="8">8</button>
+                    <button type="button" class="mobile-room-code-key" data-ui-click="join-code-digit" data-digit="9">9</button>
+                    <span class="mobile-room-code-key-spacer" aria-hidden="true"></span>
+                    <button type="button" class="mobile-room-code-key" data-ui-click="join-code-digit" data-digit="0">0</button>
+                    <button type="button" class="mobile-room-code-key mobile-room-code-key-backspace" data-ui-click="join-code-backspace" aria-label="Effacer le dernier chiffre">⌫</button>
+                </div>
+                <!-- ontouchstart : ferme le clavier virtuel DÈS le début du tap sur ce bouton plutôt
+                     qu'au clic — sur mobile, avec le clavier encore ouvert, le premier tap sert
+                     souvent juste à le fermer (le navigateur avale le clic), d'où le "il faut
+                     appuyer 2 fois" remonté par Guillaume. Fermer le clavier plus tôt, dès le
+                     contact, laisse le second temps du même geste (touchend/click) s'exécuter
+                     normalement. Sans effet indésirable au clavier/souris (pas d'événement touch). -->
+                <button id="joinRoomBtn" class="btn btn-secondary" data-ui-touchstart="blur-active" data-ui-click="join-room">Rejoindre</button>
+            </div>
+        </div>
+        <div id="landingError" class="error-banner" role="alert" style="display:none;"></div>
+        <div style="text-align:center;margin:0.75rem 0"><button type="button" class="btn btn-secondary btn-small" data-ui-click="report-entry-bug" title="Partager les traces locales du dernier incident">🐞 Diagnostic / dernier incident</button></div>
+
+        <!-- Affiché uniquement sur iOS (voir initIosLockScreenWarning dans app.js) : Safari
+             suspend WebRTC quand l'app passe en arrière-plan ou que l'écran se verrouille —
+             une vraie limitation d'iOS, pas un bug de l'appli. -->
+        <div id="iosLockScreenWarning" class="pwa-inline-note" style="display:none;">
+            ⚠️ Sur iPhone/iPad, gardez l'écran allumé et l'appli au premier plan pendant la
+            partie : iOS coupe la connexion si vous verrouillez l'écran ou changez d'appli.
+            <button type="button" class="btn btn-secondary btn-small" data-ui-click="dismiss-ios-lock">Compris</button>
+        </div>
+    </section>
+
+    <!-- Salon d'attente (commun à l'hôte et aux invités) -->
+    <section id="screen-lobby" class="screen" style="display:none;">
+        <div class="lobby-header-row">
+            <h2>Salon d'attente <span id="lobbyRoomCodeInline" class="lobby-room-code-inline"></span></h2>
+            <!-- Voir échange avec Guillaume ("bouton retour accueil, positionnement") :
+                 pas dans la barre de connexion persistante (visible même sur l'écran
+                 d'accueil, où il n'a pas lieu d'être) — seulement une fois dans un salon
+                 ou une partie, en haut à droite sur la même ligne que le titre. -->
+            <!-- Voir échange avec Guillaume ("l'icône maison devrait être plus à droite,
+                 plus proche de la coccinelle") : regroupés dans .lobby-header-actions —
+                 sans ce conteneur, .lobby-header-row (justify-content:space-between, voir
+                 styles.css) traitait les 3 enfants individuellement et étalait le bouton
+                 maison au milieu, entre le titre et la coccinelle, au lieu de le coller à
+                 elle. -->
+            <div class="lobby-header-actions">
+                <a href="solo.html" class="btn btn-secondary btn-small app-home-btn" title="Retour à l'accueil" aria-label="Retour à l'accueil">🏠</a>
+                <button type="button" class="btn btn-secondary btn-small play-connection-chip" data-ui-click="connection-details" data-connection-state="unknown" aria-haspopup="dialog" aria-controls="connectionDetailsModal" title="État de la connexion"><span class="play-connection-dot" aria-hidden="true"></span><span class="play-connection-label">…</span></button>
+                <button type="button" class="btn btn-secondary btn-small" data-ui-click="report-bug" title="Signaler un bug" aria-label="Signaler un bug">🐞</button>
+            </div>
+        </div>
+
+        <div id="lobbyRoomCodeBlock" style="display:none;">
+            <input type="text" id="shareLinkInput" class="visually-hidden" readonly tabindex="-1" aria-hidden="true">
+            <button id="copyShareLinkBtn" class="btn btn-primary" data-ui-click="copy-share-link">🔗 Copier lien de connexion</button>
+        </div>
+
+        <div class="form-group form-group-name">
+            <label for="myNameInput">Votre pseudo</label>
+            <div class="name-input-row">
+                <input type="text" id="myNameInput" class="name-input" maxlength="20" data-ui-input="update-my-name" data-ui-blur="my-name" data-ui-select-on-focus="true">
+            </div>
+            <!-- Voir échange avec Guillaume ("Votre pseudo devrait être centré au-dessus
+                 du formulaire, c'est le cas pour l'invité mais pas pour l'hôte") : sortis
+                 de .name-input-row, qui ne contient plus QUE le champ — sans ça, cette
+                 colonne partageait la ligne centrée avec le champ pseudo, décalant tout le
+                 groupe (donc le champ lui-même) hors du centre dès qu'un de ses deux
+                 contrôles apparaissait, uniquement côté hôte. Sa propre ligne, centrée elle
+                 aussi mais indépendamment, garde le champ pseudo pile centré dans les deux
+                 cas. -->
+            <div class="host-controls-row">
+                <!-- Bouton de transfert et réglages robots regroupés dans cette
+                     colonne, pour que le second reste toujours ALIGNÉ SOUS le premier (même
+                     bord gauche), plutôt que chacun centré indépendamment sur sa propre
+                     ligne. -->
+                <div class="host-controls-column">
+                    <!-- Un seul bouton, ici, plutôt qu'un par participant dans la liste (voir
+                         échange avec Guillaume) : ouvre un menu déroulant listant les
+                         participants à qui transférer. Masqué par défaut — affiché par
+                         renderHostTransferWidget() dans app.js uniquement pour l'hôte, dans le
+                         salon, quand au moins un autre participant est connecté. -->
+                    <div id="hostTransferWidget" class="host-transfer-widget" style="display:none;">
+                        <button type="button" id="hostTransferToggleBtn" class="btn btn-secondary btn-small" data-ui-click="toggle-transfer-menu" aria-controls="transferMenu" aria-expanded="false">👑 Transférer l'hôte ▾</button>
+                        <div id="transferMenu" class="transfer-menu" style="display:none;"></div>
+                    </div>
+                    <!-- Configurable uniquement ici, dans le salon, avant de lancer la
+                         session — pas modifiable en cours de partie. Interrupteur façon iOS
+                         plutôt qu'une case à cocher classique (voir .ios-switch dans
+                         styles.css). Visibilité pilotée comme hostSetupPanel (host
+                         uniquement, voir enterLobbyScreen dans app.js). -->
+                    <div class="host-robot-options-row">
+                        <div id="hostRobotModeGroup" class="form-group-checkbox form-group-checkbox-left" style="display:none;">
+                            <label class="ios-switch-label">
+                                <span>🤖 Robots actifs</span>
+                                <span class="ios-switch">
+                                    <input type="checkbox" id="robotBiddingModeCheckbox" data-ui-change="robot-mode">
+                                    <span class="ios-switch-track"><span class="ios-switch-thumb"></span></span>
+                                </span>
+                            </label>
+                        </div>
+                        <div id="hostShortNtModeGroup" class="form-group-checkbox form-group-checkbox-left host-short-nt-option" style="display:none;">
+                            <label class="checkbox-label host-short-nt-label">
+                                <input type="checkbox" id="robotShortNtModeCheckbox" data-ui-change="robot-short-nt">
+                                <span>1SA faible (12-14H)</span>
+                            </label>
+                        </div>
+                    </div>
+                    <div id="hostRobotEngineGroup" class="robot-engine-group" style="display:none;">
+                        <label for="robotEngineSelect">Moteur d'enchères</label>
+                        <select id="robotEngineSelect" data-ui-change="robot-engine" aria-label="Moteur d'enchères des robots">
+                            <option value="pons">Pons</option>
+                            <option value="brl-sl">BRL</option>
+                            <option value="creole-auto">Creole</option>
+                            <option value="brl-rl" hidden disabled>BRL-RL</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="lobby-body">
+            <div class="lobby-participants">
+                <h3>👁 Kibbitz</h3>
+                <!-- Voir échange avec Guillaume : cette liste EST la liste kibbitz — qui
+                     arrive est kibbitz par défaut, et le reste jusqu'à ce que l'hôte lui
+                     assigne un siège (voir renderParticipantsList dans app.js, qui filtre
+                     désormais aux seuls participants sans siège). Glissable vers une case
+                     de siège (voir uiDragStartParticipant sur chaque <li>), et zone de
+                     dépôt réciproque pour en faire redescendre quelqu'un de la table
+                     (voir uiDropOnKibitz) — même mécanique que le glisser-déposer déjà en
+                     place sur la grille des sièges. -->
+                <ul id="participantsList" class="participants-list" data-ui-dragover="allow-drop" data-ui-dragenter="drop-target" data-ui-dragleave="drop-target" data-ui-drop="kibitz"></ul>
+                <!-- Statut du transfert d'hôte (voir uiTransferHost/showHostTransferStatus dans
+                     app.js) : masqué par défaut, affiché seulement pendant/après une tentative. -->
+                <div id="hostTransferStatus" class="error-banner" style="display:none;"></div>
+            </div>
+            <div class="lobby-table">
+                <div id="seatAssignmentGrid" class="seat-assignment-grid"></div>
+            </div>
+        </div>
+
+        <div id="ponsBuildBadge" style="max-width:980px;margin:6px auto;font:700 12px Segoe UI;color:#d9b84c;">MOTEURS ROBOTS : Pons, BRL, Creole SEF</div>
+        <div id="ponsEngineStatus" class="wbridge-status is-offline">🧠 PONS : prêt à charger au besoin</div>
+        <button type="button" class="btn btn-secondary btn-small" id="creoleEngineDiagnostic" data-ui-click="report-entry-bug" hidden>Copier le diagnostic Creole</button>
+
+        <div id="hostSetupPanel" class="host-setup-panel" style="display:none;">
+            <h3>Charger les donnes</h3>
+            <div class="form-group">
+                <label>Importer un fichier .pbn ou .lin</label>
+                <div class="file-picker">
+                    <label for="dealFileInput" class="btn btn-secondary btn-small file-picker-btn">📁 Choisir un fichier</label>
+                    <span id="dealFileNameDisplay" class="file-picker-name">Aucun fichier choisi</span>
+                    <input type="file" id="dealFileInput" accept=".pbn,.lin,text/plain" class="visually-hidden">
+                </div>
+                <!-- Voir échange avec Guillaume (session du 23 juillet) : sous le bouton
+                     "Choisir un fichier", aligné à gauche (pas centré comme avant) — reste
+                     pertinent pour la bibliothèque de donnes juste en dessous (voir
+                     dealLibraryGroup), toutes deux étant des sources IMPORTÉES, contrairement
+                     à la génération aléatoire plus bas qui n'a pas d'ordre "d'origine". -->
+                <div class="form-group-checkbox form-group-checkbox-left">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="randomizeDealsToggle" data-ui-change="randomize-deals">
+                        🔀 Ordre aléatoire des donnes
+                    </label>
+                </div>
+            </div>
+            <div id="dealLibraryGroup" class="form-group" style="display:none;">
+                <div class="form-group-divider">ou</div>
+                <label for="dealLibrarySelect">Utiliser la bibliothèque de donnes</label>
+                <select id="dealLibrarySelect" class="deal-library-select" data-ui-change="deal-library">
+                    <option value="">— Choisir une donne —</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <div class="form-group-divider">ou</div>
+                <label for="randomDealCount">Donnes aléatoires</label>
+                <!-- Voir échange avec Guillaume : mélange direct dans le navigateur (même
+                     algorithme que gen/generator.js), avec une seule contrainte — dans
+                     toute ligne occupée par 2 humains distincts, au moins l'un des deux a
+                     12H+ (voir dealSatisfiesHumanLineConstraint dans app.js). Le double
+                     mort de chaque donne est calculé en arrière-plan dès la génération
+                     (voir kickOffBackgroundDD), pour que le PAR soit prêt à s'afficher en
+                     fin de donne sans attente perceptible. -->
+                <!-- Voir échange avec Guillaume (session du 23 juillet) : "Contraintes
+                     avancées" reste sur la même ligne que la case du nombre de donnes ; seul
+                     "Générer" passe en dessous, sur sa propre ligne. -->
+                <div class="random-deal-controls">
+                    <div class="random-deal-count-row">
+                        <input type="number" id="randomDealCount" class="random-deal-count-input" min="1" max="40" value="8" data-ui-select-on-focus>
+                        <button type="button" class="btn btn-secondary btn-small random-deal-constraints-toggle" data-ui-click="toggle-random-constraints" id="randomDealConstraintsToggle" aria-controls="randomDealConstraintsPanel" aria-expanded="false">
+                            ⚙️ Contraintes avancées
+                        </button>
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-small" id="generateRandomDealsBtn" data-ui-click="generate-random-deals">🎲 Générer</button>
+                </div>
+                <!-- Contraintes optionnelles (voir échange avec Guillaume) : fourchette de
+                     points H par siège, fourchette de points combinés par ligne (NS/EO), et
+                     longueur minimale dans une couleur par siège. Repliée par défaut pour ne
+                     pas alourdir le cas courant (aucune contrainte) — voir
+                     uiToggleRandomDealConstraints. Toujours cumulée avec la contrainte fixe
+                     existante (12H+ dans toute ligne à 2 humains, voir
+                     dealSatisfiesHumanLineConstraint dans app.js). -->
+                <div id="randomDealConstraintsPanel" class="random-deal-constraints" style="display:none;" data-ui-input="constraints-stale" data-ui-change="constraints-stale">
+                    <table class="constraints-table">
+                        <thead>
+                            <tr><th></th><th>H min</th><th>H max</th><th>Couleur</th><th>Long. min</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>Nord</td>
+                                <td><input type="number" id="rdc-N-hcpMin" min="0" max="40" placeholder="—"></td>
+                                <td><input type="number" id="rdc-N-hcpMax" min="0" max="40" placeholder="—"></td>
+                                <td>
+                                    <select id="rdc-N-suit"><option value="">—</option><option value="S">♠</option><option value="H">♥</option><option value="D">♦</option><option value="C">♣</option></select>
+                                </td>
+                                <td><input type="number" id="rdc-N-suitLen" min="0" max="13" placeholder="—"></td>
+                            </tr>
+                            <tr>
+                                <td>Est</td>
+                                <td><input type="number" id="rdc-E-hcpMin" min="0" max="40" placeholder="—"></td>
+                                <td><input type="number" id="rdc-E-hcpMax" min="0" max="40" placeholder="—"></td>
+                                <td>
+                                    <select id="rdc-E-suit"><option value="">—</option><option value="S">♠</option><option value="H">♥</option><option value="D">♦</option><option value="C">♣</option></select>
+                                </td>
+                                <td><input type="number" id="rdc-E-suitLen" min="0" max="13" placeholder="—"></td>
+                            </tr>
+                            <tr>
+                                <td>Sud</td>
+                                <td><input type="number" id="rdc-S-hcpMin" min="0" max="40" placeholder="—"></td>
+                                <td><input type="number" id="rdc-S-hcpMax" min="0" max="40" placeholder="—"></td>
+                                <td>
+                                    <select id="rdc-S-suit"><option value="">—</option><option value="S">♠</option><option value="H">♥</option><option value="D">♦</option><option value="C">♣</option></select>
+                                </td>
+                                <td><input type="number" id="rdc-S-suitLen" min="0" max="13" placeholder="—"></td>
+                            </tr>
+                            <tr>
+                                <td>Ouest</td>
+                                <td><input type="number" id="rdc-W-hcpMin" min="0" max="40" placeholder="—"></td>
+                                <td><input type="number" id="rdc-W-hcpMax" min="0" max="40" placeholder="—"></td>
+                                <td>
+                                    <select id="rdc-W-suit"><option value="">—</option><option value="S">♠</option><option value="H">♥</option><option value="D">♦</option><option value="C">♣</option></select>
+                                </td>
+                                <td><input type="number" id="rdc-W-suitLen" min="0" max="13" placeholder="—"></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    <table class="constraints-table">
+                        <thead>
+                            <tr><th></th><th>H min (ligne)</th><th>H max (ligne)</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>Nord-Sud</td>
+                                <td><input type="number" id="rdc-NS-hcpMin" min="0" max="40" placeholder="—" data-ui-input="mirror-hcp" data-ui-mirror-id="rdc-NS-hcpMin"></td>
+                                <td><input type="number" id="rdc-NS-hcpMax" min="0" max="40" placeholder="—" data-ui-input="mirror-hcp" data-ui-mirror-id="rdc-NS-hcpMax"></td>
+                            </tr>
+                            <tr>
+                                <td>Est-Ouest</td>
+                                <td><input type="number" id="rdc-EW-hcpMin" min="0" max="40" placeholder="—" data-ui-input="mirror-hcp" data-ui-mirror-id="rdc-EW-hcpMin"></td>
+                                <td><input type="number" id="rdc-EW-hcpMax" min="0" max="40" placeholder="—" data-ui-input="mirror-hcp" data-ui-mirror-id="rdc-EW-hcpMax"></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div id="hostSetupError" class="error-banner" style="display:none;"></div>
+            <div id="ponsFailureDiagnostic" class="pons-failure-diagnostic" style="display:none;">
+                <div class="pons-failure-diagnostic-title">Diagnostic PONS mobile</div>
+                <textarea id="ponsFailureDiagnosticText" class="pons-failure-diagnostic-text" readonly aria-label="Diagnostic de chargement PONS"></textarea>
+                <div class="pons-failure-diagnostic-actions">
+                    <button type="button" class="btn btn-secondary btn-small" data-ui-click="retry-pons">↻ Réessayer PONS</button>
+                    <button type="button" class="btn btn-secondary btn-small" data-ui-click="copy-pons-diagnostic">📋 Copier diagnostic</button>
+                </div>
+            </div>
+            <!-- Voir échange avec Guillaume (session du 23 juillet) : toujours visible, au
+                 même endroit — rouge ("is-empty", voir styles.css) tant qu'aucune donne
+                 n'est prête, vert une fois chargée ou générée (voir setDealStatusEmpty /
+                 setDealStatusReady dans app.js). Le bouton Prévisualiser n'a de sens que
+                 dans le second cas, masqué par défaut. -->
+            <div id="dealFileInfo" class="deal-file-info is-empty">
+                <span id="dealFileInfoText">Veuillez charger ou générer des donnes</span>
+                <button type="button" id="dealPreviewBtn" class="btn btn-secondary btn-small" style="display:none;" data-ui-click="preview-deals">👁 Prévisualiser</button>
+            </div>
+            <div class="start-game-row">
+                <button id="startGameBtn" class="btn btn-success" data-ui-click="start-game" disabled>Commencer la partie</button>
+            </div>
+        </div>
+
+        <div id="guestWaitingNote" class="waiting-status" style="display:none;">⏳ En attente que l'hôte lance la partie...</div>
+    </section>
+
+    <!-- Écran de jeu -->
+    <section id="screen-game" class="screen" style="display:none;">
+        <div class="game-header">
+            <div class="board-info">
+                <div class="board-nav-row">
+                    <button id="prevBoardBtn" class="btn btn-secondary btn-small board-nav-btn" data-ui-click="prev-board" title="Donne précédente" aria-label="Donne précédente">◀</button>
+                    <span id="boardNumberLabel" class="board-number-label"></span>
+                    <button id="skipNextBoardBtn" class="btn btn-secondary btn-small board-nav-btn" data-ui-click="skip-next-board" title="Donne suivante" aria-label="Donne suivante">▶</button>
+                    <!-- Voir échange avec Guillaume (session asynchrone à deux) : saute
+                         directement à la première donne où c'est mon tour d'enchérir —
+                         utile pour reprendre une session jouée en différé sans avoir à
+                         repasser une par une par toutes les donnes déjà closes de mon côté.
+                         Réservé à l'hôte, même règle que les flèches ◀▶ voisines. -->
+                    <button id="fastForwardBoardBtn" type="button" class="btn btn-secondary btn-small board-nav-btn" data-ui-click="fast-forward" title="Avancer jusqu'à mon prochain tour" aria-label="Avancer jusqu'à mon prochain tour">▶▶</button>
+                </div>
+                <span id="dealerVulnLabel" class="dealer-vuln-label"></span>
+                <div class="game-room-code-row">
+                    <span id="gameRoomCodeLabel" class="game-room-code-label"></span>
+                    <!-- Voir échange avec Guillaume : réservé à l'hôte (visibilité basculée
+                         dans renderGameHeader) — repartager le lien de connexion en pleine
+                         partie, utile notamment pour un siège encore en attente d'un
+                         partenaire (voir SEAT_PENDING). Réutilise le même lien déjà généré
+                         pour le salon (shareLinkInput/uiCopyShareLink), pas de duplication. -->
+                    <button type="button" id="gameHeaderCopyLinkBtn" class="btn btn-secondary btn-small room-board-copy-link-btn" style="display:none;" data-ui-click="copy-share-link" title="Copier le lien de connexion à cette salle" aria-label="Copier le lien de connexion à cette salle">🔗</button>
+                    <!-- Voir échange avec Guillaume ("à droite du bouton pour copier le
+                         lien") : visible pour tout le monde, pas seulement l'hôte,
+                         contrairement au bouton de copie de lien juste à gauche. -->
+                    <a href="solo.html" class="btn btn-secondary btn-small app-home-btn" title="Retour à l'accueil" aria-label="Retour à l'accueil">🏠</a>
+                    <!-- Voir échange avec Guillaume ("Report a bug") : petit, juste à droite
+                         du bouton maison — pas dans la barre de connexion persistante (déjà
+                         écarté pour le bouton maison lui-même, même raison ici). -->
+                    <button type="button" class="btn btn-secondary btn-small play-connection-chip" data-ui-click="connection-details" data-connection-state="unknown" aria-haspopup="dialog" aria-controls="connectionDetailsModal" title="État de la connexion"><span class="play-connection-dot" aria-hidden="true"></span><span class="play-connection-label">…</span></button>
+                <button type="button" class="btn btn-secondary btn-small" data-ui-click="report-bug" title="Signaler un bug" aria-label="Signaler un bug">🐞</button>
+                </div>
+                <div class="play-save-row"><button type="button" id="playSaveIndicator" class="play-save-indicator" data-ui-click="retry-save" data-save-state="unknown" aria-live="polite" title="État de sauvegarde des enchères">Sauvegarde non vérifiée</button></div>
+                <div id="playPartnerNavigation" class="partner-navigation" style="display:none;"></div>
+            </div>
+            <!-- Voir échange avec Guillaume (session du 8 août — réorganisation des
+                 boutons) : 2 groupes désormais, pour un rendu en 2 lignes distinctes en
+                 desktop (voir .game-actions-row1/row2 dans styles.css) — ligne 1 : les
+                 actions courantes (vue d'ensemble/undo/recommencer/export), ligne 2 :
+                 les actions d'organisation de la table (rotation/sièges). En mobile,
+                 ces 2 groupes redeviennent transparents (display:contents, voir la media
+                 query 760px) pour ne pas perturber le flex-wrap existant, qui gérait déjà
+                 bien le débordement sur petit écran. -->
+            <div class="game-actions">
+                <div class="game-actions-row1">
+                    <!-- Voir échange avec Guillaume (session asynchrone à deux) : accessible à
+                         tout le monde (pas réservé à l'hôte, contrairement aux boutons
+                         suivants) — utile pour se repérer d'un coup d'œil dans une session
+                         jouée à son rythme sur plusieurs jours, sans avoir à naviguer donne
+                         par donne pour savoir où en est chacune. -->
+                    <button id="boardOverviewBtn" type="button" class="btn btn-secondary btn-small" data-ui-click="open-board-overview"><span class="btn-label-full">📋 Vue d'ensemble</span><span class="btn-label-short">📋 Donnes</span></button>
+                    <button id="requestUndoBtn" class="btn btn-secondary btn-small" data-ui-click="request-undo"><span class="btn-label-full">↩️ Demander un undo</span><span class="btn-label-short">↩️ Undo</span></button>
+                    <button id="resetAuctionBtn" class="btn btn-secondary btn-small" data-ui-click="reset-auction"><span class="btn-label-full">↺ Recommencer l'enchère</span><span class="btn-label-short">↺ Recommencer</span></button>
+                    <button id="allPassBtn" type="button" class="btn btn-secondary btn-small" style="visibility:hidden; pointer-events:none;" data-ui-click="all-pass"><span class="btn-label-full">⏩ All Pass</span><span class="btn-label-short">⏩ All Pass</span></button>
+                </div>
+                <div class="game-actions-row2">
+                    <!-- Réservé à l'hôte (voir updateBoardControlVisibility) : voir échange avec
+                         Guillaume — rotation des sièges à 90° dans le sens horaire (N->E->S->O->N),
+                         utilisable à tout moment y compris en pleine enchère. Les mains restent
+                         fixées par position (N/E/S/O), donc ça change qui joue quelle main à cet
+                         instant précis, pas les cartes elles-mêmes ni l'historique déjà enchéri. -->
+                    <button id="rotateSeatsBtn" type="button" class="btn btn-secondary btn-small" style="visibility:hidden; pointer-events:none;" data-ui-click="rotate-seats"><span class="btn-label-full">🔄 Rotation 90°</span><span class="btn-label-short">🔄 Rotation</span></button>
+                    <!-- Voir échange avec Guillaume (session du 24 juillet) : déplacé ici depuis
+                         hand-display-options — regroupé avec les autres actions réservées à
+                         l'hôte plutôt qu'isolé près des options d'affichage. Réservé à l'hôte —
+                         visibilité pilotée dans updateBoardControlVisibility, même traitement
+                         que "Rotation" juste au-dessus. -->
+                    <button id="seatReorgBtn" type="button" class="btn btn-secondary btn-small" style="visibility:hidden; pointer-events:none;" data-ui-click="open-seat-reorg"><span class="btn-label-full">🪑 Réorganiser les sièges</span><span class="btn-label-short">🪑 Sièges</span></button>
+                    <!-- Export de session déplacé ici : 3e bouton de la 2e ligne, après Rotation et Réorganiser. -->
+                    <button id="exportSessionBtn" type="button" class="btn btn-secondary btn-small" style="display:none;" data-ui-click="export-session-pbn"><span class="btn-label-full">📦 Exporter la session</span><span class="btn-label-short">📦 Session</span></button>
+                </div>
+                <span id="undoStatusText" class="undo-status-text" role="status" aria-live="polite" aria-atomic="true"></span>
+            </div>
+        </div>
+
+        <div id="reconnectionBanner" class="reconnection-banner" role="status" aria-live="polite" aria-atomic="true" style="display:none;"></div>
+
+        <!-- Voir échange avec Guillaume : la refonte "plein espace + colonne latérale" n'a
+             pas convaincu, revenue à la disposition d'origine. game-content-row englobe
+             game-body ET le panneau de chat quand il est ancré (voir dockChatIntoScreen
+             dans app.js) — le chat rejoint alors une 3ème colonne à droite plutôt que de
+             s'empiler en dessous. -->
+
+        <!-- Voir échange avec Guillaume : bascule des options (Notation FR/HCP/K&R/Voir les
+             4 mains) d'une colonne à gauche vers une ligne horizontale au-dessus — libère le
+             panneau de gauche pour la disposition en croix des 4 mains, qui a besoin de
+             largeur plutôt que de hauteur. -->
+        <div class="hand-display-options">
+            <div class="hand-display-options-left">
+                <button id="frenchRanksToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-french-ranks" aria-pressed="false"><span class="btn-label-full">Notation FR (R D V X)</span><span class="btn-label-short">FR</span></button>
+                <button id="hcpToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-hcp" aria-pressed="false"><span class="btn-label-full">Afficher HCP</span><span class="btn-label-short">HCP</span></button>
+                <button id="krToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-kr" aria-pressed="false"><span class="btn-label-full">Afficher Kaplan-Rubens</span><span class="btn-label-short">K&amp;R</span></button>
+                <button id="hostSeeAllHandsBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" style="display:none;" data-ui-click="toggle-all-hands" title="Réservé à vous : ne change rien pour les autres joueurs" aria-pressed="false"><span class="btn-label-full">👁 Voir les 4 mains</span><span class="btn-label-short">👁 4 mains</span></button>
+
+            </div>
+            <!-- En desktop, Bandeau et Noms restent groupés dans la colonne centrale,
+                 Bandeau immédiatement à gauche de Noms. Sur mobile, le wrapper disparaît
+                 visuellement (display:contents) afin que toutes les options restent sur la
+                 même ligne horizontale, dans le même ordre. -->
+            <div class="hand-display-options-right">
+                <button id="handStripToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-hand-strip" aria-pressed="false" title="Afficher votre main sur une seule ligne"><span class="btn-label-full">Affichage bandeau</span><span class="btn-label-short">Bandeau</span></button>
+                <button id="ledgerNamesToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-ledger-names" aria-pressed="false"><span class="btn-label-full">Noms des joueurs</span><span class="btn-label-short">Noms</span></button>
+                <button id="playTurnClockBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-turn-clock" aria-pressed="false" title="Afficher le temps de réflexion depuis l’apparition du tour sur cet appareil"><span class="btn-label-full">Temps de réflexion</span><span class="btn-label-short">Chrono</span></button>
+                <button id="playWakeLockBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-wake-lock" aria-pressed="false" aria-describedby="playWakeLockStatus" title="Maintenir l’écran allumé pendant la partie"><span class="btn-label-full">Maintenir l’écran allumé</span><span class="btn-label-short">Écran allumé</span><span class="wake-lock-dot" aria-hidden="true"></span></button>
+            </div>
+        </div>
+
+        <span id="playWakeLockStatus" class="wake-lock-accessible" role="status" aria-live="polite"></span>
+        <div class="game-content-row">
+            <div class="game-body">
+                <div class="hands-panel">
+                    <div id="myHandsContainer" class="my-hands-container"></div>
+                    <!-- Voir échange avec Guillaume : déplacé depuis le panneau central (auction-panel)
+                         vers ici — remplace myHandsContainer plutôt que de cohabiter avec la boîte
+                         d'enchères, qui garde ainsi toujours la même taille. -->
+                    <div id="allHandsDiagram" class="all-hands-diagram" style="display:none;"></div>
+                </div>
+
+                <div class="auction-panel">
+                    <div class="auction-scroll-area">
+                        <table class="auction-ledger">
+                            <thead>
+                                <tr id="auctionLedgerHeader"></tr>
+                            </thead>
+                            <tbody id="auctionLedgerBody"></tbody>
+
+                        </table>
+
+                        <div id="undoAskBanner" class="undo-ask-banner" style="display:none;" role="alert" aria-atomic="true"></div>
+
+                        <div id="auctionViewStack" class="auction-view-stack">
+                            <div id="contractResult" class="contract-result" style="display:none;"></div>
+                            <div id="auctionBiddingView" class="auction-bidding-view">
+                                <div id="biddingBox" class="bidding-box"></div>
+                                <div id="turnIndicator" class="turn-indicator" role="status" aria-live="polite" aria-atomic="true"></div>
+                                <div id="remoteCreoleStatus" class="wbridge-status is-offline" role="status" aria-live="polite" hidden><span id="remoteCreoleStatusText"></span> <button type="button" class="btn btn-secondary btn-small" id="remoteCreoleRetry" data-ui-click="retry-creole-server" hidden>Réessayer</button></div>
+                            </div>
+                        </div>
+
+                        <!-- Le bouton PAR est volontairement APRÈS la pile Enchères/PAR :
+                             sa présence réservée à l'hôte ne décale ainsi plus la boîte
+                             d'enchères ni l'indicateur « À vous d'enchérir / En attente… ».
+                             Il reste aussi visible sous la vue PAR pour pouvoir revenir aux enchères. -->
+                        <div id="parBiddingToggleWrap" class="par-bidding-toggle-wrap" style="display:none;">
+                            <button id="parBiddingToggleBtn" type="button" class="btn btn-secondary btn-small" data-ui-click="toggle-par">📊 Voir le PAR</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+</div>
+
+
+<div id="connectionDetailsModal" class="modal-overlay" style="display:none;" data-ui-click="close-connection-details-backdrop">
+    <div class="modal-panel play-connection-panel" role="dialog" aria-modal="true" aria-labelledby="connectionDetailsTitle" tabindex="-1">
+        <div class="modal-header">
+            <h3 id="connectionDetailsTitle">État de la connexion</h3>
+            <button type="button" class="btn btn-secondary btn-small" data-ui-click="close-connection-details" data-modal-initial-focus>Fermer</button>
+        </div>
+        <div class="play-connection-content">
+            <p id="connectionDetailsSummary"></p>
+            <dl class="play-connection-details">
+                <dt>Internet (navigateur)</dt><dd id="connectionDetailOnline"></dd>
+                <dt>PeerJS (signalisation)</dt><dd id="connectionDetailPeer"></dd>
+                <dt>WebRTC (liaisons ouvertes)</dt><dd id="connectionDetailWebrtc"></dd>
+                <dt>Pusher (notifications)</dt><dd id="connectionDetailPusher"></dd>
+                <dt>Cloud (dernière réponse)</dt><dd id="connectionDetailCloud"></dd>
+                <dt>Temps de réponse cloud</dt><dd id="connectionDetailLatency"></dd>
+                <dt>Dernière synchro cloud</dt><dd id="connectionDetailSync"></dd>
+                <dt>Retentatives PeerJS (cycle actuel)</dt><dd id="connectionDetailRetries"></dd>
+            </dl>
+            <small>Mesures locales, sans requête de test supplémentaire. Une liaison ouverte ne garantit pas la réception de chaque message.</small>
+        </div>
+    </div>
+</div>
+
+<!-- Choix de destination commun aux exports PBN d'une donne et de la session. -->
+<div id="exportChoiceModal" class="modal-overlay" style="display:none;" data-ui-click="close-export-choice-backdrop">
+    <div class="modal-panel export-choice-panel" role="dialog" aria-modal="true" aria-labelledby="exportChoiceTitle" tabindex="-1">
+        <div class="modal-header">
+            <h3 id="exportChoiceTitle">Exporter</h3>
+            <button type="button" class="btn btn-secondary btn-small" data-ui-click="close-export-choice">Annuler</button>
+        </div>
+        <div class="export-choice-content">
+            <button type="button" class="btn btn-primary export-choice-btn" data-ui-click="export-choice-local" data-modal-initial-focus>💾 Export local</button>
+            <button type="button" class="btn btn-secondary export-choice-btn" data-ui-click="export-choice-github">☁️ Export GitHub</button>
+        </div>
+    </div>
+</div>
+
+<div id="dealPreviewModal" class="modal-overlay" style="display:none;" data-ui-click="close-deal-preview-backdrop">
+    <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="dealPreviewTitle" tabindex="-1">
+        <div class="modal-header">
+            <h3 id="dealPreviewTitle">Aperçu des donnes</h3>
+            <button type="button" class="btn btn-secondary btn-small" data-ui-click="close-deal-preview" data-modal-initial-focus>Fermer ✕</button>
+        </div>
+        <div id="dealPreviewContent" class="deal-preview-content"></div>
+    </div>
+</div>
+
+<!-- Voir échange avec Guillaume (session du 24 juillet) : réorganisation complète des
+     sièges en cours de partie — même grille en croix que le salon, cliquable pour
+     réassigner qui joue où, "Robot" y compris pour remettre un siège en jeu automatique.
+     Fonctionne en BROUILLON (voir seatReorgDraft dans app.js) : les changements faits ici
+     ne s'appliquent qu'au clic sur "Valider", jamais en direct. Ni "Fermer" ni un clic à
+     l'extérieur ne fonctionnent plus (pas de onclick sur l'overlay) — seuls "Valider" et
+     "Annuler" peuvent fermer la modale, pour éviter de la fermer par mégarde en pleine
+     réorganisation. -->
+<div id="seatReorgModal" class="modal-overlay" style="display:none;">
+    <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="seatReorgTitle" tabindex="-1">
+        <div class="modal-header">
+            <h3 id="seatReorgTitle">Réorganiser les sièges</h3>
+            <div class="modal-header-actions">
+                <button type="button" class="btn btn-primary btn-small" data-ui-click="validate-seat-reorg" data-modal-initial-focus>Valider</button>
+                <button type="button" class="btn btn-secondary btn-small" data-ui-click="cancel-seat-reorg">Annuler</button>
+            </div>
+        </div>
+        <div class="seat-reorg-content">
+            <div id="seatReorgModalGrid" class="seat-assignment-grid"></div>
+        </div>
+    </div>
+</div>
+
+<!-- Voir échange avec Guillaume (session asynchrone à deux — "écran récapitulatif de
+     toutes les donnes") : un coup d'œil sur l'état de chaque donne (contrat atteint, passée,
+     en attente de qui) sans avoir à les parcourir une par une avec les flèches ◀▶. -->
+<div id="boardOverviewModal" class="modal-overlay" style="display:none;" data-ui-click="close-board-overview-backdrop">
+    <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="boardOverviewTitle" tabindex="-1">
+        <div class="modal-header">
+            <h3 id="boardOverviewTitle">Vue d'ensemble des donnes</h3>
+            <div class="modal-header-actions">
+                <button type="button" class="btn btn-secondary btn-small" data-ui-click="close-board-overview" data-modal-initial-focus>Fermer</button>
+            </div>
+        </div>
+        <div id="boardOverviewList" class="board-overview-list"></div>
+    </div>
+</div>
+
+<!-- Le shell d'accueil reste volontairement léger : PeerJS est chargé par
+     peer-connection.js seulement au premier Create/Join ; Pusher par realtime-updates.js
+     seulement lorsqu'une salle a réellement une capacité cloud. L'ancien bidding-engine
+     (~519 ko) n'est plus chargé dans le navigateur : l'UI ne conservait que son calcul HCP,
+     désormais minuscule dans app.js, et PONS utilise son fallback canonique v1. -->
+<script defer src="beta-storage.js"></script>
+<script defer src="bidding-rules.js"></script>
+<script defer src="brl/brl-engine.js"></script>
+<!-- PONS v2.61(9) reste chargé strictement à la demande, dans le même ordre interne. -->
+<script defer src="deal-parser.js"></script>
+<script defer src="peer-connection.js"></script>
+<script defer src="network-guard.js"></script>
+<script defer src="solo-guard.js"></script>
+<script defer src="session-storage.js"></script>
+<script defer src="realtime-updates.js"></script>
+<!-- Calcul statistique 100 % navigateur/GitHub Pages : modules purs chargés avant app.js. -->
+<script defer src="dealer-par.js"></script>
+<script defer src="statistical-par.js"></script>
+<script defer src="app.js"></script>
+<script defer src="statistical-par-runtime-patch.js"></script>
+<script defer src="solo-mode.js"></script>
+<script defer src="ui-events.js"></script>
+</body>
+</html>
