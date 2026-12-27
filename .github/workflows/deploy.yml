@@ -111,6 +111,7 @@ jobs:
           sed -i "s/const CACHE_NAME = '[^']*';/const CACHE_NAME = '${NEW_CACHE_NAME}';/" sw.js
           sed -i "s/const PLAY_APP_BUILD = '[^']*';/const PLAY_APP_BUILD = '${BUILD_SHA}';/" app.js
           sed -i "s/<meta name=\"play-shell-build\" content=\"[^\"]*\">/<meta name=\"play-shell-build\" content=\"${BUILD_SHA}\">/" index.html
+          if [ -f solo.html ]; then sed -i "s/<meta name=\"play-shell-build\" content=\"[^\"]*\">/<meta name=\"play-shell-build\" content=\"${BUILD_SHA}\">/" solo.html; fi
           echo "CACHE_NAME -> ${NEW_CACHE_NAME}"
           grep 'const CACHE_NAME' sw.js
           grep 'const PLAY_APP_BUILD' app.js
@@ -162,7 +163,9 @@ jobs:
           rm -rf "$TMP"
 
       - name: Gate — artefact GitHub Pages
-        run: node tests/deploy-artifact-gate.js _site
+        run: |
+          node tests/deploy-artifact-gate.js _site
+          node tests/solo-artifact-gate.cjs _site normal
 
       - name: Préparer les fichiers pour Pages
         uses: actions/upload-pages-artifact@v3

@@ -37,6 +37,9 @@ async function isProvenNormalLegacyCache(name) {
 const CORE_ASSETS = [
     './',
     './index.html',
+    './solo.html',
+    './solo-guard.js',
+    './solo-mode.js',
     './styles.css',
     './app.js',
     './statistical-par-runtime-patch.js',
