@@ -1266,7 +1266,7 @@ function settleCreoleAttempt(a, error = null, cancelled = false) {
         creoleFreshNext = false;
         recordPlayPerfMilestone('creole-ready');
         updateCreoleLobbyStatus(); a.resolve(creoleEngine);
-        if(robotEngine==='creole-auto'&&myRole==='host'&&creoleServerRoom)renderRemoteCreoleStatus();
+        if(robotEngine==='creole-auto'&&myRole==='host'&&creoleServerRoom){renderRemoteCreoleStatus();scheduleLocalSefPrecalc();}
         return;
     }
     if (a.engine) a.engine.destroy(cancelled ? 'boot-cancelled' : 'boot-failed');
@@ -1574,13 +1574,13 @@ function getSefBoardRuntime(){
   return sefBoardRuntime=m.createSefBoardCoordinator({enabled:true,strict:false,remote:{ready:()=>['creole-server','creole-auto'].includes(robotEngine)?remoteCreoleEngine?.ready?.():null,preload:async()=>{if(robotEngine==='creole')throw Object.assign(Error('local unavailable'),{code:'sef-transport-unavailable'});await ensureServerCreoleReady();},bid:packet=>remoteCreoleEngine.bid(packet)},local:{ready:()=>['creole','creole-auto'].includes(robotEngine)?creoleEngine?.ready?.():null,bid:packet=>creoleEngine.bid(packet)},loadJournal:key=>{try{return JSON.parse(sessionStorage.getItem(sefJournalStorageKey(key))||'null');}catch{return null;}},saveJournal:(key,value)=>{try{sessionStorage.setItem(sefJournalStorageKey(key),JSON.stringify(value));}catch{}}});
  }).finally(()=>{if(sefRuntimeBoot===p)sefRuntimeBoot=null;});sefRuntimeBoot=p;return p;
 }
-async function decideSefBoardIfEligible(turnSeat,deal,hist,robotSeats){
+async function decideSefBoardIfEligible(turnSeat,deal,hist,robotSeats,options={}){
  if(myRole!=='host')throw Object.assign(Error('hôte live requis'),{code:'host-required'});
  if(!sefEligibility(robotSeats))throw Object.assign(Error('Configuration Creole SEF incompatible'),{code:'sef-configuration-incompatible'});
  const key=sefBoardKey(deal,robotSeats);if(!key)throw Object.assign(Error('invalid-board-key'),{code:'invalid-board-key'});
  const room=currentRoomCode,engine=robotEngine,initial=JSON.stringify(hist.map(x=>[x.seat,x.call])),epoch=sefRuntimeEpoch;
  const robots=JSON.stringify([...robotSeats].sort());
- const stillCurrent=()=>myRole==='host'&&room===currentRoomCode&&engine===robotEngine&&epoch===sefRuntimeEpoch&&sefEligibility(robotSeats)&&Array.isArray(autoPassSeats)&&JSON.stringify([...autoPassSeats].sort())===robots&&sefBoardKey(deal,robotSeats)===key&&JSON.stringify((deal.auctionHistory||hist).map(x=>[x.seat,x.call]))===initial;
+ const stillCurrent=()=> (!options.isCurrent||options.isCurrent())&&myRole==='host'&&room===currentRoomCode&&engine===robotEngine&&epoch===sefRuntimeEpoch&&sefEligibility(robotSeats)&&Array.isArray(autoPassSeats)&&JSON.stringify([...autoPassSeats].sort())===robots&&sefBoardKey(deal,robotSeats)===key&&JSON.stringify((deal.auctionHistory||hist).map(x=>[x.seat,x.call]))===initial;
  if(!stillCurrent())throw Object.assign(Error('stale-board'),{code:'stale-board'});
  // No silent native fallback. A historic board without verifiable robot evidence
  // keeps its history. Only a genuinely empty auction (e.g. explicit reset) can
@@ -1590,11 +1590,11 @@ async function decideSefBoardIfEligible(turnSeat,deal,hist,robotSeats){
    if(hist.length)throw Object.assign(Error('resume-sef-history-unverified'),{code:'resume-sef-history-unverified'});
    sefLegacyBoards.delete(key);try{sessionStorage.removeItem(sefJournalStorageKey(key)+':legacy');}catch{}
  }
- if(engine==='creole'&&!creoleEngine?.isReady())await ensureCreoleClientReady();
- if(engine==='creole-auto')prepareAutoCache();
+ if(!options.localOnly&&engine==='creole'&&!creoleEngine?.isReady())await ensureCreoleClientReady();
+ if(!options.localOnly&&engine==='creole-auto')prepareAutoCache();
  const runtime=await getSefBoardRuntime();
- try{const o=await runtime.decide({host:true,boardKey:key,deal,history:hist,seat:turnSeat,robotSeats,isCurrent:stillCurrent});if(o.coverage==='unresolved-continuation')pushDebugLog('Créole SEF : jugement naturel non certifié ('+o.source+')');return {call:o.call,explanation:'Creole SEF',engine:'creole-sef'};}
- catch(e){if(e?.code!=='resume-sef-history-unverified'||!stillCurrent())throw e;sefLegacyBoards.add(key);try{sessionStorage.setItem(sefJournalStorageKey(key)+':legacy','1');}catch{}pushDebugLog('Creole SEF : ancienne donne sans journal vérifiable, aucune annonce ajoutée.');throw e;}
+ try{const o=await runtime.decide({host:true,boardKey:key,deal,history:hist,seat:turnSeat,robotSeats,isCurrent:stillCurrent,localOnly:options.localOnly===true});if(o.coverage==='unresolved-continuation')pushDebugLog('Créole SEF : jugement naturel non certifié ('+o.source+')');return {call:o.call,explanation:'Creole SEF',engine:'creole-sef'};}
+ catch(e){if(options.localOnly||e?.code!=='resume-sef-history-unverified'||!stillCurrent())throw e;sefLegacyBoards.add(key);try{sessionStorage.setItem(sefJournalStorageKey(key)+':legacy','1');}catch{}pushDebugLog('Creole SEF : ancienne donne sans journal vérifiable, aucune annonce ajoutée.');throw e;}
 }
 
 async function decideConfiguredRobotCall(turnSeat, deal, hist, robotSeats) {
@@ -12900,13 +12900,58 @@ function scheduleStartupLegacyRobotPrecalc(excludeIdx) {
     scheduleNext(runOneBoard);
 }
 
+// Only one speculative local decision at a time; at most two boards ahead. No
+// remote readiness, preload or fallback. A visible turn always takes precedence.
+let localSefPrecalcTimer=null, localSefPrecalcActive=null, localSefPrecalcPaused=null;
+function localSefPrecalcReady(){
+    const cap=creoleEngine?.ready?.();
+    return CREOLE_SEF_BETA_BUILD&&creoleServerRoom&&robotEngine==='creole-auto'&&
+        sefEligibility(autoPassSeats)&&autoPassSeats.length===4&&autoCacheEnabled&&!allPassInProgress&&
+        document.visibilityState==='visible'&&document.body.classList.contains('on-game-screen')&&
+        cap?.ready===true&&cap.version==='creole-onnx-1.31.1-e0ce3c26'&&cap.capabilities?.maskedBid===true&&cap.capabilities?.protocol==='creole-sef-mask-v1';
+}
+function scheduleLocalSefPrecalc(){
+    if(localSefPrecalcTimer!==null||localSefPrecalcActive||!localSefPrecalcReady()||!deals||!isAuctionOver(auctionHistory))return;
+    const origin=boardIndex, list=deals, generation=robotBackgroundGeneration, room=currentRoomCode;
+    // Delay to allow the visible draw, final rendering and pending robot callback to complete.
+    localSefPrecalcTimer=setTimeout(async()=>{
+        localSefPrecalcTimer=null;
+        if(deals!==list||room!==currentRoomCode||generation!==robotBackgroundGeneration||boardIndex!==origin){scheduleLocalSefPrecalc();return;}
+        if(!localSefPrecalcReady()||!isAuctionOver(auctionHistory)||remoteRobotScheduled.size||localSefPrecalcActive)return;
+        let idx=-1;for(let i=origin+1;i<=Math.min(origin+2,list.length-1);i++){if(!isAuctionOver(list[i].auctionHistory||[])){idx=i;break;}}
+        if(idx<0||robotBoardsResolving.has(idx)||currentRemoteFailure(idx))return;
+        const deal=list[idx], hist=deal.auctionHistory|| (deal.auctionHistory=[]), seat=currentTurnSeat(deal.dealer,hist), key=remoteRobotKey(idx), engine=creoleEngine;
+        if(!key||localSefPrecalcPaused===key)return;
+        const token={idx,deal};localSefPrecalcActive=token;robotBoardsResolving.add(idx);
+        const current=()=>localSefPrecalcActive===token&&localSefPrecalcReady()&&creoleEngine===engine&&deals===list&&room===currentRoomCode&&generation===robotBackgroundGeneration&&list[idx]===deal&&deal.auctionHistory===hist&&remoteRobotKey(idx)===key&&
+            (boardIndex===idx||(boardIndex===origin&&isAuctionOver(auctionHistory)));
+        let done=false;
+        try{
+            const o=await decideSefBoardIfEligible(seat,deal,hist,autoPassSeats,{localOnly:true,isCurrent:current});
+            if(!current()||!isCallLegal(hist,o.call,seat))return;
+            if(boardIndex===idx){
+                applyCall(seat,o.call,o.explanation);peerConn.send({type:'call',boardIndex:idx,seat,call:o.call,explanation:o.explanation});
+            }else hist.push({seat,call:o.call,explanation:o.explanation});
+            done=true;
+        }catch(e){if(current())localSefPrecalcPaused=key;}
+        finally{
+            robotBoardsResolving.delete(idx);if(localSefPrecalcActive===token)localSefPrecalcActive=null;
+            // No speculative cloud/session write. A completed visible board follows the
+            // normal applyCall path; invisible histories are persisted on normal navigation.
+            if(deals===list&&room===currentRoomCode&&list[idx]===deal&&boardIndex===idx)renderBoard();
+            else if(done)scheduleLocalSefPrecalc();
+        }
+    },100);
+}
+
 function maybeRobotBid() {
     renderRemoteCreoleStatus();
     if (allPassInProgress) return;
     if (myRole !== 'host') return;
     if (robotBoardsResolving.has(boardIndex)) return;
     if (!autoPassSeats || autoPassSeats.length === 0) return;
-    if (!deals || isAuctionOver(auctionHistory)) return;
+    if (!deals) return;
+    if(isAuctionOver(auctionHistory)){scheduleLocalSefPrecalc();return;}
 
     const deal = currentDeal();
     const turnSeat = currentTurnSeat(deal.dealer, auctionHistory);
@@ -12973,7 +13018,7 @@ function maybeRobotBid() {
 
         applyCall(turnSeat, call, explanation);
         peerConn.send({ type: 'call', boardIndex, seat: turnSeat, call, explanation });
-      } finally { if(serverKey&&remoteRobotScheduled.get(boardAtSchedule)===serverKey)remoteRobotScheduled.delete(boardAtSchedule);renderRemoteCreoleStatus(); }
+      } finally { if(serverKey&&remoteRobotScheduled.get(boardAtSchedule)===serverKey)remoteRobotScheduled.delete(boardAtSchedule);renderRemoteCreoleStatus();if(deals&&isAuctionOver(auctionHistory))scheduleLocalSefPrecalc(); }
     }, 300);
 }
 
@@ -19915,7 +19960,7 @@ window.addEventListener('DOMContentLoaded', () => {
     const room = params.get('room');
     updateAutoCacheUi();
     if(!room)scheduleAutoLandingPreload();
-    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&myRole!=='guest')prepareAutoCache();});
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&myRole!=='guest'){prepareAutoCache();scheduleLocalSefPrecalc();}});
     window.addEventListener('online',()=>{if(autoCacheState==='error'&&autoCacheEnabled)autoCacheState='idle';prepareAutoCache();});
     // Voir échange avec Guillaume (session du 23 juillet — reprise via localStorage) :
     // vérifiée AVANT le traitement du paramètre ?room= ci-dessous — si ce paramètre
