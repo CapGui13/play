@@ -25,6 +25,7 @@ const ui={
     seatAssignment:{N:null,E:null,S:'host',W:null},deals:null,autoPassSeats:[],deferredRoomMode:false,boardIndex:0,
     ROBOT_SHORT_NT_UI_ENABLED:false,robotShortNtMode:false,
     loadStringPref:(k,d)=>preferences.get(k)||d,saveStringPref:(k,v)=>preferences.set(k,v),
+    sefRobotSeatsSupported:seats=>Array.isArray(seats)&&seats.length>=1&&seats.length<=4&&new Set(seats).size===seats.length&&seats.every(s=>'NESW'.includes(s)),
     document:{getElementById:id=>id==='robotEngineSelect'?menu:null},sessionStorage:{getItem:k=>session.get(k)||null},
     sefBoardKey:()=> 'room:0:key',sefLegacyBoards:new Set(),sefJournalStorageKey:k=>'journal:'+k,
     updateAutoCacheUi(){},rememberPlayRecentRoom(){},renderParticipantsList(){},renderSeatAssignmentGrid(){},renderHostTransferWidget(){},
@@ -37,20 +38,20 @@ const labelProgram=readFunction('function normalizeRobotEngine(value)','async fu
     +'\n'+readFunction('function uiSetRobotEngine(engine)','// Active/désactive la variante 1SA faible')
     +'\n;globalThis.selectedEngine=()=>robotEngine;';
 vm.runInNewContext(labelProgram,ui);
-ui.updateRobotEngineOptionUi();assert.equal(menuOption.textContent,'Creole SEF');assert.equal(ui.robotEngineLabel(),'Creole SEF');assert.match(menu['aria-label'],/un humain et trois robots/);
-ui.seatAssignment.N='partner';ui.renderLobby();assert.equal(menuOption.textContent,'Creole');assert.equal(ui.robotEngineLabel(),'Creole');assert.match(menu.title,/SEF réservé/);
-ui.seatAssignment.N=null;ui.seatAssignment.S='pending';ui.renderLobby();assert.equal(menuOption.textContent,'Creole');assert.match(menu.title,/différé/);
-ui.seatAssignment.S='host';ui.robotBiddingMode='passOnly';ui.updateRobotEngineOptionUi();assert.equal(menuOption.textContent,'Creole');assert.equal(menu.disabled,true);assert.match(menu.title,/Robots désactivés/);
+ui.updateRobotEngineOptionUi();assert.equal(menuOption.textContent,'Creole SEF');assert.equal(ui.robotEngineLabel(),'Creole SEF');assert.match(menu['aria-label'],/un à quatre robots/);
+ui.seatAssignment.N='partner';ui.renderLobby();assert.equal(menuOption.textContent,'Creole SEF');assert.equal(ui.robotEngineLabel(),'Creole SEF');assert.match(menu.title,/un à quatre robots/);
+ui.seatAssignment.N=null;ui.seatAssignment.S='pending';ui.renderLobby();assert.equal(menuOption.textContent,'Creole SEF');assert.match(menu.title,/différé/);
+ui.seatAssignment.S='host';ui.robotBiddingMode='passOnly';ui.updateRobotEngineOptionUi();assert.equal(menuOption.textContent,'Creole SEF');assert.equal(menu.disabled,true);assert.match(menu.title,/Robots désactivés/);
 ui.robotBiddingMode='smart';ui.updateRobotEngineOptionUi();assert.equal(menuOption.textContent,'Creole SEF');assert.equal(menu.disabled,false);
 ui.uiSetRobotEngine('pons');assert.equal(menu.value,'pons');assert.equal(preferences.get('bridgeBidRobotEngine'),'pons');assert.equal(ui.robotEngineLabel(),'Pons');assert.equal(menuOption.textContent,'Creole SEF');
 ui.uiSetRobotEngine('brl-sl');assert.equal(menu.value,'brl-sl');assert.equal(preferences.get('bridgeBidRobotEngine'),'brl-sl');assert.equal(ui.robotEngineLabel(),'BRL');
 ui.uiSetRobotEngine('creole-auto');assert.equal(menu.value,'creole-auto');assert.equal(preferences.get('bridgeBidRobotEngine'),'creole-auto');assert.equal(ui.robotEngineLabel(),'Creole SEF');
-ui.myRole='guest';ui.renderLobby();assert.equal(menuOption.textContent,'Creole');
+ui.myRole='guest';ui.renderLobby();assert.equal(menuOption.textContent,'Creole SEF');assert.equal(ui.creoleSefDisplayEligible(),false);
 ui.myRole='host';ui.CREOLE_SEF_BETA_BUILD=false;ui.renderLobby();assert.equal(menuOption.textContent,'Creole');
 ui.CREOLE_SEF_BETA_BUILD=true;ui.deals=[{auctionHistory:[]}];ui.autoPassSeats=['N','E','W'];ui.deferredRoomMode=false;assert.equal(ui.robotEngineLabel(),'Creole SEF');
-ui.sefLegacyBoards.add('room:0:key');assert.equal(ui.robotEngineLabel(),'Creole');ui.sefLegacyBoards.clear();
-session.set('journal:room:0:key:legacy','1');assert.equal(ui.robotEngineLabel(),'Creole');session.clear();
-ui.deals[0].auctionHistory=[{seat:'N',call:'1H'}];assert.equal(ui.robotEngineLabel(),'Creole');
+ui.sefLegacyBoards.add('room:0:key');assert.equal(ui.robotEngineLabel(),'Creole SEF');assert.equal(ui.creoleSefDisplayEligible(),false);ui.sefLegacyBoards.clear();
+session.set('journal:room:0:key:legacy','1');assert.equal(ui.robotEngineLabel(),'Creole SEF');assert.equal(ui.creoleSefDisplayEligible(),false);session.clear();
+ui.deals[0].auctionHistory=[{seat:'N',call:'1H'}];assert.equal(ui.robotEngineLabel(),'Creole SEF');assert.equal(ui.creoleSefDisplayEligible(),false);
 session.set('journal:room:0:key',JSON.stringify([{at:0,seat:'N',call:'1H'}]));assert.equal(ui.robotEngineLabel(),'Creole SEF');
-ui.deferredRoomMode=true;assert.equal(ui.robotEngineLabel(),'Creole');
+ui.deferredRoomMode=true;assert.equal(ui.robotEngineLabel(),'Creole SEF');assert.equal(ui.creoleSefDisplayEligible(),false);
 console.log('PASS engine labels: menu IDs/storage unchanged, seat changes, actual eligible/legacy/deferred/pass-only dynamic label.');

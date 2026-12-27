@@ -6,7 +6,7 @@ const side=s=>'NS'.includes(s)?'NS':'EW',same=(a,b)=>a===b,fail=code=>Object.ass
 const chain=h=>JSON.stringify(h.map(x=>[x.seat,x.call]));
 const hand=(d,s)=>['S','H','D','C'].map(k=>Array.isArray(d.hands?.[s]?.[k])?d.hands[s][k].join(''):String(d.hands?.[s]?.[k]||'')).join('.');
 const canon=p=>JSON.stringify([p.action,p.position?.dealer,p.position?.vul,p.position?.hand,p.position?.history,p.position?.system,p.position?.theirSystem,p.allowedCalls||null]);
-function seatsOK(seats){return Array.isArray(seats)&&seats.length===3&&new Set(seats).size===3&&seats.every(s=>typeof s==='string'&&s.length===1&&'NESW'.includes(s));}
+function seatsOK(seats){return Array.isArray(seats)&&seats.length>=1&&seats.length<=4&&new Set(seats).size===seats.length&&seats.every(s=>typeof s==='string'&&s.length===1&&'NESW'.includes(s));}
 function validate(d,h,seat,robots){if(!d||!seatsOK(robots)||!robots.includes(seat)||!Array.isArray(h)||h.length>=47||!['N','E','S','W'].includes(d.dealer))throw fail('invalid-board-context');const a=[];for(const x of h){if(!x||currentTurnSeat(d.dealer,a)!==x.seat||!isCallLegal(a,x.call,x.seat))throw fail('invalid-history');a.push(x);}if(isAuctionOver(a)||currentTurnSeat(d.dealer,a)!==seat||hand(d,seat).replaceAll('.','').length!==13)throw fail('invalid-turn');}
 export function createSefBoardCoordinator({enabled=false,remote,local,strict=true,sessionFactory=createV107ResearchSession,maxBoards=120,loadJournal=()=>null,saveJournal=()=>{}}={}){
  const boards=new Map();let generation=0,liveCalls=0,replayCalls=0;
