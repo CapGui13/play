@@ -11524,9 +11524,12 @@ async function startGameAsHostOnce(actionToken) {
         }
 
         resetAuctionVisualModeForNewSession();
+        const fastLaunchDeals=localSefEngineReady()?deals:null;
+        if(fastLaunchDeals)localSefLaunchPending=fastLaunchDeals;
         enterGameScreen();
 
         const finishSessionStartAfterFirstPaint = () => {
+            try {
             // La première donne est déjà peinte. On lance maintenant la séance SANS
             // recalculer d'un bloc toutes les donnes futures : sur le moteur legacy ce
             // pré-calcul était synchrone et pouvait monopoliser le thread principal juste
@@ -11562,6 +11565,12 @@ async function startGameAsHostOnce(actionToken) {
             // de OLD. Le snapshot start-game ci-dessus contient donc déjà les historiques
             // pré-calculés. Les résolveurs d'arrière-plan restent utilisés ensuite pour
             // les continuations après une annonce humaine hors écran.
+            } finally {
+                if(fastLaunchDeals&&localSefLaunchPending===fastLaunchDeals){
+                    localSefLaunchPending=null;
+                    if(deals===fastLaunchDeals)maybeRobotBid();
+                }
+            }
         };
 
         // Deux frames : la première applique le DOM du jeu, la seconde garantit qu'un
@@ -12900,32 +12909,45 @@ function scheduleStartupLegacyRobotPrecalc(excludeIdx) {
     scheduleNext(runOneBoard);
 }
 
-// Only one speculative local decision at a time; at most two boards ahead. No
-// remote readiness, preload or fallback. A visible turn always takes precedence.
-let localSefPrecalcTimer=null, localSefPrecalcActive=null, localSefPrecalcPaused=null;
-function localSefPrecalcReady(){
-    const cap=creoleEngine?.ready?.();
+// One local decision at a time across the visible and speculative robot paths.
+// Keep a rolling window: imported sessions may contain hundreds of deals, and
+// cached journals must coexist with the model on small mobile devices.
+const LOCAL_SEF_LOOKAHEAD=12;
+let localSefPrecalcTimer=null, localSefPrecalcActive=null;
+const localSefPrecalcPaused=new Map();
+let localSefVisibleActive=null, localSefLaunchPending=null;
+function isFourRobotSefLive(){
     return CREOLE_SEF_BETA_BUILD&&creoleServerRoom&&robotEngine==='creole-auto'&&
-        sefEligibility(autoPassSeats)&&autoPassSeats.length===4&&autoCacheEnabled&&!allPassInProgress&&
-        document.visibilityState==='visible'&&document.body.classList.contains('on-game-screen')&&
+        sefEligibility(autoPassSeats)&&autoPassSeats.length===4;
+}
+function localSefEngineReady(){
+    const cap=creoleEngine?.ready?.();
+    return isFourRobotSefLive()&&autoCacheEnabled&&!allPassInProgress&&document.visibilityState==='visible'&&
         cap?.ready===true&&cap.version==='creole-onnx-1.31.1-e0ce3c26'&&cap.capabilities?.maskedBid===true&&cap.capabilities?.protocol==='creole-sef-mask-v1';
 }
+function localSefPrecalcReady(){return localSefEngineReady()&&document.body.classList.contains('on-game-screen');}
+
 function scheduleLocalSefPrecalc(){
-    if(localSefPrecalcTimer!==null||localSefPrecalcActive||!localSefPrecalcReady()||!deals||!isAuctionOver(auctionHistory))return;
+    if(localSefPrecalcTimer!==null||localSefPrecalcActive||localSefVisibleActive||localSefLaunchPending===deals||!localSefPrecalcReady()||!deals||!isAuctionOver(auctionHistory))return;
     const origin=boardIndex, list=deals, generation=robotBackgroundGeneration, room=currentRoomCode;
-    // Delay to allow the visible draw, final rendering and pending robot callback to complete.
+    // Yield to the event loop, not an arbitrary inter-bid delay. The worker is asynchronous.
     localSefPrecalcTimer=setTimeout(async()=>{
         localSefPrecalcTimer=null;
         if(deals!==list||room!==currentRoomCode||generation!==robotBackgroundGeneration||boardIndex!==origin){scheduleLocalSefPrecalc();return;}
-        if(!localSefPrecalcReady()||!isAuctionOver(auctionHistory)||remoteRobotScheduled.size||localSefPrecalcActive)return;
-        let idx=-1;for(let i=origin+1;i<=Math.min(origin+2,list.length-1);i++){if(!isAuctionOver(list[i].auctionHistory||[])){idx=i;break;}}
-        if(idx<0||robotBoardsResolving.has(idx)||currentRemoteFailure(idx))return;
+        if(!localSefPrecalcReady()||!isAuctionOver(auctionHistory)||remoteRobotScheduled.size||localSefPrecalcActive||localSefVisibleActive||localSefLaunchPending===deals)return;
+        let idx=-1;
+        for(const [i,pause] of localSefPrecalcPaused){if(pause.list!==list||i<=origin||i>origin+LOCAL_SEF_LOOKAHEAD||pause.key!==remoteRobotKey(i))localSefPrecalcPaused.delete(i);}
+        for(let i=origin+1;i<=Math.min(origin+LOCAL_SEF_LOOKAHEAD,list.length-1);i++){
+            if(isAuctionOver(list[i].auctionHistory||[])||robotBoardsResolving.has(i)||currentRemoteFailure(i)||localSefPrecalcPaused.has(i))continue;
+            if(remoteRobotKey(i)){idx=i;break;}
+        }
+        if(idx<0)return;
         const deal=list[idx], hist=deal.auctionHistory|| (deal.auctionHistory=[]), seat=currentTurnSeat(deal.dealer,hist), key=remoteRobotKey(idx), engine=creoleEngine;
-        if(!key||localSefPrecalcPaused===key)return;
+        if(!key)return;
         const token={idx,deal};localSefPrecalcActive=token;robotBoardsResolving.add(idx);
         const current=()=>localSefPrecalcActive===token&&localSefPrecalcReady()&&creoleEngine===engine&&deals===list&&room===currentRoomCode&&generation===robotBackgroundGeneration&&list[idx]===deal&&deal.auctionHistory===hist&&remoteRobotKey(idx)===key&&
             (boardIndex===idx||(boardIndex===origin&&isAuctionOver(auctionHistory)));
-        let done=false;
+        let done=false,paused=false;
         try{
             const o=await decideSefBoardIfEligible(seat,deal,hist,autoPassSeats,{localOnly:true,isCurrent:current});
             if(!current()||!isCallLegal(hist,o.call,seat))return;
@@ -12933,15 +12955,16 @@ function scheduleLocalSefPrecalc(){
                 applyCall(seat,o.call,o.explanation);peerConn.send({type:'call',boardIndex:idx,seat,call:o.call,explanation:o.explanation});
             }else hist.push({seat,call:o.call,explanation:o.explanation});
             done=true;
-        }catch(e){if(current())localSefPrecalcPaused=key;}
+        }catch(e){if(current()){localSefPrecalcPaused.set(idx,{list,key});paused=true;}}
         finally{
             robotBoardsResolving.delete(idx);if(localSefPrecalcActive===token)localSefPrecalcActive=null;
             // No speculative cloud/session write. A completed visible board follows the
             // normal applyCall path; invisible histories are persisted on normal navigation.
             if(deals===list&&room===currentRoomCode&&list[idx]===deal&&boardIndex===idx)renderBoard();
-            else if(done)scheduleLocalSefPrecalc();
+            else if(deals&&isFourRobotSefLive()&&(deals!==list||room!==currentRoomCode||boardIndex!==origin))maybeRobotBid();
+            else if(done||paused)scheduleLocalSefPrecalc();
         }
-    },100);
+    },0);
 }
 
 function maybeRobotBid() {
@@ -12951,6 +12974,10 @@ function maybeRobotBid() {
     if (robotBoardsResolving.has(boardIndex)) return;
     if (!autoPassSeats || autoPassSeats.length === 0) return;
     if (!deals) return;
+    // During fast local launch, let start-game reach observers before the first
+    // 0-ms robot timer. Ordinary human/mixed tables keep their original cadence.
+    const fourRobotLive=isFourRobotSefLive();
+    if(fourRobotLive&&(localSefLaunchPending===deals||localSefPrecalcActive||localSefVisibleActive))return;
     if(isAuctionOver(auctionHistory)){scheduleLocalSefPrecalc();return;}
 
     const deal = currentDeal();
@@ -12977,6 +13004,9 @@ function maybeRobotBid() {
     const boardAtSchedule = boardIndex;
     const historyLengthAtSchedule = auctionHistory.length;
     if(creoleServerRoom)remoteRobotScheduled.set(boardAtSchedule,serverKey);
+    const visibleTask=fourRobotLive?{}:null;
+    if(visibleTask)localSefVisibleActive=visibleTask;
+    const delay=fourRobotLive&&localSefPrecalcReady()?0:300;
 
     setTimeout(async () => {
       try {
@@ -13018,8 +13048,14 @@ function maybeRobotBid() {
 
         applyCall(turnSeat, call, explanation);
         peerConn.send({ type: 'call', boardIndex, seat: turnSeat, call, explanation });
-      } finally { if(serverKey&&remoteRobotScheduled.get(boardAtSchedule)===serverKey)remoteRobotScheduled.delete(boardAtSchedule);renderRemoteCreoleStatus();if(deals&&isAuctionOver(auctionHistory))scheduleLocalSefPrecalc(); }
-    }, 300);
+      } finally {
+          if(serverKey&&remoteRobotScheduled.get(boardAtSchedule)===serverKey)remoteRobotScheduled.delete(boardAtSchedule);
+          if(visibleTask&&localSefVisibleActive===visibleTask)localSefVisibleActive=null;
+          renderRemoteCreoleStatus();
+          if(visibleTask&&deals&&isFourRobotSefLive())maybeRobotBid();
+          else if(deals&&isAuctionOver(auctionHistory))scheduleLocalSefPrecalc();
+      }
+    }, delay);
 }
 
 // ===== Écran de jeu =====
