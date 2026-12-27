@@ -17582,6 +17582,17 @@ function sameCloudData(a, b) {
     catch (e) { return false; }
 }
 
+// savedAt est l'heure de fabrication du snapshot, pas une mutation de la partie.
+// Ne l'ignorer que pour les comparaisons de snapshots cloud (pas les champs imbriqués).
+function sameCloudSnapshot(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object'
+        || Array.isArray(a) || Array.isArray(b)) return false;
+    const { savedAt: _leftSavedAt, ...left } = a;
+    const { savedAt: _rightSavedAt, ...right } = b;
+    return sameCloudData(left, right);
+}
+
 // R20 — empreinte de tout ce qui exige un rendu COMPLET du plateau, hors historique
 // d'enchères. Les confirmations cloud changent très souvent seulement `savedAt`, la
 // version ou des données d'une AUTRE donne : ces mutations ne doivent pas reconstruire
@@ -17828,14 +17839,14 @@ function reconcileSuccessfulCloudPush(sentState, localNow, serverState) {
     const sent = cloneCloudData(sentState || {});
     const local = cloneCloudData(localNow || sentState || {});
     const server = cloneCloudData(serverState || sentState || {});
-    if (sameCloudData(local, sent)) {
+    if (sameCloudSnapshot(local, sent)) {
         return { exactServerState: server, viewState: server, localAdvanced: false };
     }
     const merged = mergeCloudStatesThreeWay(sent, local, server);
     return {
         exactServerState: server,
         viewState: merged,
-        localAdvanced: !sameCloudData(merged, server)
+        localAdvanced: !sameCloudSnapshot(merged, server)
     };
 }
 
@@ -17888,7 +17899,7 @@ function prepareCloudResumeCandidate(result, roomCode) {
         return { ...validated, _serverState: cloneCloudData(validated.state) };
     }
     const merged = mergeCloudStatesThreeWay(pending.baseState, localValidated.state, validated.state);
-    if (sameCloudData(merged, validated.state)) {
+    if (sameCloudSnapshot(merged, validated.state)) {
         clearCloudExitRecovery(roomCode);
         return { ...validated, _serverState: cloneCloudData(validated.state) };
     }
@@ -17938,7 +17949,9 @@ function pushCloudGameState() {
         return;
     }
 
-    const payload = buildCloudStatePayload();
+    // Détacher également chat, sièges et participants : l'ACK doit acquitter
+    // exactement les données envoyées, même si les objets locaux mutent en vol.
+    const payload = cloneCloudData(buildCloudStatePayload());
     const expectedVersion = lastKnownCloudVersion;
     const baseStateAtStart = cloneCloudData(cloudLastSyncedState);
     const participantCredential = currentClientParticipantCredentialForCloudWrite();
@@ -17970,7 +17983,7 @@ function pushCloudGameState() {
             lastKnownCloudVersion = validatedCurrent.version;
             cloudLastSyncedState = cloneCloudData(validatedCurrent.state);
 
-            if (!sameCloudData(merged, validatedCurrent.state)) {
+            if (!sameCloudSnapshot(merged, validatedCurrent.state)) {
                 applyCloudUpdate(
                     { version: validatedCurrent.version, updatedAt: validatedCurrent.updatedAt, state: merged },
                     { serverState: validatedCurrent.state, expectedRoomCode: ctx.roomCode }
@@ -18026,7 +18039,9 @@ function pushCloudGameState() {
                 cloudLastSyncedState = cloneCloudData(payload);
                 // Sans état renvoyé, le payload est seulement acquitté ; s'il a été dépassé
                 // localement, la sauvegarde déjà mise en file doit partir ensuite.
-                if (!sameCloudData(buildCloudStatePayload(), payload)) cloudPushQueued = true;
+                // Un appel de sauvegarde pendant le PUT n'exige un nouveau PUT
+                // que si la partie a réellement changé (hors timestamp de transport).
+                cloudPushQueued = !sameCloudSnapshot(buildCloudStatePayload(), payload);
             }
             clearCloudExitRecovery(ctx.roomCode);
         } else {
