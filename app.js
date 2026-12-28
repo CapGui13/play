@@ -752,9 +752,13 @@ function readGuestRoomIdentityMap() {
     return map;
 }
 
+function isDirectPlayRoomCode(code) { return /^\d{8}$/.test(String(code || "").trim()); }
+function isPlayableRoomCode(code) { return /^(?:\d{4}|\d{8})$/.test(String(code || "").trim()); }
+function isDirectGuestDisconnected() { return isDirectPlayRoomCode(currentRoomCode) && myRole === "guest" && (!peerConn || !peerConn.isConnected()); }
+
 function rememberGuestRoomCredential(roomCode, credential, displayName = null) {
     const code = String(roomCode || '').trim();
-    if (!/^\d{4}$/.test(code) || !credential
+    if (!isPlayableRoomCode(code) || !credential
             || !isModernGuestParticipantId(credential.participantId)
             || !isValidReconnectSecret(credential.reconnectSecret)) return false;
     const map = readGuestRoomIdentityMap();
@@ -774,7 +778,7 @@ function rememberGuestRoomCredential(roomCode, credential, displayName = null) {
 
 function guestRoomDisplayName(roomCode, participantId) {
     const code = String(roomCode || '').trim();
-    if (!/^\d{4}$/.test(code) || !isModernGuestParticipantId(participantId)) return '';
+    if (!isPlayableRoomCode(code) || !isModernGuestParticipantId(participantId)) return '';
     const item = readGuestRoomIdentityMap()[code];
     if (!item || item.participantId !== participantId || typeof item.name !== 'string') return '';
     return item.name.trim().slice(0, 40);
@@ -783,7 +787,7 @@ function guestRoomDisplayName(roomCode, participantId) {
 function rememberGuestRoomDisplayName(roomCode, participantId, name) {
     const code = String(roomCode || '').trim();
     const cleanName = typeof name === 'string' ? name.trim().slice(0, 40) : '';
-    if (!/^\d{4}$/.test(code) || !isModernGuestParticipantId(participantId) || !cleanName) return false;
+    if (!isPlayableRoomCode(code) || !isModernGuestParticipantId(participantId) || !cleanName) return false;
     const credential = getGuestRoomCredential(code, false);
     if (!credential || credential.participantId !== participantId) return false;
     return rememberGuestRoomCredential(code, credential, cleanName);
@@ -791,7 +795,7 @@ function rememberGuestRoomDisplayName(roomCode, participantId, name) {
 
 function getGuestRoomCredential(roomCode, createIfMissing = true) {
     const code = String(roomCode || '').trim();
-    if (!/^\d{4}$/.test(code)) return null;
+    if (!isPlayableRoomCode(code)) return null;
     const map = readGuestRoomIdentityMap();
     const existing = map[code];
     if (existing && isModernGuestParticipantId(existing.participantId)
@@ -915,7 +919,7 @@ function readHostGuestReconnectSecrets(roomCode) {
 
 function persistHostGuestReconnectSecrets(roomCode = currentRoomCode) {
     const code = String(roomCode || '').trim();
-    if (!/^\d{4}$/.test(code)) return;
+    if (!isPlayableRoomCode(code)) return;
     let all = {};
     try { all = JSON.parse(localStorage.getItem(HOST_GUEST_RECONNECT_STORAGE_KEY) || '{}'); }
     catch (e) { all = {}; }
@@ -2438,6 +2442,7 @@ function normalizeRandomDealFromPool(raw, boardNumber, constraints) {
 }
 
 async function fetchRandomDealsFromPool(count, constraints) {
+    if (isDirectPlayRoomCode(currentRoomCode)) return null;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), RANDOM_DEAL_POOL_TIMEOUT_MS);
@@ -2467,6 +2472,7 @@ async function fetchRandomDealsFromPool(count, constraints) {
 }
 
 function triggerRandomDealPoolReplenish() {
+    if (isDirectPlayRoomCode(currentRoomCode)) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     // Fire-and-forget volontaire : le joueur ne doit jamais attendre que le stock FUTUR
     // soit reconstruit. Le verrou côté API empêche plusieurs salons de lancer le même
@@ -2511,6 +2517,7 @@ function randomDealRuntimeBaselineReady(deal) {
 }
 
 function startRandomDealPriorityPrecompute(list, requestGeneration) {
+    if (isDirectPlayRoomCode(currentRoomCode)) return;
     if (!Array.isArray(list) || !list.length) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     const candidates = list.filter(deal => deal && deal.hands && deal.statisticalSeedId && !deal.dealPoolVersion);
@@ -2538,6 +2545,7 @@ function startRandomDealPriorityPrecompute(list, requestGeneration) {
 }
 
 function pollRandomDealPriorityPrecompute(candidates, requestGeneration) {
+    if (isDirectPlayRoomCode(currentRoomCode)) return;
     const byId = new Map(candidates.map(deal => [String(deal.statisticalSeedId || ''), deal]));
     const known = new Map();
     const terminal = new Set();
@@ -6620,7 +6628,7 @@ function setConnectionStatus(connected) {
     const bar = document.getElementById('connectionBar');
     const status = document.getElementById('connectionStatus');
     bar.style.display = 'flex';
-    status.textContent = connected ? '🟢 Connecté' : '🔴 Déconnecté';
+    status.textContent = connected ? (isDirectPlayRoomCode(currentRoomCode) ? '🟢 Direct · hôte nécessaire' : '🟢 Connecté') : '🔴 Déconnecté';
     status.className = 'connection-status ' + (connected ? 'connected' : 'disconnected');
 }
 
@@ -6784,6 +6792,13 @@ function renderPlaySaveIndicator() {
     const el = document.getElementById('playSaveIndicator');
     if (!el || !deals || !currentRoomCode) return;
     const signature = playAuctionSaveSignature(deals);
+    if (isDirectPlayRoomCode(currentRoomCode)) {
+        const local = myRole === 'host' && playLocalSaveProof?.room === String(currentRoomCode) && playLocalSaveProof.signature === signature;
+        el.textContent = local ? '✓ Sauvegarde sur cet appareil · pas de cloud' : myRole === 'host' ? 'Sauvegarde locale non confirmée · Réessayer' : 'Mode direct · pas de sauvegarde cloud';
+        el.dataset.saveState = local ? 'local' : 'unknown'; el.disabled = myRole !== 'host' || local;
+        el.title = 'Le serveur de sauvegarde est indisponible. L’hôte doit rester connecté.';
+        return;
+    }
     const proof = playSaveProof && isPlaySaveContextCurrent(playSaveProof.ctx) ? playSaveProof : null;
     const local = myRole === 'host' && playLocalSaveProof && playLocalSaveProof.room === String(currentRoomCode) ? playLocalSaveProof.signature : null;
     const pending = !!(cloudPushInFlight || cloudPushQueued || participantServerCallInFlight ||
@@ -6802,6 +6817,7 @@ function renderPlaySaveIndicator() {
         myRole === 'host' ? 'Relancer la sauvegarde normale (locale et cloud).' : 'Vérifier le snapshot cloud sans modifier ni rejouer les enchères.';
 }
 async function uiRetryPlaySave() {
+    if (isDirectPlayRoomCode(currentRoomCode)) { if (myRole === "host") saveHostGameStateToStorage(); return; }
     if (!currentRoomCode || !deals || cloudPushInFlight || cloudPushQueued || participantServerCallInFlight || playSaveVerification) return;
     if (myRole === 'host' && currentClientHasHostCloudWriteAuthority()) {
         saveHostGameStateToStorage();
@@ -6923,6 +6939,7 @@ function scheduleRemoteLogFlush() {
 }
 
 function flushRemoteLogQueue() {
+    if (isDirectPlayRoomCode(currentRoomCode)) return Promise.resolve();
     if (!currentRoomCode || typeof pushSessionLogEntries !== 'function' || pendingRemoteLogEntries.length === 0) return Promise.resolve();
     const batch = pendingRemoteLogEntries;
     pendingRemoteLogEntries = [];
@@ -6954,7 +6971,7 @@ function pushDebugLog(line) {
     debugLogLines.push(`[${timestamp}] ${text}`);
     if(debugLogLines.length>DEBUG_LOG_MAX_LINES)debugLogLines.splice(0,debugLogLines.length-DEBUG_LOG_MAX_LINES);
     renderPlayDebugLog();
-    if (currentRoomCode) {
+    if (currentRoomCode && !isDirectPlayRoomCode(currentRoomCode)) {
         pendingRemoteLogEntries.push({ from: debugLogFromLabel(), text, ts: Date.now() });
         if(pendingRemoteLogEntries.length>DEBUG_LOG_MAX_LINES)pendingRemoteLogEntries.splice(0,pendingRemoteLogEntries.length-DEBUG_LOG_MAX_LINES);
         scheduleRemoteLogFlush();
@@ -7391,7 +7408,7 @@ function uiCancelLoading() {
 // anciens liens différés contenant encore #access/#pid/#secret.
 function buildRoomShareUrl(roomCode) {
     const code = String(roomCode || '').trim();
-    if (!/^\d{4}$/.test(code)) throw new Error('Code de salle invalide : 4 chiffres requis.');
+    if (!isPlayableRoomCode(code)) throw new Error('Code de salle invalide : 4 ou 8 chiffres requis.');
     const url = new URL(window.location.href);
     url.searchParams.set('room', code);
     url.searchParams.delete('access');
@@ -7465,6 +7482,9 @@ function uiCreateRoom() {
     // version apprise dans la salle précédente pouvait être réutilisée comme
     // expectedVersion du premier PUT de la nouvelle salle et provoquer des 409 en boucle.
     resetCloudSyncContext(null);
+    currentRoomCode = null;
+    pendingRemoteLogEntries = [];
+    if (remoteLogFlushTimer) { clearTimeout(remoteLogFlushTimer); remoteLogFlushTimer = null; }
     // Voir échange avec Guillaume (session du 8 août — "multi room") : on ne touche plus
     // aux sauvegardes existantes ici — créer une nouvelle partie n'a plus de raison
     // d'effacer les AUTRES salles encore reprenables (ancien comportement mono-salle).
@@ -7548,7 +7568,7 @@ function buildHostHandlers(onOpenExtra) {
             // La réservation cloud courte est promue seulement APRÈS ouverture réelle de
             // PeerJS : une collision d'identifiant ne verrouille donc pas inutilement un
             // code, tandis qu'un salon qui reste ouvert longtemps garde sa capacité valide.
-            if (typeof activateRoomAccess === 'function') {
+            if (!isDirectPlayRoomCode(roomCode) && typeof activateRoomAccess === 'function') {
                 activateRoomAccess(roomCode).then(ok => {
                     if (!ok) pushDebugLog('Activation de la capacité cloud non confirmée (le premier snapshot réessaiera via la réservation si elle est encore valide).');
                 });
@@ -7556,7 +7576,7 @@ function buildHostHandlers(onOpenExtra) {
             const url = new URL(window.location.href);
             url.searchParams.set('room', roomCode);
             updateShareLinkForRoom(roomCode);
-            document.getElementById('lobbyRoomCodeInline').textContent = `(code ${roomCode})`;
+            document.getElementById('lobbyRoomCodeInline').textContent = isDirectPlayRoomCode(roomCode) ? `(code ${roomCode} · direct, sans cloud)` : `(code ${roomCode})`;
             // Voir échange avec Guillaume (session du 23 juillet) : reflète le code dans
             // la barre d'adresse elle-même, pas seulement dans le champ "lien de
             // connexion" caché — replaceState (pas pushState) pour ne pas empiler une
@@ -7913,7 +7933,7 @@ function buildGuestHandlers() {
                 cancelGuestAutoReconnectTimer();
                 guestAutoReconnectInFlight = true;
             }
-            document.getElementById('lobbyRoomCodeInline').textContent = `(code ${roomCode})`;
+            document.getElementById('lobbyRoomCodeInline').textContent = isDirectPlayRoomCode(roomCode) ? `(code ${roomCode} · direct, sans cloud)` : `(code ${roomCode})`;
             // Voir échange avec Guillaume (session du 23 juillet) : même correctif que
             // côté hôte — la barre d'adresse ne reflétait jusqu'ici jamais le code de
             // salle, y compris en rejoignant via un code tapé à la main (pas via un lien
@@ -8223,7 +8243,7 @@ function uiJoinCodeKeypadDigit(digit) {
     if (!/^\d$/.test(String(digit))) return;
     const input = document.getElementById('joinCodeInput');
     if (!input) return;
-    if (input.value.length >= 4) return;
+    if (input.value.length >= 8) return;
     input.value += String(digit);
     const error = document.getElementById('landingError');
     if (error) error.style.display = 'none';
@@ -8269,8 +8289,8 @@ function uiJoinRoom() {
     if (playEntryBusy() || navigator.onLine === false) return;
     document.getElementById('landingError').style.display = 'none';
     const code = document.getElementById('joinCodeInput').value.trim();
-    if (!/^\d{4}$/.test(code)) {
-        showLandingError('Entrez un code à 4 chiffres.');
+    if (!isPlayableRoomCode(code)) {
+        showLandingError('Entrez un code à 4 ou 8 chiffres.');
         return;
     }
     // Voir échange avec Guillaume (session asynchrone à deux — "il faudrait un truc qui lui
@@ -8375,6 +8395,7 @@ function connectAsGuest(code, token, nickname, credentialOverride = null) {
     roomCreatorName = null;
     participants = [];
     seatAssignment = { N: null, E: null, S: null, W: null };
+    if (currentRoomCode !== code) { pendingRemoteLogEntries = []; if (remoteLogFlushTimer) { clearTimeout(remoteLogFlushTimer); remoteLogFlushTimer = null; } }
     currentRoomCode = code;
     ensureCloudSyncContext(code);
     everConnectedAsGuest = false;
@@ -8998,7 +9019,7 @@ function buildSeatBoxesHtml(assignmentObj, onSelect, { enableDrag = false, withF
 
             const robotOptionClass = assignedId ? '' : ' is-current';
             const pendingOptionClass = isPending ? ' is-current' : '';
-            const canSelectPending = !deals || deferredRoomMode || isPending;
+            const canSelectPending = !isDirectPlayRoomCode(currentRoomCode) && (!deals || deferredRoomMode || isPending);
             const pendingOptionHtml = canSelectPending ? `
                 <div class="seat-dropdown-option${pendingOptionClass}" data-seat-select="1" data-ui-seat-handler="${onSelect === 'uiStageSeatAssignment' ? 'stage' : 'assign'}" data-seat="${seat}" data-participant-id="${SEAT_PENDING}">
                     <span class="mini-avatar mini-avatar-pending">⏳</span><span>En attente d'un partenaire</span>
@@ -9197,6 +9218,7 @@ function uiCloseSeatDropdownsOnOutsideClick(event) {
 document.addEventListener('click', uiCloseSeatDropdownsOnOutsideClick);
 
 async function uiAssignSeat(seat, participantId) {
+    if (isDirectPlayRoomCode(currentRoomCode) && participantId === SEAT_PENDING) return;
     if (myRole !== 'host') return;
     // R10 — convertir une salle live déjà lancée en différé est une transition de sécurité
     // complète (rotation d'accessKey + pré-autorisation + changement d'autorité). L'ancien
@@ -9904,7 +9926,7 @@ function renderHostTransferWidget() {
         ? participants.filter(p => p.id !== myParticipantId && !p.disconnected)
         : [];
 
-    if (!isHost || deals) {
+    if (!isHost || deals || isDirectPlayRoomCode(currentRoomCode)) {
         widget.style.display = 'none';
         widget.style.visibility = '';
         widget.style.pointerEvents = '';
@@ -9967,6 +9989,7 @@ function uiTransferMenuOutsideClick(event) {
 // tour (voir 'prepare-become-host' dans handlePeerData) ; la bascule effective de l'ancien
 // hôte se fait plus tard, à la réception de 'become-host-ready'.
 function uiTransferHost(targetId) {
+    if (isDirectPlayRoomCode(currentRoomCode)) return;
     uiCloseTransferMenu();
     if (myRole !== 'host' || deals) return; // uniquement possible dans le salon, avant le lancement
     if (hostTransferInProgress) return;
@@ -10429,6 +10452,7 @@ function uiOpenSeatReorgModal() {
 // aucune diffusion réseau, aucun rafraîchissement de l'écran de jeu tant que "Valider"
 // n'a pas été cliqué (voir uiValidateSeatReorg).
 function uiStageSeatAssignment(seat, participantId) {
+    if (isDirectPlayRoomCode(currentRoomCode) && participantId === SEAT_PENDING) return;
     if (!isTrueOriginalHost() || !seatReorgDraft) return;
     if (deals && !deferredRoomMode && participantId === SEAT_PENDING) {
         flashPresenceToast('⏳ Le mode différé se choisit avant de lancer la partie', false);
@@ -10569,6 +10593,7 @@ async function uiStartGameAsHost() {
     } finally { releaseAndRefreshPlayAction(token,350); }
 }
 async function startGameAsHostOnce(actionToken) {
+    if (isDirectPlayRoomCode(currentRoomCode) && SEATS.some(seat => seatAssignment[seat] === SEAT_PENDING)) { setHostSetupMessage('Le mode différé nécessite le serveur. Invitez le partenaire ou choisissez un robot.',false); return; }
     const fileInput = document.getElementById('dealFileInput');
     const librarySelect = document.getElementById('dealLibrarySelect');
     const file = (fileInput.files && fileInput.files[0]) || null;
@@ -12320,6 +12345,7 @@ function confirmPlayWakeResync() {
         setPlayWakeMessage(playWake, 'ready', 'Connexion rétablie · État de la table reçu');
 }
 async function checkPlayWakeCloud(wake) {
+    if (isDirectPlayRoomCode(currentRoomCode)) return;
     const deadline = Date.now() + 10000;
     while (isCloudSyncContextActive(wake.ctx) && playWake === wake &&
            (cloudPushInFlight || cloudPushQueued || participantServerCallInFlight) && Date.now() < deadline) {
@@ -12906,6 +12932,7 @@ function uiChatInputKeydown(event) {
 }
 
 function uiSendChatMessage() {
+    if (isDirectGuestDisconnected()) { renderPlayConnectionIndicator(); return; }
     const input = document.getElementById('chatInput');
     // En différé, le chat doit rester utilisable même pendant une reconnexion P2P : le
     // relais cloud ne dépend pas de peerConn. Le live conserve plus bas son chemin P2P.
@@ -12959,6 +12986,7 @@ function uiSendChatMessage() {
 // proposé reste complet pour le contrat d'API existant, mais le serveur reconstruit lui-même
 // l'état autorisé et n'accepte que la mutation du profil de cet acteur authentifié.
 async function pushAvatarColorViaServerFallback(avatarColor) {
+    if (isDirectPlayRoomCode(currentRoomCode)) return;
     const color = normalizeAvatarColor(avatarColor);
     if (!color || !currentRoomCode || typeof pullSessionState !== 'function' || typeof pushSessionState !== 'function') return;
     const cloudCtx = captureCloudSyncContext(currentRoomCode);
@@ -13036,6 +13064,7 @@ async function pushAvatarColorViaServerFallback(avatarColor) {
 // (contrairement à une annonce) : un message de chat n'a pas de tour, il s'ajoute
 // simplement à la suite.
 async function pushChatViaServerFallback(msg, options = {}) {
+    if (isDirectPlayRoomCode(currentRoomCode)) return;
     if (!currentRoomCode || typeof pullSessionState !== 'function' || typeof pushSessionState !== 'function') return;
     const cloudCtx = captureCloudSyncContext(currentRoomCode);
 
@@ -14312,7 +14341,7 @@ function renderBiddingBox() {
     const turnSeat = currentTurnSeat(deal.dealer, auctionHistory);
     // Voir ARCHITECTURE-P2P-SERVEUR.md (étape 3) : ne gèle plus la boîte d'enchères
     // pour un invité déconnecté de l'hôte — uiMakeCall peut utiliser le relais serveur.
-    const myTurn = mySeats && mySeats.includes(turnSeat) && !participantServerCallInFlight;
+    const myTurn = mySeats && mySeats.includes(turnSeat) && !participantServerCallInFlight && !isDirectGuestDisconnected();
 
     // Nouveau joueur à l'enchère = nouvelle sélection. C'est important même si le même
     // utilisateur contrôle deux sièges consécutifs : `myTurn` resterait vrai, mais le palier
@@ -14413,6 +14442,7 @@ function renderBiddingBox() {
 }
 
 function uiMakeCall(call) {
+    if (isDirectGuestDisconnected()) { renderBiddingBox(); return; }
     const deal = currentDeal();
     const turnSeat = currentTurnSeat(deal.dealer, auctionHistory);
     if (!mySeats || !mySeats.includes(turnSeat)) return;
@@ -14996,6 +15026,8 @@ function openPbnExportChoice(kind) {
     const modal = document.getElementById('exportChoiceModal');
     const title = document.getElementById('exportChoiceTitle');
     if (!modal || !title) return;
+    const remoteButton = modal.querySelector('[data-ui-click="export-choice-github"]');
+    if (remoteButton) { const direct = isDirectPlayRoomCode(currentRoomCode); remoteButton.hidden = direct; remoteButton.disabled = direct; }
     pendingPbnExportKind = kind;
     title.textContent = kind === 'session' ? 'Exporter la session' : 'Exporter le PBN';
     modal.style.display = 'flex';
@@ -15017,6 +15049,7 @@ function uiCloseExportChoiceOnBackdrop(evt) {
 function uiChooseExportLocal() { return runPlayPbnExport(false); }
 function uiChooseExportGitHub() { return runPlayPbnExport(true); }
 async function runPlayPbnExport(remote) {
+    if (remote && isDirectPlayRoomCode(currentRoomCode)) return;
     const kind=pendingPbnExportKind;
     if (!kind) return;
     const token=acquirePlayAction('export');
@@ -15799,6 +15832,7 @@ function deliverToParticipant(pid, msg) {
 }
 
 function uiRequestUndo() {
+    if (isDirectGuestDisconnected()) { setUndoStatus("Reconnectez-vous à l’hôte pour demander une annulation."); return; }
     if (!canControlBoard() || !deals || auctionHistory.length === 0) return;
     if (undoRequestPending || pendingUndoAsk) return;
 
@@ -15881,6 +15915,7 @@ async function dispatchGuestUndoRequest(msg, requestedUndoTarget = null) {
 // soit localement — une annulation est plus délicate à défaire proprement qu'une simple
 // enchère de trop si jamais elle s'avérait invalide entre-temps.
 async function pushUndoViaServerFallback(targetBoardIndex = boardIndex, requestedUndoTarget = null) {
+    if (isDirectPlayRoomCode(currentRoomCode)) { undoRequestPending=false; renderUndoControls(); setUndoStatus("Reconnectez-vous à l’hôte."); return; }
     const done = () => { undoRequestPending = false; renderUndoControls(); };
 
     if (!currentRoomCode || typeof pullSessionState !== 'function' || typeof pushSessionState !== 'function') {
@@ -17144,7 +17179,7 @@ let playRecentLastWrite = null;
 let playRecentResumeInFlight = false;
 
 function cleanPlayRecentEntry(entry) {
-    if (!entry || !/^\d{4}$/.test(String(entry.code)) || !Number.isFinite(entry.at) || entry.at <= 0 ||
+    if (!entry || !isPlayableRoomCode(entry.code) || !Number.isFinite(entry.at) || entry.at <= 0 ||
         !['host','guest'].includes(entry.role)) return null;
     const total = Number.isInteger(entry.total) && entry.total > 0 ? entry.total : null;
     const board = total && Number.isInteger(entry.board) && entry.board > 0 && entry.board <= total ? entry.board : null;
@@ -17158,7 +17193,7 @@ function normalizePlayRecentData(raw) {
         const e = cleanPlayRecentEntry(item);
         if (e && (!byCode.has(e.code) || byCode.get(e.code).at < e.at)) byCode.set(e.code, e);
     }
-    const dismissed = Object.fromEntries(Object.entries(raw && raw.dismissed || {}).filter(([code,at]) => /^\d{4}$/.test(code) && Number.isFinite(at))
+    const dismissed = Object.fromEntries(Object.entries(raw && raw.dismissed || {}).filter(([code,at]) => isPlayableRoomCode(code) && Number.isFinite(at))
         .sort((a,b) => b[1]-a[1]).slice(0,PLAY_RECENT_DISMISS_LIMIT));
     return { entries: Array.from(byCode.values()).filter(e => !(dismissed[e.code] >= e.at)).sort((a,b) => b.at-a.at).slice(0,PLAY_RECENT_LIMIT), dismissed };
 }
@@ -17190,7 +17225,7 @@ function mergePlayRecentEntry(data, entry, actualVisit = false) {
     data.entries.push(e);
 }
 function rememberPlayRecentRoom(force = false) {
-    if (!/^\d{4}$/.test(String(currentRoomCode || '')) || !['host','guest'].includes(myRole)) return;
+    if (!isPlayableRoomCode(currentRoomCode) || !['host','guest'].includes(myRole)) return;
     // Appelé seulement depuis un salon/plateau effectivement reçu, pas depuis une tentative de join.
     const total = Array.isArray(deals) && deals.length ? deals.length : null;
     const entry = {
@@ -17271,7 +17306,7 @@ function checkForResumableHostSession() {
     return sessions;
 }
 function uiRemoveRecentRoom(code) {
-    if (!/^\d{4}$/.test(code)) return;
+    if (!isPlayableRoomCode(code)) return;
     const data = readPlayRecentData();
     data.entries = data.entries.filter(e => e.code !== code);
     data.dismissed[code] = Date.now();
@@ -17282,7 +17317,7 @@ function uiRemoveRecentRoom(code) {
     checkForResumableHostSession();
 }
 async function uiOpenRecentRoom(code) {
-    if (!/^\d{4}$/.test(code) || playEntryBusy()) return;
+    if (!isPlayableRoomCode(code) || playEntryBusy()) return;
     const overlay = document.getElementById('connectingOverlay');
     if (overlay && overlay.style.display !== 'none' && overlay.style.display !== '') return;
     // Reprendre uniquement via le chemin hôte existant, avec son vrai snapshot.
@@ -17357,12 +17392,12 @@ async function uiResumeHostSession(roomCode) {
     // journalise pendant cette reprise (y compris la ligne de diagnostic juste en
     // dessous) restait local uniquement, invisible pour quiconque irait relire le
     // journal combiné depuis un autre appareil.
-    showConnectingOverlay('Reprise de la partie…', { kind: 'resume', stage: 'Recherche de la dernière sauvegarde cloud' });
+    showConnectingOverlay('Reprise de la partie…', { kind: 'resume', stage: isDirectPlayRoomCode(saved.roomCode) ? 'Restauration de la sauvegarde locale' : 'Recherche de la dernière sauvegarde cloud' });
     currentRoomCode = saved.roomCode;
     ensureCloudSyncContext(saved.roomCode);
     loadHostGuestReconnectSecrets(saved.roomCode);
 
-    if (typeof pullSessionState === 'function') {
+    if (!isDirectPlayRoomCode(saved.roomCode) && typeof pullSessionState === 'function') {
         try {
             let cloudResult = await pullSessionState(saved.roomCode);
             if (cloudResult) {
@@ -17940,6 +17975,7 @@ function buildCloudStatePayload() {
 // sa propre annonce (voir uiMakeCall) — même filet de sécurité par verrou optimiste
 // (expectedVersion/409) que pour tout le monde, aucun traitement de faveur ici.
 function pushCloudGameState() {
+    if (isDirectPlayRoomCode(currentRoomCode)) return;
     if (!deals || !currentRoomCode) return;
     if (typeof pushSessionState !== 'function') return;
 
@@ -18129,6 +18165,7 @@ async function nudgeDeferredRobotContinuationViaServer(authoritative, targetBoar
 }
 
 async function pushCallViaServerFallback(targetBoardIndex, seat, call, explanation) {
+    if (isDirectPlayRoomCode(currentRoomCode)) return;
     if (!currentRoomCode || typeof pullSessionState !== 'function' || typeof pushSessionState !== 'function') {
         pushDebugLog(`Annonce ${call} (${seat}) : impossible de tenter le relais serveur (currentRoomCode ou fonctions cloud manquantes).`);
         return;
@@ -18354,6 +18391,7 @@ let deferredPollIntervalId = null;
 // si appelé plusieurs fois, ex. depuis uiStartGameAsHost ET uiResumeFromCloud dans la
 // même session). Voir stopDeferredPolling pour l'arrêt (mode live, ou changement de rôle).
 function startDeferredPolling() {
+    if (isDirectPlayRoomCode(currentRoomCode)) return;
     if (typeof subscribeToSessionUpdates === 'function' && currentRoomCode) {
         subscribeToSessionUpdates(currentRoomCode, onCloudPusherEvent);
     }
@@ -18377,6 +18415,7 @@ function startDeferredPolling() {
 //   - {version, updatedAt} seul : repli, on relit via GET comme avant (pollCloudForUpdates).
 // Même garde-fou que pollCloudForUpdates : ne fait rien tant qu'on est pleinement en P2P.
 function shouldConsumeCloudUpdates() {
+    if (isDirectPlayRoomCode(currentRoomCode)) return false;
     if (!currentRoomCode || !deals) return false;
     if (myRole === 'host') {
         return deferredRoomMode || (peerConn instanceof NullPeerConnection) || hasDisconnectedOccupiedSeat();
@@ -18434,6 +18473,7 @@ function stopDeferredPolling() {
 let cloudPollActiveContext = null;
 let cloudPollPromise = null;
 async function pollCloudForUpdates({ verify = false } = {}) {
+    if (isDirectPlayRoomCode(currentRoomCode)) return null;
     if (!currentRoomCode || !deals || (!verify && !shouldConsumeCloudUpdates())) return null;
     if (cloudPushInFlight || cloudPushQueued || participantServerCallInFlight) return null;
     if (typeof pullSessionState !== 'function') return null;
@@ -18671,6 +18711,7 @@ function applyCloudUpdate(result, options = {}) {
 // (voir 'pagehide' plus bas), il relit l'état à cet instant précis et l'envoie une
 // dernière fois, sans jamais attendre son tour derrière un envoi en cours.
 function preserveLatestCloudStateBeforeSuspend(allowDirectKeepalive = true) {
+    if (isDirectPlayRoomCode(currentRoomCode)) { saveHostGameStateToStorage(); return; }
     if (myRole !== 'host' || !deals || !currentRoomCode) return;
     const ctx = captureCloudSyncContext(currentRoomCode);
     const payload = buildCloudStatePayload();
@@ -18744,6 +18785,7 @@ window.addEventListener('pagehide', (event) => {
 // invalide les callbacks PeerJS mais peut reprendre sa propre recherche déjà en vol.
 let guestCloudResumeProbe = null;
 async function offerCloudResume(code, { previousAttemptToken = null } = {}) {
+    if (isDirectPlayRoomCode(code)) return false;
     if (typeof pullSessionState !== 'function' || !code || myRole !== 'guest' ||
         currentRoomCode !== code || everConnectedAsGuest || deals) return false;
     const attemptToken = guestJoinAttemptToken;

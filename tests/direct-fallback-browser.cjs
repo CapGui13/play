@@ -1,0 +1,145 @@
+'use strict';
+// Browser regression with two tabs of the real app. A local broadcast bus
+// emulates PeerJS transport only; no external service or Redis is called.
+const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),assert=require('node:assert/strict');
+const root=process.env.PLAY_TEST_ROOT||path.resolve(__dirname,'..');
+const edition=process.env.PLAY_TEST_EDITION||'normal',mount=edition==='beta'?'/PLAY-beta/':'/play/';
+const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.svg':'image/svg+xml','.wasm':'application/wasm','.pbn':'text/plain'};
+async function run(){
+ const browser=await chromium.launch({executablePath:process.env.PW_EXECUTABLE||'/tmp/chromium',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+ let external=[],api=[],errors=[],logs=[];
+ try{
+ const sockets=new Set();
+ async function context(mobile=false){const c=await browser.newContext({serviceWorkers:'block',viewport:mobile?{width:Number(process.env.PLAY_TEST_WIDTH||390),height:844}:{width:1280,height:800},...(mobile?{hasTouch:true,isMobile:true}:{} )});
+ await c.routeWebSocket('wss://0.peerjs.com/direct-fixture',ws=>{sockets.add(ws);ws.onMessage(m=>{for(const t of sockets)if(t!==ws)try{t.send(m)}catch{}});ws.onClose(()=>sockets.delete(ws))});
+ await c.addInitScript(()=>{
+  const channel=new WebSocket('wss://0.peerjs.com/direct-fixture');
+  const queued=[];channel.onopen=()=>{for(const m of queued)channel.send(JSON.stringify(m));queued.length=0;};
+  const peers=new Map(),conns=new Map();
+  class Emitter {constructor(){this.handlers={}} on(type,fn){(this.handlers[type]||=[]).push(fn);return this} emit(type,v){for(const f of this.handlers[type]||[])f(v)}}
+  const msg=value=>{if(channel.readyState===1)channel.send(JSON.stringify(value));else queued.push(value)};
+  let count=0;
+  class LocalConn extends Emitter{
+   constructor(owner,peer,connectionId,metadata){super();this.owner=owner;this.peer=peer;this.connectionId=connectionId;this.metadata=metadata;this.open=false;this.peerConnection=null;conns.set(connectionId,this);}
+   start(){this.open=true;this.emit('open')}
+   send(data){if(this.open)msg({type:'data',id:this.connectionId,to:this.peer,from:this.owner.id,data});}
+   close(){if(this.open){this.open=false;msg({type:'close',id:this.connectionId,to:this.peer});this.emit('close')}}
+  }
+  window.Peer=class Peer extends Emitter{
+   constructor(id,options){super();if(typeof id!=='string'){options=id||{};id='fixture-'+crypto.randomUUID()}this.id=id;this.options=options||{};this.destroyed=false;this.disconnected=false;this.open=false;peers.set(id,this);setTimeout(()=>{if(!this.destroyed){this.open=true;this.emit('open',id)}},20)}
+   connect(to,opt){const id=this.id+'-'+(++count)+'-'+crypto.randomUUID(),c=new LocalConn(this,to,id,opt.metadata);msg({type:'connect',id,to,from:this.id,metadata:opt.metadata});return c}
+   reconnect(){if(!this.destroyed){this.disconnected=false;this.open=true;this.emit('open',this.id)}}
+   destroy(){this.destroyed=true;this.open=false;peers.delete(this.id);for(const cc of conns.values())if(cc.owner===this)cc.close();}
+  };
+  channel.onmessage=({data})=>{const m=JSON.parse(data);
+   const peer=peers.get(m.to);if(!peer||peer.destroyed)return;
+   if(m.type==='connect'){
+    const cc=new LocalConn(peer,m.from,m.id,m.metadata);peer.emit('connection',cc);
+    setTimeout(()=>{cc.start();msg({type:'ack',id:m.id,to:m.from})},10);
+   }else if(m.type==='ack')conns.get(m.id)?.start();
+   else if(m.type==='data')conns.get(m.id)?.emit('data',m.data);
+   else if(m.type==='close'){let cc=conns.get(m.id);if(cc){cc.open=false;cc.emit('close')}}
+  };
+ });
+ await c.route('**/*',async r=>{
+  const u=new URL(r.request().url());
+  if(u.origin==='https://play.fixture'){
+    let f=path.join(root,decodeURIComponent(u.pathname).slice(mount.length));if(f===root||f===root+'/')f=path.join(root,'index.html');
+    if(!f.startsWith(root+'/')||!fs.existsSync(f)||!fs.statSync(f).isFile())return r.fulfill({status:404,body:''});
+    return r.fulfill({status:200,contentType:mime[path.extname(f)]||'application/octet-stream',body:fs.readFileSync(f)});
+  }
+  if(u.hostname.includes('api-gen-beta.vercel.app')){
+    api.push({path:u.pathname,method:r.request().method()});
+    const reserve=u.pathname.includes('reserve-code');
+    if(reserve&&process.env.PLAY_TEST_TIMEOUT==='1')return r.abort('failed');
+    return r.fulfill({status:503,headers:{'access-control-allow-origin':'*','content-type':'application/json'},body:JSON.stringify({error:reserve?'Stockage temporairement indisponible':'unexpected API call'})});
+  }
+  external.push(u.origin);return r.abort();
+ });
+ return c;}
+ const hc=await context(),gc=await context(process.env.PLAY_TEST_MOBILE==='1');
+ async function tab(c,url){const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));p.on('console',m=>{if(process.env.TRACE)console.log('[browser]',m.text());if(m.type()==='error')logs.push(m.text())});await p.goto(url);return p}
+ const h=await tab(hc,'https://play.fixture'+mount);
+ await h.locator('#createRoomBtn').click();
+ await h.waitForFunction(()=>typeof currentRoomCode!=='undefined'&&/^\d{8}$/.test(currentRoomCode)&&document.querySelector('#screen-lobby').style.display!=='none',null,{timeout:15000}).catch(async e=>{console.log('host debug',errors,logs,external,api,await h.evaluate(()=>({code:typeof currentRoomCode==='undefined'?null:currentRoomCode,peer:typeof peerConn==='undefined'?null:peerConn?.peer?.id,screen:[...document.querySelectorAll('.screen')].map(e=>[e.id,e.className,e.style.display]),err:document.querySelector('#landingError')?.textContent})));throw e});
+ const room=await h.evaluate(()=>currentRoomCode);
+ assert.match(room,/^\d{8}$/);
+ const link=await h.locator('#shareLinkInput').inputValue();assert(link.includes('room='+room));
+ assert.equal(await h.evaluate(()=>peerConn.peer.id),'bridge-bid-direct-v1-'+edition+'-'+room);
+ assert.equal(await h.evaluate(()=>getSessionAccessKey(currentRoomCode)),null);
+ const g=await tab(gc,'https://play.fixture'+mount);
+ if(process.env.PLAY_TEST_MOBILE==='1'){for(const digit of room)await g.locator('[data-ui-click="join-code-digit"][data-digit="'+digit+'"]').click();assert.equal(await g.locator('#joinCodeInput').inputValue(),room);assert(await g.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));}else await g.locator('#joinCodeInput').fill(room);await g.locator('#joinRoomBtn').click();
+ const name=g.locator('#nicknamePromptInput');if(await name.isVisible()){await name.fill('Joueur test');await g.evaluate(()=>uiConfirmNicknamePrompt());}
+ await h.waitForFunction(()=>participants.length===2,null,{timeout:15000});
+ await g.waitForFunction(()=>myRole==='guest'&&myParticipantId&&participants.length===2,null,{timeout:15000});
+ assert.equal(await g.evaluate(()=>currentRoomCode),room);assert.equal(await g.evaluate(()=>peerConn.isConnected()),true);
+ // assign two human hands, two robots (seat values from actual menu)
+ const seats=await h.evaluate(()=>[...document.querySelectorAll('#seatAssignmentGrid select')].map(el=>[el.outerHTML.slice(0,200),Array.from(el.options).map(o=>[o.value,o.textContent])]));
+ console.log('seats',JSON.stringify(seats));
+ await h.evaluate(async robots=>{const guest=participants.find(p=>p.id!=='host').id;await uiAssignSeat('N','host');await uiAssignSeat('S',guest);await uiAssignSeat('E',robots?null:'host');await uiAssignSeat('W',robots?null:guest);if(robots)uiSetRobotBiddingMode(true)},process.env.PLAY_TEST_ROBOTS==='1');
+ console.log('after assignment',await h.evaluate(()=>({seatAssignment,participants:participants.map(p=>({id:p.id,name:p.name}))})));
+ // Generate through the production app with local generator, then start.
+ await h.locator('#randomDealCount').fill('1');await h.locator('#generateRandomDealsBtn').click();
+ await h.waitForFunction(()=>!!pendingParsedDeals?.length||!!pendingOrderedDeals?.length,null,{timeout:20000}).catch(async e=>{console.log('dealsdebug',await h.evaluate(()=>({pendingParsedDeals:pendingParsedDeals?.length,pendingOrderedDeals:pendingOrderedDeals?.length,err:document.querySelector('#dealStatus')?.textContent})));throw e});
+ console.log('start disabled',await h.locator('#startGameBtn').isDisabled());
+ await h.locator('#startGameBtn').click();await h.waitForFunction(()=>deals?.length===1,null,{timeout:20000});await g.waitForFunction(()=>deals?.length===1,null,{timeout:20000});
+ console.log('game host',await h.evaluate(()=>({ro:myRole,board:boardIndex,seatAssignment,auctionHistory,robotEngine,save:document.querySelector('#playSaveIndicator')?.textContent})));
+ // Both client views share the same history; send guest/host bid if their turn.
+ if(process.env.PLAY_TEST_ROBOTS==='1'){
+   assert.equal(await h.evaluate(()=>robotEngine),edition==='beta'?'brl-rl':'pons');
+   // Robot may have bid before either human. Continue until completed, never
+   // force robot decisions; this exercises the actual selected local engine.
+   for(let i=0;i<30;i++){
+     if(await h.evaluate(()=>isAuctionOver(auctionHistory)))break;
+     const st=await h.evaluate(()=>({seat:currentTurnSeat(currentDeal().dealer,auctionHistory),hist:auctionHistory.length,seatAssignment}));
+     const owner=st.seatAssignment[st.seat];
+     if(owner){
+       const target=owner==='host'?h:g;
+       await target.waitForFunction(n=>auctionHistory.length===n,st.hist,{timeout:10000});
+       await target.evaluate(()=>uiMakeCall('PASS'));
+     }
+     await h.waitForFunction(n=>auctionHistory.length>n,st.hist,{timeout:40000});
+   }
+   assert(await h.evaluate(()=>isAuctionOver(auctionHistory)));
+   await g.waitForFunction(n=>auctionHistory.length===n,await h.evaluate(()=>auctionHistory.length));
+   assert.deepEqual(await h.evaluate(()=>auctionHistory),await g.evaluate(()=>auctionHistory));
+   assert(await h.evaluate(()=>auctionHistory.some(x=>x.seat==='E'||x.seat==='W')));
+ }else {
+ let disconnectedChecked=false;
+ for(let i=0;i<4;i++){
+  const who=await h.evaluate(()=>({next:currentTurnSeat(currentDeal().dealer,auctionHistory),hist:auctionHistory.length,seatAssignment}));
+  assert.equal(who.hist,i);
+  const target=who.seatAssignment[who.next]==='host'?h:g;
+  assert(await target.evaluate(()=>mySeats.includes(currentTurnSeat(currentDeal().dealer,auctionHistory))));
+  if(target===g&&!disconnectedChecked){
+    disconnectedChecked=true; const id=await g.evaluate(()=>myParticipantId);
+    await g.evaluate(()=>peerConn.destroy());
+    await g.evaluate(()=>uiMakeCall('PASS'));
+    assert.equal(await g.evaluate(()=>auctionHistory.length),i);
+    await g.reload();
+    await g.waitForFunction(({id,i})=>myParticipantId===id&&deals?.length===1&&auctionHistory.length===i,{id,i},{timeout:20000});
+    assert(await g.evaluate(()=>peerConn.isConnected()));
+  }
+  await target.evaluate(call=>uiMakeCall(call),i===0?'1C':'PASS');
+  await Promise.all([h,g].map(p=>p.waitForFunction(n=>auctionHistory.length===n,i+1,{timeout:5000})));
+  assert.deepEqual(await h.evaluate(()=>auctionHistory),await g.evaluate(()=>auctionHistory));
+ }
+ assert(await h.evaluate(()=>isAuctionOver(auctionHistory)));
+ assert(await g.evaluate(()=>isAuctionOver(auctionHistory)));
+ assert(disconnectedChecked);
+ }
+ // A reload of the host uses its own device's isolated local snapshot.
+ const history=await h.evaluate(()=>auctionHistory);
+ await h.evaluate(()=>peerConn.destroy());
+ await h.reload();
+ await h.waitForFunction(()=>myRole==='host'&&deals?.length===1&&peerConn?.signalingOpen,null,{timeout:20000});
+ assert.deepEqual(await h.evaluate(()=>auctionHistory),history);
+ assert.equal(await h.evaluate(()=>currentRoomCode),room);
+ assert.equal(await h.evaluate(()=>deals.length),await g.evaluate(()=>deals.length));
+ assert.equal(api.filter(x=>x.path.includes('reserve-code')).length,edition==='beta'?1:2);
+ assert.deepEqual(api.filter(x=>!x.path.includes('reserve-code')),[]);
+ assert.deepEqual(errors,[]);
+ console.log('PASS DIRECT browser host/guest/generation/game',room,JSON.stringify(api),JSON.stringify(logs.slice(0,5)));
+ }finally{await browser.close()}
+}
+run().catch(e=>{console.error(e);process.exitCode=1});

@@ -4,7 +4,7 @@ const app=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8');
 const start=app.indexOf("const PLAY_RECENT_ROOMS_KEY =");
 const end=app.indexOf("function rememberPlayRecentRoom(",start);
 assert(start>=0&&end>start);
-const s={};vm.createContext(s);vm.runInContext(app.slice(start,end),s);
+const s={};vm.createContext(s);vm.runInContext(app.slice(app.indexOf('function isPlayableRoomCode('),app.indexOf('\nfunction isDirectGuestDisconnected('))+'\n'+app.slice(start,end),s);
 const entry=(n,at,role='guest')=>({code:String(n).padStart(4,'0'),at,role});
 const norm=s.normalizePlayRecentData;
 const data=norm({entries:Array.from({length:15},(_,i)=>entry(i,i+1))});

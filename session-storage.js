@@ -58,6 +58,8 @@ function isLocalFileSessionMode() {
     catch (e) { return false; }
 }
 
+function isDirectSessionRoomCode(code) { return /^\d{8}$/.test(String(code || "").trim()); }
+
 function makeLocalSessionRoomCode() {
     let code = '';
     for (let i = 0; i < 4; i++) code += Math.floor(Math.random() * 10);
@@ -93,6 +95,7 @@ let deferredCodeOnlyEnablePromise = null;
 let deferredCodeOnlyEnableRoom = null;
 
 async function enableDeferredCodeOnlyRoomAccess(roomCode) {
+    if (isDirectSessionRoomCode(roomCode)) return false;
     if (isLocalFileSessionMode()) return true;
     sessionTrace('deferred.enable.begin', { roomCode: normalizeSessionRoomCode(roomCode) });
     const code = normalizeSessionRoomCode(roomCode);
@@ -181,7 +184,7 @@ function sessionSaveFailed(ctx) {
 }
 
 async function pullDeferredSessionStateByCode(roomCode, isCurrent = () => true) {
-    if (isLocalFileSessionMode()) return null;
+    if (isLocalFileSessionMode() || isDirectSessionRoomCode(roomCode)) return null;
     const code = normalizeSessionRoomCode(roomCode);
     const accessKey = deferredCodeOnlyAccessKey(code);
     if (!code || !accessKey || !isCurrent()) return null;
@@ -231,6 +234,7 @@ function readSessionAccessKeyMap() {
 }
 
 function rememberSessionAccessKey(roomCode, accessKey) {
+    if (isDirectSessionRoomCode(roomCode)) return false;
     const code = normalizeSessionRoomCode(roomCode);
     const key = typeof accessKey === 'string' ? accessKey.trim() : '';
     if (!code || !key || key.length < 24 || key.length > 256) return false;
@@ -242,6 +246,7 @@ function rememberSessionAccessKey(roomCode, accessKey) {
 }
 
 function getSessionAccessKey(roomCode) {
+    if (isDirectSessionRoomCode(roomCode)) return null;
     const code = normalizeSessionRoomCode(roomCode);
     const item = readSessionAccessKeyMap()[code];
     return item && typeof item.key === 'string' ? item.key : null;
@@ -277,6 +282,7 @@ function readSessionHostWriteKeyMap() {
 }
 
 function rememberSessionHostWriteKey(roomCode, writeKey) {
+    if (isDirectSessionRoomCode(roomCode)) return false;
     const code = normalizeSessionRoomCode(roomCode);
     const key = typeof writeKey === 'string' ? writeKey.trim() : '';
     if (!code || !key || key.length < 24 || key.length > 256) return false;
@@ -288,6 +294,7 @@ function rememberSessionHostWriteKey(roomCode, writeKey) {
 }
 
 function getSessionHostWriteKey(roomCode) {
+    if (isDirectSessionRoomCode(roomCode)) return null;
     const code = normalizeSessionRoomCode(roomCode);
     const item = readSessionHostWriteKeyMap()[code];
     return item && typeof item.key === 'string' ? item.key : null;
@@ -323,6 +330,7 @@ async function claimLegacySessionAccess() {
 }
 
 async function fetchWithSessionCapability(roomCode, url, options = {}) {
+    if (isDirectSessionRoomCode(roomCode)) throw new Error('Salle directe sans cloud.');
     const code = normalizeSessionRoomCode(roomCode);
     const opts = { ...options, headers: { ...(options.headers || {}), ...sessionAuthHeaders(code, false) } };
     const logRequest = url.includes('/api/session-log?');
@@ -364,8 +372,20 @@ async function reserveFreshRoomCode(shouldRetry = () => true) {
     // IMPORTANT PERF : le nouvel endpoint n'a besoin d'aucun body. Un POST sans header
     // Content-Type non-safelisted est une requête CORS "simple" : pas d'OPTIONS préalable.
     // L'ancien JSON déclenchait un aller-retour preflight avant chaque création de salle.
-    const requestLight = (url) => sessionNetworkFetch('room.reserve', url, { method: 'POST', cache: 'no-store' });
-    const requestLegacy = (url, body) => sessionNetworkFetch('room.reserve-legacy', url, {
+    const reservationNetworkCall = async (label, url, options) => {
+        try { return await sessionNetworkFetch(label, url, options); }
+        catch (cause) {
+            // Failed transport after the existing bounded retry is distinct
+            // from a deliberate 429/403 or user cancellation. A direct code
+            // cannot conflict with a reservation whose response was lost.
+            if (!['TimeoutError','TypeError','NetworkError'].includes(cause?.name)) throw cause;
+            const error = new Error('Serveur de réservation injoignable.');
+            error.name = cause.name; error.directFallbackEligible = true;
+            throw error;
+        }
+    };
+    const requestLight = (url) => reservationNetworkCall('room.reserve', url, { method: 'POST', cache: 'no-store' });
+    const requestLegacy = (url, body) => reservationNetworkCall('room.reserve-legacy', url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -416,7 +436,18 @@ async function reserveFreshRoomCode(shouldRetry = () => true) {
 
     perf('reserve-response', { status: resp.status });
     sessionTrace('room.reserve.response', { status: resp.status });
-    if (!resp.ok) throw new Error(`reserveFreshRoomCode: HTTP ${resp.status}`);
+    if (!resp.ok) {
+        const error = new Error(`reserveFreshRoomCode: HTTP ${resp.status}`);
+        error.status = resp.status;
+        let capacityOrRateLimit = false;
+        try {
+            const body = await resp.clone().json();
+            const reason = String(body?.error || body?.code || body?.message || '');
+            capacityOrRateLimit = /réserver un code de salle libre après plusieurs tentatives|rate.limit|too many requests/i.test(reason);
+        } catch (_) {}
+        error.directFallbackEligible = [502,503,504].includes(resp.status) && !capacityOrRateLimit;
+        throw error;
+    }
     const body = await resp.json();
     const code = String(body?.code || '').trim();
     if (!/^\d{4}$/.test(code)) {
@@ -434,6 +465,7 @@ async function reserveFreshRoomCode(shouldRetry = () => true) {
 // avant le premier snapshot. Un ancien backend peut répondre 400 : c'est volontairement
 // non bloquant pendant un déploiement client-first.
 async function activateRoomAccess(roomCode) {
+    if (isDirectSessionRoomCode(roomCode)) return false;
     if (isLocalFileSessionMode()) return true;
     const code = normalizeSessionRoomCode(roomCode);
     const accessKey = getSessionAccessKey(code);
@@ -470,6 +502,7 @@ function generateSessionCapabilityKey() {
 }
 
 async function probeSessionCapabilities(roomCode, accessKey, hostWriteKey) {
+    if (isDirectSessionRoomCode(roomCode)) return false;
     try {
         const resp = await sessionNetworkFetch('room.probe', `${SESSION_API_BASE}/api/session`, {
             method: 'POST',
@@ -491,7 +524,7 @@ async function probeSessionCapabilities(roomCode, accessKey, hostWriteKey) {
 // sont choisies AVANT la requête : si la réponse se perd après le commit Redis, le client
 // peut vérifier le couple proposé et éviter de perdre l'autorité de la salle.
 async function rotateSessionCapabilities(roomCode) {
-    if (isLocalFileSessionMode()) return false;
+    if (isLocalFileSessionMode() || isDirectSessionRoomCode(roomCode)) return false;
     const code = normalizeSessionRoomCode(roomCode);
     const oldAccessKey = getSessionAccessKey(code);
     const oldHostWriteKey = getSessionHostWriteKey(code);
@@ -536,7 +569,7 @@ async function rotateSessionCapabilities(roomCode) {
 }
 
 async function registerSessionParticipantCredential(roomCode, participantId, reconnectSecret) {
-    if (isLocalFileSessionMode()) return false;
+    if (isLocalFileSessionMode() || isDirectSessionRoomCode(roomCode)) return false;
     const code = normalizeSessionRoomCode(roomCode);
     const accessKey = getSessionAccessKey(code);
     const hostWriteKey = getSessionHostWriteKey(code);
@@ -560,7 +593,7 @@ async function registerSessionParticipantCredential(roomCode, participantId, rec
 
 // Petit échange indépendant de l'état de jeu : ne modifie ni version ni preuve de sauvegarde.
 async function exchangePlayNavigationPresence(roomCode, boardIndex, following, participantCredential, hostAuthority) {
-    if (isLocalFileSessionMode()) return null;
+    if (isLocalFileSessionMode() || isDirectSessionRoomCode(roomCode)) return null;
     const code = normalizeSessionRoomCode(roomCode);
     const headers = sessionAuthHeaders(code,true);
     if (!headers['X-Bridge-Session-Key']) return null;
@@ -582,7 +615,7 @@ async function exchangePlayNavigationPresence(roomCode, boardIndex, following, p
 }
 
 async function pullSessionState(roomCode) {
-    if (isLocalFileSessionMode()) return null;
+    if (isLocalFileSessionMode() || isDirectSessionRoomCode(roomCode)) return null;
     const code = normalizeSessionRoomCode(roomCode);
     const saveCtx = sessionSaveContext(code);
     const resp = await fetchWithSessionCapability(code, sessionApiUrl(code), { method: 'GET', cache: 'no-store' });
@@ -598,7 +631,7 @@ async function pullSessionState(roomCode) {
 }
 
 async function pushSessionState(roomCode, state, expectedVersion, { onConflict, retriesLeft = SESSION_PUSH_RETRIES, participantCredential = null, saveCtx = sessionSaveContext(roomCode) } = {}) {
-    if (isLocalFileSessionMode()) return null;
+    if (isLocalFileSessionMode() || isDirectSessionRoomCode(roomCode)) return null;
     try {
         const code = normalizeSessionRoomCode(roomCode);
         sessionTrace('cloud.push.begin', { roomCode: code, expectedVersion, participantWrite: !!participantCredential, retriesLeft });
@@ -649,7 +682,7 @@ async function pushSessionState(roomCode, state, expectedVersion, { onConflict, 
 }
 
 async function pushSessionLogEntries(roomCode, entries) {
-    if (isLocalFileSessionMode()) return;
+    if (isLocalFileSessionMode() || isDirectSessionRoomCode(roomCode)) return;
     if (!entries || entries.length === 0) return;
     try {
         const resp = await fetchWithSessionCapability(roomCode, sessionLogApiUrl(roomCode), {
@@ -665,7 +698,7 @@ async function pushSessionLogEntries(roomCode, entries) {
 }
 
 async function pullSessionLog(roomCode) {
-    if (isLocalFileSessionMode()) return [];
+    if (isLocalFileSessionMode() || isDirectSessionRoomCode(roomCode)) return [];
     const resp = await fetchWithSessionCapability(roomCode, sessionLogApiUrl(roomCode), { method: 'GET', cache: 'no-store' });
     if (!resp.ok) throw new Error(`pullSessionLog: HTTP ${resp.status}`);
     const body = await resp.json();
