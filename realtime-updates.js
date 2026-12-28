@@ -100,6 +100,7 @@ function ensurePusherInstance() {
 }
 
 function subscribeToSessionUpdates(roomCode, onUpdate) {
+    if (/^\d{8}$/.test(String(roomCode||"").trim())) { unsubscribeFromSessionUpdates(); return false; }
     if (PUSHER_KEY === 'TA-CLE-PUSHER') return false;
     const normalized = String(roomCode || '').toUpperCase().trim();
     const accessKey = typeof getSessionAccessKey === 'function' ? getSessionAccessKey(normalized) : null;

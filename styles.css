@@ -726,6 +726,7 @@ a.btn {
 .btn-label-short { display: none; }
 
 .code-input {
+    max-width: 100%;
     font-family: var(--font-mono);
     font-size: 1.3rem;
     letter-spacing: 4px;

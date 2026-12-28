@@ -7,9 +7,11 @@ const baseline=process.argv.includes('--baseline');
 const extract=name=>{
   const start=source.indexOf('function '+name+'(');
   assert.ok(start>=0,name);
+  if(name==='isDirectPlayRoomCode')return source.slice(start,source.indexOf('\n',start));
   return source.slice(start,source.indexOf('\n}',start)+2);
 };
 const names=['cloneCloudData','sameCloudData','arrayIsPrefix','mergeAuctionHistoryThreeWay','mergeSimpleThreeWay','mergeChatThreeWay','mergeDealThreeWay','mergeDealsThreeWay','mergeCloudStatesThreeWay','reconcileSuccessfulCloudPush','prepareCloudResumeCandidate','buildCloudStatePayload','pushCloudGameState'];
+if(source.includes('function isDirectPlayRoomCode(')) names.push('isDirectPlayRoomCode');
 if(source.includes('function sameCloudSnapshot(')) names.push('sameCloudSnapshot');
 const clone=value=>JSON.parse(JSON.stringify(value));
 let count=0;

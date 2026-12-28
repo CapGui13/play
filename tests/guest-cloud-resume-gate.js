@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),assert=require('node:assert/strict');
-const source=fs.readFileSync(process.env.PLAY_APP_FILE||path.join(__dirname,'../app.js'),'utf8');const start=source.indexOf('let guestCloudResumeProbe = null;');const end=source.indexOf('// Reprend effectivement la partie',start);assert.ok(start>=0&&end>start,'missing join-specific probe ownership');const body=source.slice(start,end);
+const source=fs.readFileSync(process.env.PLAY_APP_FILE||path.join(__dirname,'../app.js'),'utf8');const start=source.indexOf('let guestCloudResumeProbe = null;');const end=source.indexOf('// Reprend effectivement la partie',start);assert.ok(start>=0&&end>start,'missing join-specific probe ownership');const body=source.slice(source.indexOf('function isDirectPlayRoomCode('),source.indexOf('\nfunction isPlayableRoomCode('))+'\n'+source.slice(start,end);
 let checks=0;function eq(a,b){assert.deepEqual(a,b);checks++}function ok(a){assert.ok(a);checks++}
 const candidate={version:2,state:{roomCode:'3456',deals:[{}]}};
 function rig({key=null,coldKey='key-deferred',normalResult=null,coldResult=null,normalError=null,pausedNormal=false,pausedCold=false}={}){
