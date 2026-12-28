@@ -42,6 +42,17 @@
 // console (F12) et dans le panneau de diagnostic à l'écran (préfixe "[peer]").
 
 const PEER_ID_PREFIX = 'bridge-bid-v1-';
+function isDirectPeerRoomCode(code) { return /^\d{8}$/.test(String(code || '').trim()); }
+function makeDirectPlayRoomCode() {
+    if (!globalThis.crypto?.getRandomValues) throw new Error('Aléa cryptographique indisponible.');
+    const a = new Uint32Array(1); let v;
+    do { globalThis.crypto.getRandomValues(a); v=a[0]; } while(v>=4230000000);
+    return String(10000000+(v%90000000));
+}
+function playRoomPeerId(code) {
+    const edition = typeof location!=='undefined' && /(?:^|\/)PLAY-beta(?:\/|$)/i.test(location.pathname) ? 'beta' : 'normal';
+    return isDirectPeerRoomCode(code) ? 'bridge-bid-direct-v1-'+edition+'-'+code : PEER_ID_PREFIX+code;
+}
 const CONNECTION_TIMEOUT_MS = 45000; // au-delà, on considère que ça n'aboutira pas
 
 // Voir échange avec Guillaume ("Lost connection to server" au tout premier essai) : le
@@ -277,6 +288,7 @@ function temporaryTurnCacheUsable(roomCode, now = Date.now()) {
 
 async function ensureFreshIceConfig(roomCode, force = false) {
     const normalizedRoom = String(roomCode || '').toUpperCase().trim();
+    if (isDirectPeerRoomCode(normalizedRoom)) return legacyTurnFallbackConfig();
     if (!normalizedRoom || (typeof window !== 'undefined' && window.location && window.location.protocol === 'file:')) {
         return staticStunConfig();
     }
@@ -628,6 +640,7 @@ class BridgePeerConnection {
         this._settled = false;
         this.signalingOpen = false;
         this._forcedRoomCode = forcedRoomCode || null;
+        this._directCreate = isDirectPeerRoomCode(forcedRoomCode);
         const generation = ++this._roomCreateGeneration;
         this._armHostOpenTimeout(generation);
         this._attemptCreateRoom(cap, generation);
@@ -650,9 +663,13 @@ class BridgePeerConnection {
         const peerReadyPromise = ensurePeerJsReady().catch(cause => { throw {type:'peer-library-load-failed',cause}; });
         const roomCodePromise = this._forcedRoomCode
             ? Promise.resolve(this._forcedRoomCode)
-            : (typeof reserveFreshRoomCode === 'function'
-                ? reserveFreshRoomCode()
-                : Promise.resolve(makeRoomCode()));
+            : (this._directCreate ? Promise.resolve().then(makeDirectPlayRoomCode)
+                : (typeof reserveFreshRoomCode === 'function' ? reserveFreshRoomCode() : Promise.resolve(makeRoomCode())).catch(cause => {
+                    if (generation !== this._roomCreateGeneration || !cause?.directFallbackEligible || (typeof navigator !== 'undefined' && navigator.onLine === false)) throw cause;
+                    this._directCreate = true;
+                    peerPerf('create-direct-fallback', {status:cause.status || null, reason:cause.status ? 'http' : 'transport'});
+                    return makeDirectPlayRoomCode();
+                }));
         let nextRoomCode;
         let iceConfig;
         try {
@@ -671,7 +688,7 @@ class BridgePeerConnection {
         if (generation !== this._roomCreateGeneration) return;
         peerPerf('create-room-code-ready', { code: nextRoomCode });
         this.roomCode = nextRoomCode;
-        const id = PEER_ID_PREFIX + this.roomCode;
+        const id = playRoomPeerId(this.roomCode);
         this._log('Création de la partie, id =', id, this._connectRetries ? `(tentative ${this._connectRetries + 1})` : '');
         peerPerf('peer-signaling-start', { role: 'host' });
         try { this.peer = new Peer(id, { config: iceConfig, debug: 1 }); }
@@ -815,7 +832,7 @@ class BridgePeerConnection {
     // _attemptCreateRoom côté hôte).
     async _attemptJoinRoom(metadata, generation = this._roomJoinGeneration) {
         if (generation !== this._roomJoinGeneration) return;
-        const targetId = PEER_ID_PREFIX + this.roomCode;
+        const targetId = playRoomPeerId(this.roomCode);
         let iceConfig;
         try {
             [, iceConfig] = await Promise.all([
@@ -958,7 +975,7 @@ class BridgePeerConnection {
     }
 
     isConnected() {
-        return this.signalingOpen && this.conns.some(c => c && c.open);
+        return (this.signalingOpen || isDirectPeerRoomCode(this.roomCode)) && this.conns.some(c => c && c.open);
     }
 
     allConnected() {

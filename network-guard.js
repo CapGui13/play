@@ -154,6 +154,11 @@ function cleanIncidentEvents(a){
     return Array.isArray(a)?a.filter(e=>e&&INCIDENT_KINDS.includes(e.kind)&&INCIDENT_REASONS.includes(e.reason)).slice(-80).map(e=>({kind:e.kind,reason:e.reason})):[];
 }
 async function flushIncidents(){
+    try {
+        if (/^\d{8}$/.test(String(new URLSearchParams(location.search).get('room')||""))
+          || (typeof currentRoomCode!=="undefined" && /^\d{8}$/.test(String(currentRoomCode||"")))
+          || (typeof peerConn!=="undefined" && peerConn?._directCreate)) return;
+    } catch (_) {}
     if(!incidentEnabled||incidentSending||(!incidentQueue.length&&!incidentBatch))return;
     if(root.navigator?.onLine===false){scheduleIncident(60000);return;}
     incidentSending=true;let timer;
