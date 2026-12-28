@@ -7576,7 +7576,9 @@ function buildHostHandlers(onOpenExtra) {
             const url = new URL(window.location.href);
             url.searchParams.set('room', roomCode);
             updateShareLinkForRoom(roomCode);
-            document.getElementById('lobbyRoomCodeInline').textContent = isDirectPlayRoomCode(roomCode) ? `(code ${roomCode} · direct, sans cloud)` : `(code ${roomCode})`;
+            const codeInline = document.getElementById('lobbyRoomCodeInline');
+            codeInline.textContent = isDirectPlayRoomCode(roomCode) ? `Code ${roomCode} · direct, sans cloud` : `(code ${roomCode})`;
+            codeInline.classList.toggle('is-direct', isDirectPlayRoomCode(roomCode));
             // Voir échange avec Guillaume (session du 23 juillet) : reflète le code dans
             // la barre d'adresse elle-même, pas seulement dans le champ "lien de
             // connexion" caché — replaceState (pas pushState) pour ne pas empiler une
@@ -7933,7 +7935,9 @@ function buildGuestHandlers() {
                 cancelGuestAutoReconnectTimer();
                 guestAutoReconnectInFlight = true;
             }
-            document.getElementById('lobbyRoomCodeInline').textContent = isDirectPlayRoomCode(roomCode) ? `(code ${roomCode} · direct, sans cloud)` : `(code ${roomCode})`;
+            const codeInline = document.getElementById('lobbyRoomCodeInline');
+            codeInline.textContent = isDirectPlayRoomCode(roomCode) ? `Code ${roomCode} · direct, sans cloud` : `(code ${roomCode})`;
+            codeInline.classList.toggle('is-direct', isDirectPlayRoomCode(roomCode));
             // Voir échange avec Guillaume (session du 23 juillet) : même correctif que
             // côté hôte — la barre d'adresse ne reflétait jusqu'ici jamais le code de
             // salle, y compris en rejoignant via un code tapé à la main (pas via un lien
@@ -13899,7 +13903,7 @@ function renderAuctionLedger() {
     const dropAttrs = isHost
         ? (s) => ` data-ui-dragover="allow-drop" data-ui-dragenter="drop-target" data-ui-dragleave="drop-target" data-ui-drop="seat" data-seat="${s}"`
         : () => '';
-    header.innerHTML = SEATS.map(s => {
+    const headerMarkup = SEATS.map(s => {
         const pair = partnershipOf(s);
         const isVulnerable = deal.vulnerable === 'Both' || deal.vulnerable === pair;
         const vulnClass = isVulnerable ? 'vuln-bar-danger' : 'vuln-bar-safe';
@@ -13920,6 +13924,14 @@ function renderAuctionLedger() {
             <span class="vuln-bar ${vulnClass}"></span>
         </th>`;
     }).join('');
+    // Repeated snapshots/refreshes with identical content must keep the actual
+    // animated elements alive; otherwise the local turn pulse restarts every time.
+    const ledgerBoardKey = JSON.stringify([currentRoomCode, boardIndex, deal.board]);
+    if (header.playLedgerBoardKey !== ledgerBoardKey || header.playLedgerMarkup !== headerMarkup) {
+        header.innerHTML = headerMarkup;
+        header.playLedgerMarkup = headerMarkup;
+        header.playLedgerBoardKey = ledgerBoardKey;
+    }
 
     const dealerIdx = SEATS.indexOf(deal.dealer);
     const slots = new Array(dealerIdx).fill('');
@@ -13941,20 +13953,32 @@ function renderAuctionLedger() {
         if (i + 4 >= slots.length) break;
     }
 
-    let flatIndex = 0;
-    body.innerHTML = rows.map(row => {
-        const turnSeatIndex = turnSeat ? SEATS.indexOf(turnSeat) : -1;
+    const turnSeatIndex = turnSeat ? SEATS.indexOf(turnSeat) : -1;
+    const bodyMarkup = rows.map(row => {
         const cells = [0, 1, 2, 3].map(i => {
-            const isLatest = flatIndex === lastIndex && shouldFlashLatest;
-            flatIndex++;
-            const cellClasses = [];
-            if (isLatest) cellClasses.push('is-latest-call');
-            if (localTurnAttention && i === turnSeatIndex) cellClasses.push('turn-column-cell');
-            const cls = cellClasses.length ? ` class="${cellClasses.join(' ')}"` : '';
+            const cls = localTurnAttention && i === turnSeatIndex ? ' class="turn-column-cell"' : '';
             return `<td${cls}>${row[i] != null ? row[i] : ''}</td>`;
         });
         return `<tr>${cells.join('')}</tr>`;
     }).join('');
+    if (body.playLedgerBoardKey !== ledgerBoardKey || body.playLedgerMarkup !== bodyMarkup) {
+        body.innerHTML = bodyMarkup;
+        body.playLedgerMarkup = bodyMarkup;
+        body.playLedgerBoardKey = ledgerBoardKey;
+    }
+    // Latest-call flash is a one-shot effect on an existing cell, not a reason
+    // to recreate every cell (and restart all pulsing backgrounds) on the next render.
+    if (shouldFlashLatest && lastIndex >= 0) {
+        const row = body.children[Math.floor(lastIndex / 4)];
+        const cell = row && row.children[lastIndex % 4];
+        if (cell && cell.classList) {
+            if (cell.classList.contains('is-latest-call')) {
+                cell.classList.remove('is-latest-call');
+                void cell.offsetWidth;
+            }
+            cell.classList.add('is-latest-call');
+        }
+    }
 
     // Une annonce qui reste dans la même rangée ne change pas la géométrie : aucune
     // correction. La compensation n'intervient qu'à la création/suppression réelle d'une
