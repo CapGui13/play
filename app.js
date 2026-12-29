@@ -3,6 +3,7 @@ const CREOLE_SEF_BETA_BUILD = false;
 const BRL_RL_BETA_BUILD = false;
 // V24: keep experimental engines for exact historical room replays, not new selections.
 const PLAY_BETA_SL_ONLY_MENU = false;
+const PLAY_APP_BUILD = 'source';
 // app.js — État de l'application et rendu de l'interface.
 // S'appuie sur bidding-rules.js (logique pure), deal-parser.js (lecture PBN/LIN)
 // et peer-connection.js (connexion WebRTC) chargés avant ce fichier.
@@ -79,6 +80,7 @@ if (typeof window !== 'undefined') {
 if (typeof initPlayIncidents === 'function') initPlayIncidents();
 if (typeof recoverPlayEntryDiagnostic === 'function') recoverPlayEntryDiagnostic();
 recordPlayPerfMilestone('app-script-ready');
+recordPlayPerfMilestone('app-build-' + PLAY_APP_BUILD);
 
 // Le seul utilitaire de l'ancien bidding-engine.js encore utilisé par l'UI. Le moteur
 // legacy complet (~519 ko brut) n'a donc plus besoin d'être parsé sur l'écran d'accueil.
@@ -1415,14 +1417,36 @@ function prepareAutoCache(){
  worker.onerror=()=>finish('error');autoCacheTimer=setTimeout(()=>finish('error'),300000);
  worker.postMessage({kind:'prepare',download:allow});
 }
+// The newly selected default engine inherits the transparent preparation
+// formerly specific to Creole. No server admission; guests never fetch weights.
+let brlAutoPreloadPending=null,brlAutoPreloadRetryAfter=0;
+function prepareBrlAutoPreload(){
+    if(robotEngine!=='brl-sl'||!stableBetaEnginesOnly()||robotBiddingMode==='passOnly'||
+       myRole==='guest'||document.visibilityState!=='visible'||navigator.onLine===false||
+       isConstrainedNetworkForPreload()||(!myRole&&new URLSearchParams(location.search).has('room')))return null;
+    if(myRole==='host'&&seatAssignment&&SEATS.every(s=>seatAssignment[s]))return null;
+    if(!window.BrlEngine||window.BrlEngine.isReady('sl'))return null;
+    if(brlAutoPreloadPending)return brlAutoPreloadPending;
+    if(Date.now()<brlAutoPreloadRetryAfter)return null;
+    brlAutoPreloadPending=ensureBrlClientReady('brl-sl').then(()=>{
+        recordPlayPerfMilestone('brl-sl-preload-ready');
+    }).catch(()=>{
+        // Throttle optional automatic retries. An explicit robot decision
+        // remains free to retry immediately and retains normal error handling.
+        brlAutoPreloadRetryAfter=Date.now()+60000;
+        recordPlayPerfMilestone('brl-sl-preload-failed');
+    }).finally(()=>{brlAutoPreloadPending=null;});
+    return brlAutoPreloadPending;
+}
 function scheduleAutoLandingPreload(){
  if(new URLSearchParams(location.search).has('room')||myRole==='guest')return;
- const run=()=>{if(document.body.classList.contains('on-landing-screen')||document.getElementById('screen-landing')?.style.display!=='none')prepareAutoCache();};
+ const run=()=>{if(document.body.classList.contains('on-landing-screen')||document.getElementById('screen-landing')?.style.display!=='none'){prepareAutoCache();prepareBrlAutoPreload();}};
  if(window.requestIdleCallback)requestIdleCallback(run,{timeout:2500});else setTimeout(run,1200);
 }
 // The explicit-local mode keeps its stricter preloading policy. Auto mode has its own
 // non-blocking cache worker above, including the landing page.
 function scheduleCreoleLobbyPreload(explicit = false) {
+    if(robotEngine==='brl-sl'){prepareBrlAutoPreload();return;}
     if(robotEngine==='creole-auto'){prepareAutoCache();return;}
     if (myRole !== 'host' || robotEngine !== 'creole' || robotBiddingMode === 'passOnly') return;
     if (!explicit) {
@@ -7871,6 +7895,12 @@ function formatBugNetworkTrace(entries, maxChars) {
     return (kept < lines.length ? '[…trace tronquée, fin conservée…]\n' : '') + text;
 }
 
+function playRunningBuildLabel() {
+    let shellBuild = 'inconnu';
+    try { shellBuild = document.querySelector('meta[name="play-shell-build"]')?.content || shellBuild; } catch (_) {}
+    return 'Version PLAY '+(stableBetaEnginesOnly()?'2':'normal')+' : code '+PLAY_APP_BUILD+' · page '+shellBuild+(shellBuild!==PLAY_APP_BUILD?' · versions différentes':'');
+}
+
 async function buildBugReportText(maxLogChars) {
     // Capture AVANT les appels du rapport, pour ne pas effacer l'incident par ses propres logs.
     let networkEntries = [];
@@ -7885,6 +7915,7 @@ async function buildBugReportText(maxLogChars) {
         `Sièges : ${(mySeats && mySeats.length) ? mySeats.join(', ') : '(aucun)'}`,
         `Heure : ${new Date().toLocaleString('fr-FR')}`,
         `Navigateur : ${navigator.userAgent}`,
+        playRunningBuildLabel(),
         ''
     ];
 
@@ -7970,6 +8001,7 @@ function uiReportEntryBug() {
         'PLAY — diagnostic local de création / chargement',
         'Heure : ' + new Date().toISOString(),
         'Navigateur : ' + navigator.userAgent,
+        playRunningBuildLabel(),
         'En ligne : ' + navigator.onLine,
         'Visibilité : ' + document.visibilityState,
         'Étape affichée : ' + (activePlayLoading?.stage || 'Accueil'),
@@ -20203,8 +20235,8 @@ window.addEventListener('DOMContentLoaded', () => {
     const room = params.get('room');
     updateAutoCacheUi();
     if(!room)scheduleAutoLandingPreload();
-    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&myRole!=='guest'){prepareAutoCache();scheduleLocalSefPrecalc();}});
-    window.addEventListener('online',()=>{if(autoCacheState==='error'&&autoCacheEnabled)autoCacheState='idle';prepareAutoCache();});
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&myRole!=='guest'){prepareAutoCache();prepareBrlAutoPreload();scheduleLocalSefPrecalc();}});
+    window.addEventListener('online',()=>{if(autoCacheState==='error'&&autoCacheEnabled)autoCacheState='idle';prepareAutoCache();prepareBrlAutoPreload();});
     // Voir échange avec Guillaume (session du 23 juillet — reprise via localStorage) :
     // vérifiée AVANT le traitement du paramètre ?room= ci-dessous — si ce paramètre
     // correspond justement à la salle qu'on peut reprendre, la bannière de reprise prend

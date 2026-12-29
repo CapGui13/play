@@ -1,0 +1,15 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),assert=require('node:assert/strict');
+const site=process.argv[2];assert(site,'packaged beta required');
+const hash='96cc4c3c993d168657e216b8b3bf3ebb681493b965dd6c908ecdee14d45b375f',asset=fs.readFileSync(path.join(site,'brl/sl-'+hash+'.bin'));
+assert.equal(asset.length,14725276);assert.equal(crypto.createHash('sha256').update(asset).digest('hex'),hash);
+const app=fs.readFileSync(path.join(site,'app.js'),'utf8'),html=fs.readFileSync(path.join(site,'index.html'),'utf8'),engine=fs.readFileSync(path.join(site,'brl/brl-engine.js'),'utf8'),sw=fs.readFileSync(path.join(site,'sw.js'),'utf8');
+const build=app.match(/const PLAY_APP_BUILD = '([0-9a-f]{8})';/)[1];
+assert(html.includes('name="play-shell-build" content="'+build+'"'));
+assert.match(app,/recordPlayPerfMilestone\('app-build-' \+ PLAY_APP_BUILD\)/);
+assert.equal((app.match(/playRunningBuildLabel\(\),/g)||[]).length,2);
+assert.match(engine,/const SL_LOCAL_ASSET_BUILD = true;/);
+assert.match(engine,/return fetchVerifiedImmutable\(meta,SL_ASSET,SL_CACHE_DB\)/);
+assert.match(sw,new RegExp('sl-'+hash));assert.match(sw,/play-beta-v26-sl-alerts-preload/);
+assert(!fs.existsSync(path.join(site,'brl/brl-keycard-experiment.js')));
+console.log('PASS packaged immutable SL hash and size, isolated SW, matched build labels, no RKCB experiment in package');

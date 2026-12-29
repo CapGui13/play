@@ -36,13 +36,18 @@
 
     const RL_ASSET = new URL('rl-2c470d9332c0a3949ff3dab5f5c658abc2caf3458e8a25129a124fbabfc55451.bin', global.document?.currentScript?.src || global.location?.href || 'http://localhost/brl/brl-engine.js').href;
     const RL_CACHE_DB = 'PLAY-beta:BRL-RL:weights:v1';
+    // The isolated Pages wrapper enables this only after packaging verified bytes.
+    const SL_LOCAL_ASSET_BUILD = false;
+    const SL_ASSET = new URL('sl-96cc4c3c993d168657e216b8b3bf3ebb681493b965dd6c908ecdee14d45b375f.bin', global.document?.currentScript?.src || global.location?.href || 'http://localhost/brl/brl-engine.js').href;
+    const SL_CACHE_DB = 'PLAY-beta:BRL-SL:weights:v1';
     const MODELS = {
         'rl': {label:'BRL-RL',file:'rl-2c470d9332c0a3949ff3dab5f5c658abc2caf3458e8a25129a124fbabfc55451.bin',bytes:14725276,gitBlobSha1:'8892aea567155e0d5d71a9970bea899577811dc9',sha256:'2c470d9332c0a3949ff3dab5f5c658abc2caf3458e8a25129a124fbabfc55451'},
         'sl': {
             label: 'BRL-SL',
             file: 'sl.bin',
             bytes: 14725276,
-            gitBlobSha1: 'a89b1dca483284d2b783f0ec5286c51c64091ba4'
+            gitBlobSha1: 'a89b1dca483284d2b783f0ec5286c51c64091ba4',
+            sha256: '96cc4c3c993d168657e216b8b3bf3ebb681493b965dd6c908ecdee14d45b375f'
         },
         'rl-fsp': {
             label: 'BRL-RL-FSP',
@@ -348,12 +353,12 @@
         }
     }
 
-    async function rlCache(mode, key, value) {
+    async function rlCache(mode, key, value, database=RL_CACHE_DB) {
         if (!global.indexedDB) return null;
         let db;
         try {
             db = await new Promise((resolve,reject) => {
-                const req=global.indexedDB.open(RL_CACHE_DB,1);
+                const req=global.indexedDB.open(database,1);
                 req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('weights'))req.result.createObjectStore('weights');};
                 req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onblocked=()=>reject(new Error('BRL cache blocked'));
             });
@@ -366,26 +371,26 @@
         } catch (_) { return null; } finally { db?.close(); }
     }
     async function verifyRlBuffer(buffer, meta) {
-        if (!(buffer instanceof ArrayBuffer) || buffer.byteLength!==meta.bytes) throw new Error('BRL: taille modèle RL invalide');
+        if (!(buffer instanceof ArrayBuffer) || buffer.byteLength!==meta.bytes) throw new Error('BRL: taille modèle BRL invalide');
         if (!global.crypto?.subtle) throw new Error('BRL: SHA256 indisponible');
         const digest = new Uint8Array(await global.crypto.subtle.digest('SHA-256',buffer));
         const actual = Array.from(digest,x=>x.toString(16).padStart(2,'0')).join('');
-        if(actual !== meta.sha256) throw new Error('BRL: SHA256 modèle RL invalide');
+        if(actual !== meta.sha256) throw new Error('BRL: SHA256 modèle BRL invalide');
         return buffer;
     }
-    async function fetchVerifiedRl(meta) {
-        let cached=await rlCache('get',meta.sha256);
+    async function fetchVerifiedImmutable(meta,asset,database) {
+        let cached=await rlCache('get',meta.sha256,undefined,database);
         if(cached){
-            try{return await verifyRlBuffer(cached,meta);}catch(_){await rlCache('delete',meta.sha256);cached=null;}
+            try{return await verifyRlBuffer(cached,meta);}catch(_){await rlCache('delete',meta.sha256,undefined,database);cached=null;}
         }
-        // Keep only verified bytes, one IDB copy. The service worker bypasses this
-        // exact immutable asset; no second HTTP/PWA copy and no stale bad cache.
+        // Keep only verified bytes, one IDB copy. Both immutable assets
+        // bypass SW/HTTP caching to avoid storing bad or duplicate model bytes.
         const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),60000);
         try {
-            const response=await fetch(RL_ASSET,{signal:abort.signal,cache:'no-store',mode:'same-origin'});
-            if(!response.ok)throw new Error('BRL: téléchargement RL HTTP '+response.status);
+            const response=await fetch(asset,{signal:abort.signal,cache:'no-store',mode:'same-origin'});
+            if(!response.ok)throw new Error('BRL: téléchargement '+meta.label+' HTTP '+response.status);
             const bytes=await verifyRlBuffer(await response.arrayBuffer(),meta);
-            await rlCache('put',meta.sha256,bytes);
+            await rlCache('put',meta.sha256,bytes,database);
             return bytes;
         } finally { clearTimeout(timer); }
     }
@@ -395,7 +400,8 @@
         if (!meta) throw new Error(`BRL: modèle inconnu ${modelName}`);
         const url = modelName === 'rl' ? RL_ASSET : `${RAW_BASE}/${meta.file}`;
         setStatus(`🧠 ${meta.label} : chargement du modèle (~14 Mo)…`, 'is-offline', modelName);
-        if (modelName === 'rl') return fetchVerifiedRl(meta);
+        if (modelName === 'rl') return fetchVerifiedImmutable(meta,RL_ASSET,RL_CACHE_DB);
+        if (modelName === 'sl' && SL_LOCAL_ASSET_BUILD) return fetchVerifiedImmutable(meta,SL_ASSET,SL_CACHE_DB);
         const response = await fetch(url, { cache: 'force-cache', mode: 'cors' });
         if (!response.ok) throw new Error(`BRL: téléchargement ${meta.file} HTTP ${response.status}`);
         const buffer = await response.arrayBuffer();

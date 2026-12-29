@@ -244,7 +244,7 @@ self.addEventListener('fetch', (event) => {
     })();
     // IndexedDB owns this optional immutable download; avoid a second copy in CacheStorage.
     // BRL-RL is verified and persisted in its own IDB; no duplicate SW entry.
-    if(BRL_RL_BETA_SW && isSameOrigin && requestUrl.pathname.endsWith('/brl/rl-2c470d9332c0a3949ff3dab5f5c658abc2caf3458e8a25129a124fbabfc55451.bin')) {
+    if(BRL_RL_BETA_SW && isSameOrigin && /\/brl\/(?:rl-2c470d9332c0a3949ff3dab5f5c658abc2caf3458e8a25129a124fbabfc55451|sl-96cc4c3c993d168657e216b8b3bf3ebb681493b965dd6c908ecdee14d45b375f)\.bin$/.test(requestUrl.pathname)) {
         event.respondWith(fetch(request,{cache:'no-store'}));return;
     }
     if (isSameOrigin && requestUrl.pathname.includes('/creole/v1/') && requestUrl.searchParams.has('__creole_idb')) {
