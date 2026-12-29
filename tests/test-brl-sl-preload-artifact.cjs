@@ -10,6 +10,6 @@ assert.match(app,/recordPlayPerfMilestone\('app-build-' \+ PLAY_APP_BUILD\)/);
 assert.equal((app.match(/playRunningBuildLabel\(\),/g)||[]).length,2);
 assert.match(engine,/const SL_LOCAL_ASSET_BUILD = true;/);
 assert.match(engine,/return fetchVerifiedImmutable\(meta,SL_ASSET,SL_CACHE_DB\)/);
-assert.match(sw,new RegExp('sl-'+hash));assert.match(sw,/play-beta-v26-sl-alerts-preload/);
+assert.match(sw,new RegExp('sl-'+hash));assert.match(sw,/play-beta-v27-robot-recovery/);
 assert(!fs.existsSync(path.join(site,'brl/brl-keycard-experiment.js')));
 console.log('PASS packaged immutable SL hash and size, isolated SW, matched build labels, no RKCB experiment in package');

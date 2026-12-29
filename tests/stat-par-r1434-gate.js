@@ -5,7 +5,7 @@ const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
 const runtime = fs.readFileSync(path.join(root, 'statistical-par-runtime-patch.js'), 'utf8');
 const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
 function must(cond, msg) { if (!cond) throw new Error(msg); }
-must(app.includes('robotBoardsResolving.has(boardIndex)'), 'R143.3 current-board PONS guard missing');
+must(app.includes('robotBoardHasCurrentWork(boardIndex)'), 'R143.3 current-board PONS guard missing');
 must(app.includes('LOCAL_DDS_TASK_TIMEOUT_MS = 20000'), 'DDS watchdog missing');
 must(app.includes('groupKeys: new Set'), 'multi-owner DDS group tracking missing');
 must(app.includes('CONTRACT_CHANCE_DDS_RETRY_LIMIT = 2'), 'bounded retry missing');

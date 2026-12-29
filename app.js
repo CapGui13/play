@@ -1665,9 +1665,9 @@ async function decideSefBoardIfEligible(turnSeat,deal,hist,robotSeats,options={}
  catch(e){if(options.localOnly||e?.code!=='resume-sef-history-unverified'||!stillCurrent())throw e;sefLegacyBoards.add(key);try{sessionStorage.setItem(sefJournalStorageKey(key)+':legacy','1');}catch{}pushDebugLog('Creole SEF : ancienne donne sans journal vérifiable, aucune annonce ajoutée.');throw e;}
 }
 
-async function decideConfiguredRobotCall(turnSeat, deal, hist, robotSeats) {
+async function decideConfiguredRobotCall(turnSeat, deal, hist, robotSeats, options={}) {
     if(CREOLE_SEF_BETA_BUILD&&creoleServerRoom&&myRole!=='host')throw Object.assign(Error('hôte live requis'),{code:'host-required'});
-    if(CREOLE_SEF_BETA_BUILD&&['creole','creole-auto','creole-server'].includes(robotEngine))return decideSefBoardIfEligible(turnSeat,deal,hist,robotSeats);
+    if(CREOLE_SEF_BETA_BUILD&&['creole','creole-auto','creole-server'].includes(robotEngine))return decideSefBoardIfEligible(turnSeat,deal,hist,robotSeats,options);
     // Snapshot the ready local engine for this decision only. A server request already
     // selected is allowed to finish; the following robot turn can use the local model.
     const localEngine=robotEngine==='creole-auto'&&creoleEngine?.isReady()?creoleEngine:null;
@@ -4313,7 +4313,7 @@ function contractChanceMustYieldToPons() {
     // figé à 0/24. On ne cède désormais que si PONS travaille réellement sur la donne
     // affichée ; les calculs d'arrière-plan des autres donnes ne peuvent plus affamer DDS.
     try {
-        if (robotBoardsResolving && robotBoardsResolving.has(boardIndex)) return true;
+        if (robotBoardsResolving && robotBoardHasCurrentWork(boardIndex)) return true;
     } catch (_) {}
     // Ne pas lancer le conditionnement PONS statistique juste avant une vraie décision
     // robot SUR LA DONNE COURANTE : la décision d'enchère garde toujours la priorité CPU.
@@ -12796,72 +12796,96 @@ function advanceRobotBidsOnBoard(idx) {
 // proprement les travaux d'une séance précédente/reprise et les contrôles après chaque await
 // empêchent un résultat calculé sur un ancien historique d'être appliqué après une mutation.
 let robotBackgroundGeneration = 0;
-const robotBoardsResolving = new Set();
+const robotBoardsResolving = new Map();
+const robotRecoveryFailures = new Map();
+const ROBOT_DECISION_TIMEOUT_MS = 60000; // marge conservatrice sur appareil lent, après préparation moteur
+function robotCallLegal(hist,call,seat){return typeof call==='string'&&/^(?:PASS|X|XX|[1-7](?:C|D|H|S|NT))$/.test(call)&&isCallLegal(hist,call,seat);}
+function robotAuctionSignature(hist) {
+    return JSON.stringify((hist || []).map(x => [x.seat, x.call]));
+}
+function captureRobotContext(idx) {
+    const deal = deals && deals[idx];
+    return { idx, deal, history:deal && deal.auctionHistory, signature:robotAuctionSignature(deal && deal.auctionHistory),
+        room:currentRoomCode, role:myRole, config:JSON.stringify([robotEngine,robotBiddingMode,typeof robotShortNtMode==='undefined'?false:robotShortNtMode,autoPassSeats]), dealSignature:JSON.stringify([deal?.dealer,deal?.vulnerable,deal?.hands]) };
+}
+function robotContextCurrent(ctx) {
+    if (!ctx || !ctx.deal || !deals || deals[ctx.idx] !== ctx.deal || ctx.deal.auctionHistory !== ctx.history) return false;
+    const now = captureRobotContext(ctx.idx);
+    return ctx.room === now.room && ctx.role === 'host' && ctx.role === now.role && ctx.config === now.config && ctx.signature === now.signature && ctx.dealSignature===now.dealSignature;
+}
+function robotWorkIsCurrent(token) {
+    return !!token && robotBoardsResolving.get(token.ctx.idx)===token && (token.generation === null || token.generation === robotBackgroundGeneration) && robotContextCurrent(token.ctx);
+}
+function robotBoardHasCurrentWork(idx) { return robotWorkIsCurrent(robotBoardsResolving.get(idx)); }
+function releaseRobotWork(token) {
+    if (robotBoardsResolving.get(token.ctx.idx) === token) robotBoardsResolving.delete(token.ctx.idx);
+}
+async function boundedRobotDecision(seat, deal, hist, seats, token) {
+    let timer,finished=false;
+    try {
+        return await Promise.race([Promise.resolve().then(() => decideConfiguredRobotCall(seat, deal, hist, seats, {isCurrent:()=>!finished&&robotWorkIsCurrent(token)})),
+            new Promise((_,reject) => {timer=setTimeout(() => reject(new Error('Délai de calcul robot dépassé')), ROBOT_DECISION_TIMEOUT_MS);})]);
+    } finally { finished=true;clearTimeout(timer); }
+}
+function renderRobotRecovery() {
+    const parent = document.getElementById('biddingBox');
+    if (!parent || !parent.parentNode) return;
+    const failure = robotRecoveryFailures.get(boardIndex);
+    const existing = document.getElementById('robotRecoveryPanel');
+    if (existing) existing.remove();
+    if (creoleServerRoom || !failure || !robotContextCurrent(failure.ctx)) { if(failure)robotRecoveryFailures.delete(boardIndex); return; }
+    const box=document.createElement('div');box.id='robotRecoveryPanel';box.setAttribute('role','alert');
+    const message=document.createElement('span');message.textContent='Le robot n’a pas pu calculer son enchère. Aucune annonce n’a été ajoutée. ';
+    const retry=document.createElement('button');retry.type='button';retry.className='btn btn-secondary btn-small';retry.textContent='Réessayer';
+    retry.addEventListener('click',()=>{if(robotRecoveryFailures.get(boardIndex)!==failure||!robotContextCurrent(failure.ctx))return;robotRecoveryFailures.delete(boardIndex);renderRobotRecovery();maybeRobotBid();});
+    box.append(message,retry);parent.insertAdjacentElement('afterend',box);
+}
+function rememberRobotFailure(ctx, error) {
+    if (!robotContextCurrent(ctx)) return;
+    robotRecoveryFailures.set(ctx.idx,{ctx,error});
+    if (ctx.idx===boardIndex) renderRobotRecovery();
+}
 
 async function resolveRobotBoardInBackground(idx, generation = robotBackgroundGeneration, options = {}) {
-    if (myRole !== 'host' && (creoleServerRoom || CREOLE_SEF_BETA_BUILD&&['creole','creole-auto','creole-server'].includes(robotEngine))) return;
-    if (!deals || !deals[idx] || generation !== robotBackgroundGeneration) return;
-    if (!autoPassSeats || autoPassSeats.length === 0) return;
-    if (robotBoardsResolving.has(idx)) return;
-    if (creoleServerRoom && (currentRemoteFailure(idx)||remoteRobotScheduled.has(idx))) return;
-
-    const deal = deals[idx];
-    if (!deal.auctionHistory) deal.auctionHistory = [];
-    const hist = deal.auctionHistory;
-    if (isAuctionOver(hist)) return;
-    const historyLengthAtStart = hist.length;
-
-    robotBoardsResolving.add(idx);
+    if (myRole !== 'host' || !deals || !deals[idx] || generation !== robotBackgroundGeneration) return false;
+    if (!autoPassSeats || autoPassSeats.length === 0) return true;
+    const failure=robotRecoveryFailures.get(idx);
+    if(failure&&robotContextCurrent(failure.ctx))return false;
+    if(failure)robotRecoveryFailures.delete(idx);
+    if (robotBoardHasCurrentWork(idx)) return false;
+    if (creoleServerRoom && (currentRemoteFailure(idx)||remoteRobotScheduled.has(idx))) return false;
+    const deal=deals[idx],hist=deal.auctionHistory||(deal.auctionHistory=[]);
+    if(isAuctionOver(hist))return true;
+    const historyLengthAtStart=hist.length,token={ctx:captureRobotContext(idx),generation};
+    robotBoardsResolving.set(idx,token);
     try {
-        let safety = 0;
-        while (!isAuctionOver(hist) && safety < 60) {
-            if (generation !== robotBackgroundGeneration || !deals || deals[idx] !== deal) return;
-            const turnSeat = currentTurnSeat(deal.dealer, hist);
-            if (!autoPassSeats.includes(turnSeat)) return; // premier humain atteint
-
-            const historyLengthBeforeDecision = hist.length;
+        for(let safety=0;!isAuctionOver(hist)&&safety<60;safety++){
+            if(!robotWorkIsCurrent(token))return false;
+            const turnSeat=currentTurnSeat(deal.dealer,hist);
+            if(!autoPassSeats.includes(turnSeat))return true;
             const serverKey=creoleServerRoom?remoteRobotKey(idx):null;
-            let call, explanation;
-            if (robotBiddingMode === 'passOnly') {
-                call = 'PASS';
-                explanation = 'Mode « passe en boucle » activé';
-            } else {
-                try {
-                    ({ call, explanation } = await decideConfiguredRobotCall(turnSeat, deal, hist, autoPassSeats));
-                } catch (err) {
-                    if(creoleServerRoom)setRemoteRobotFailure(idx,serverKey,err);
-                    else console.error(`[PLAY/${robotEngineLabel()}] calcul robot arrière-plan arrêté : moteur indisponible`, err);
-                    return;
-                }
+            let call,explanation;
+            try {
+                if(robotBiddingMode==='passOnly'){call='PASS';explanation='Mode « passe en boucle » activé';}
+                else ({call,explanation}=await boundedRobotDecision(turnSeat,deal,hist,autoPassSeats,token));
+                if(!robotWorkIsCurrent(token)||(serverKey&&serverKey!==remoteRobotKey(idx)))return false;
+                if(isAuctionOver(hist)||currentTurnSeat(deal.dealer,hist)!==turnSeat)return false;
+                if(!robotCallLegal(hist,call,turnSeat))throw Object.assign(Error('Annonce robot illégale'),{code:'illegal-call'});
+            }catch(err){
+                if(!robotWorkIsCurrent(token))return false;
+                if(serverKey)setRemoteRobotFailure(idx,serverKey,err);else rememberRobotFailure(token.ctx,err);
+                return false;
             }
-
-            // Une annonce humaine, un undo ou une resynchronisation cloud a pu modifier
-            // l'historique pendant le calcul WASM : jeter ce résultat devenu obsolète.
-            if (generation !== robotBackgroundGeneration || !deals || deals[idx] !== deal) return;
-            if (hist.length !== historyLengthBeforeDecision || (creoleServerRoom&&serverKey!==remoteRobotKey(idx))) continue;
-            if (isAuctionOver(hist) || currentTurnSeat(deal.dealer, hist) !== turnSeat) continue;
-
-            if (!isCallLegal(hist, call, turnSeat)) {
-                if(creoleServerRoom){setRemoteRobotFailure(idx,serverKey,Object.assign(Error('illegal-call'),{code:'illegal-call'}));return;}
-                console.warn(`[Robot ${robotEngineLabel()} arrière-plan] annonce illégale reçue, repli Passe`, call);
-                call = 'PASS';
-                explanation = `${explanation || 'Moteur robot'} · annonce illégale rejetée par PLAY`;
-            }
-            hist.push(explanation ? { seat: turnSeat, call, explanation } : { seat: turnSeat, call });
-            safety++;
+            hist.push(explanation?{seat:turnSeat,call,explanation}:{seat:turnSeat,call});
+            token.ctx=captureRobotContext(idx);
         }
-    } finally {
-        robotBoardsResolving.delete(idx);
-        const stillSameDeal = deals && deals[idx] === deal && generation === robotBackgroundGeneration;
-        const historyChanged = stillSameDeal && deal.auctionHistory.length !== historyLengthAtStart;
-        if (historyChanged && !options.quiet) {
-            // `precalc-board` est un snapshot monotone : il met à jour aussi le guest qui
-            // travaille sur cette donne sans déplacer la vue locale de l'hôte.
+        return isAuctionOver(hist)||!autoPassSeats.includes(currentTurnSeat(deal.dealer,hist));
+    }finally{
+        const stillSameDeal=robotWorkIsCurrent(token);
+        releaseRobotWork(token);
+        if(stillSameDeal&&deal.auctionHistory.length!==historyLengthAtStart&&!options.quiet){
             broadcastPrecalculatedBoard(idx);
-            if (boardIndex === idx) {
-                auctionHistory = deal.auctionHistory;
-                renderBoard();
-            }
+            if(boardIndex===idx){auctionHistory=deal.auctionHistory;renderBoard();}
             saveHostGameStateToStorage();
         }
     }
@@ -12871,7 +12895,7 @@ async function ensureRobotPrefixReadyOnBoard(idx) {
     if (!deals || !deals[idx] || !autoPassSeats || autoPassSeats.length === 0) return;
     // Si le scheduler de lancement travaille déjà sur cette donne, attendre son résultat
     // plutôt que de conclure trop tôt que la donne n'attend personne.
-    while (robotBoardsResolving.has(idx)) {
+    while (robotBoardHasCurrentWork(idx)) {
         await new Promise(resolve => setTimeout(resolve, 16));
         if (!deals || !deals[idx]) return;
     }
@@ -12894,7 +12918,7 @@ async function resolveAllOtherRobotBoards(excludeIdx, options = {}) {
         if (generation !== robotBackgroundGeneration || !deals) return;
         if (idx === excludeIdx || isAuctionOver(deals[idx].auctionHistory || [])) continue;
         updatePlayLoadingStage('robots', 'Calcul de la donne ' + (idx + 1) + ' / ' + deals.length);
-        await resolveRobotBoardInBackground(idx, generation, options);
+        await resolveRobotBoardInBackground(idx,generation,options);
     }
 }
 
@@ -13094,26 +13118,27 @@ function scheduleLocalSefPrecalc(){
         let idx=-1;
         for(const [i,pause] of localSefPrecalcPaused){if(pause.list!==list||i<=origin||i>origin+LOCAL_SEF_LOOKAHEAD||pause.key!==remoteRobotKey(i))localSefPrecalcPaused.delete(i);}
         for(let i=origin+1;i<=Math.min(origin+LOCAL_SEF_LOOKAHEAD,list.length-1);i++){
-            if(isAuctionOver(list[i].auctionHistory||[])||robotBoardsResolving.has(i)||currentRemoteFailure(i)||localSefPrecalcPaused.has(i))continue;
+            if(isAuctionOver(list[i].auctionHistory||[])||robotBoardHasCurrentWork(i)||currentRemoteFailure(i)||localSefPrecalcPaused.has(i))continue;
             if(remoteRobotKey(i)){idx=i;break;}
         }
         if(idx<0)return;
         const deal=list[idx], hist=deal.auctionHistory|| (deal.auctionHistory=[]), seat=currentTurnSeat(deal.dealer,hist), key=remoteRobotKey(idx), engine=creoleEngine;
         if(!key)return;
-        const token={idx,deal};localSefPrecalcActive=token;robotBoardsResolving.add(idx);
-        const current=()=>localSefPrecalcActive===token&&localSefPrecalcReady()&&creoleEngine===engine&&deals===list&&room===currentRoomCode&&generation===robotBackgroundGeneration&&list[idx]===deal&&deal.auctionHistory===hist&&remoteRobotKey(idx)===key&&
+        const token={idx,deal,ctx:captureRobotContext(idx),generation};localSefPrecalcActive=token;robotBoardsResolving.set(idx,token);
+        const current=()=>robotWorkIsCurrent(token)&&localSefPrecalcActive===token&&localSefPrecalcReady()&&creoleEngine===engine&&deals===list&&room===currentRoomCode&&generation===robotBackgroundGeneration&&list[idx]===deal&&deal.auctionHistory===hist&&remoteRobotKey(idx)===key&&
             (boardIndex===idx||(boardIndex===origin&&isAuctionOver(auctionHistory)));
         let done=false,paused=false;
         try{
             const o=await decideSefBoardIfEligible(seat,deal,hist,autoPassSeats,{localOnly:true,isCurrent:current});
-            if(!current()||!isCallLegal(hist,o.call,seat))return;
+            if(!current()||!robotCallLegal(hist,o.call,seat))return;
             if(boardIndex===idx){
+                releaseRobotWork(token);
                 applyCall(seat,o.call,o.explanation);peerConn.send({type:'call',boardIndex:idx,seat,call:o.call,explanation:o.explanation});
             }else hist.push({seat,call:o.call,explanation:o.explanation});
             done=true;
         }catch(e){if(current()){localSefPrecalcPaused.set(idx,{list,key});paused=true;}}
         finally{
-            robotBoardsResolving.delete(idx);if(localSefPrecalcActive===token)localSefPrecalcActive=null;
+            releaseRobotWork(token);if(localSefPrecalcActive===token)localSefPrecalcActive=null;
             // No speculative cloud/session write. A completed visible board follows the
             // normal applyCall path; invisible histories are persisted on normal navigation.
             if(deals===list&&room===currentRoomCode&&list[idx]===deal&&boardIndex===idx)renderBoard();
@@ -13125,9 +13150,12 @@ function scheduleLocalSefPrecalc(){
 
 function maybeRobotBid() {
     renderRemoteCreoleStatus();
+    renderRobotRecovery();
     if (allPassInProgress) return;
     if (myRole !== 'host') return;
-    if (robotBoardsResolving.has(boardIndex)) return;
+    if (robotBoardHasCurrentWork(boardIndex)) return;
+    const failure=robotRecoveryFailures.get(boardIndex);
+    if(failure&&robotContextCurrent(failure.ctx))return;
     if (!autoPassSeats || autoPassSeats.length === 0) return;
     if (!deals) return;
     // During fast local launch, let start-game reach observers before the first
@@ -13157,61 +13185,43 @@ function maybeRobotBid() {
         return;
     }
 
-    const boardAtSchedule = boardIndex;
-    const historyLengthAtSchedule = auctionHistory.length;
+    const boardAtSchedule=boardIndex,ctx=captureRobotContext(boardIndex),token={ctx,generation:null};
+    robotBoardsResolving.set(boardAtSchedule,token);
     if(creoleServerRoom)remoteRobotScheduled.set(boardAtSchedule,serverKey);
     const visibleTask=fourRobotLive?{}:null;
     if(visibleTask)localSefVisibleActive=visibleTask;
     const delay=fourRobotLive&&localSefPrecalcReady()?0:300;
-
-    setTimeout(async () => {
-      try {
-        if(serverKey&&serverKey!==remoteRobotKey(boardAtSchedule))return;
-        if (allPassInProgress) return;
-        if (boardIndex !== boardAtSchedule) return;
-        if (auctionHistory.length !== historyLengthAtSchedule) return;
-        if (isAuctionOver(auctionHistory)) return;
-        const stillTurnSeat = currentTurnSeat(currentDeal().dealer, auctionHistory);
-        if (stillTurnSeat !== turnSeat) return;
-
-        let call, explanation;
-        if (robotBiddingMode === 'passOnly') {
-            call = 'PASS';
-            explanation = 'Mode « passe en boucle » activé';
-        } else {
-            try {
-                ({ call, explanation } = await decideConfiguredRobotCall(turnSeat, currentDeal(), auctionHistory, autoPassSeats));
-            } catch (err) {
+    setTimeout(async()=>{
+      try{
+        if(!robotWorkIsCurrent(token)||allPassInProgress||boardIndex!==boardAtSchedule||(serverKey&&serverKey!==remoteRobotKey(boardAtSchedule)))return;
+        const hist=ctx.history;
+        if(!hist||isAuctionOver(hist)||currentTurnSeat(ctx.deal.dealer,hist)!==turnSeat)return;
+        let call,explanation;
+        try{
+            if(robotBiddingMode==='passOnly'){call='PASS';explanation='Mode « passe en boucle » activé';}
+            else ({call,explanation}=await boundedRobotDecision(turnSeat,ctx.deal,hist,autoPassSeats,token));
+            if(!robotWorkIsCurrent(token)||allPassInProgress||boardIndex!==boardAtSchedule||isAuctionOver(hist)||currentTurnSeat(ctx.deal.dealer,hist)!==turnSeat||(serverKey&&serverKey!==remoteRobotKey(boardAtSchedule)))return;
+            if(!robotCallLegal(hist,call,turnSeat))throw Object.assign(Error('Annonce robot illégale'),{code:'illegal-call'});
+        }catch(err){
+            if(robotWorkIsCurrent(token)){
                 if(serverKey)setRemoteRobotFailure(boardAtSchedule,serverKey,err);
-                else console.error(`[PLAY/${robotEngineLabel()}] robot bloqué : moteur indisponible`, err);
-                return;
+                else rememberRobotFailure(ctx,err);
             }
+            return;
         }
-
-        // PONS est asynchrone : vérifier que rien n'a changé pendant son calcul.
-        if (allPassInProgress) return;
-        if (boardIndex !== boardAtSchedule) return;
-        if (auctionHistory.length !== historyLengthAtSchedule) return;
-        if (isAuctionOver(auctionHistory)) return;
-        if (currentTurnSeat(currentDeal().dealer, auctionHistory) !== turnSeat) return;
-        if(serverKey&&serverKey!==remoteRobotKey(boardAtSchedule))return;
-        if (!isCallLegal(auctionHistory, call, turnSeat)) {
-            if(serverKey){setRemoteRobotFailure(boardAtSchedule,serverKey,Object.assign(Error('illegal-call'),{code:'illegal-call'}));return;}
-            console.warn(`[Robot ${robotEngineLabel()}] annonce illégale reçue, repli Passe`, call);
-            call = 'PASS';
-            explanation = `${explanation || 'Moteur robot'} · annonce illégale rejetée par PLAY`;
-        }
-
-        applyCall(turnSeat, call, explanation);
-        peerConn.send({ type: 'call', boardIndex, seat: turnSeat, call, explanation });
-      } finally {
+        releaseRobotWork(token);
+        applyCall(turnSeat,call,explanation);
+        peerConn.send({type:'call',boardIndex:boardAtSchedule,seat:turnSeat,call,explanation});
+      }finally{
+          releaseRobotWork(token);
           if(serverKey&&remoteRobotScheduled.get(boardAtSchedule)===serverKey)remoteRobotScheduled.delete(boardAtSchedule);
           if(visibleTask&&localSefVisibleActive===visibleTask)localSefVisibleActive=null;
           renderRemoteCreoleStatus();
           if(visibleTask&&deals&&isFourRobotSefLive())maybeRobotBid();
           else if(deals&&isAuctionOver(auctionHistory))scheduleLocalSefPrecalc();
+          else if(myRole==='host'&&deals&&!robotContextCurrent(ctx))maybeRobotBid();
       }
-    }, delay);
+    },delay);
 }
 
 // ===== Écran de jeu =====

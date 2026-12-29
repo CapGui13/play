@@ -110,6 +110,7 @@ async function run(){
    assert.equal(await h.evaluate(()=>robotEngine),edition==='beta'?(process.env.PLAY_TEST_SL_MODEL?'brl-sl':'brl-rl'):'pons');
    // Robot may have bid before either human. Continue until completed, never
    // force robot decisions; this exercises the actual selected local engine.
+   let recoveryChecked=false;
    for(let i=0;i<30;i++){
      if(await h.evaluate(()=>isAuctionOver(auctionHistory)))break;
      const st=await h.evaluate(()=>({seat:currentTurnSeat(currentDeal().dealer,auctionHistory),hist:auctionHistory.length,seatAssignment}));
@@ -117,13 +118,29 @@ async function run(){
      if(owner){
        const target=owner==='host'?h:g;
        await target.waitForFunction(n=>auctionHistory.length===n,st.hist,{timeout:10000});
-       await target.evaluate(()=>uiMakeCall('PASS'));
+       if(process.env.PLAY_TEST_ROBOT_RECOVERY==='1'&&!recoveryChecked&&!st.seatAssignment['NESW'[('NESW'.indexOf(st.seat)+1)%4]]){
+         await h.evaluate(()=>{window.__realBrl=window.BrlEngine;window.__badRobotCalls=0;window.BrlEngine={...window.__realBrl,decideRobotCallForApp:async()=>{window.__badRobotCalls++;return{call:'BAD'}}};});
+         const call=await target.evaluate(()=>{const seat=currentTurnSeat(currentDeal().dealer,auctionHistory);for(const n of [1,2,3,4,5,6,7])for(const suit of ['C','D','H','S','NT'])if(isCallLegal(auctionHistory,n+suit,seat))return n+suit;return 'PASS';});
+         await target.evaluate(c=>uiMakeCall(c),call);
+         await h.locator('#robotRecoveryPanel button').waitFor({state:'visible',timeout:10000});
+         assert.equal(await h.evaluate(()=>auctionHistory.length),st.hist+1);
+         await g.waitForFunction(n=>auctionHistory.length===n,st.hist+1);
+         await h.evaluate(()=>{maybeRobotBid();maybeRobotBid();maybeRobotBid()});
+         await h.waitForTimeout(500);assert.equal(await h.evaluate(()=>window.__badRobotCalls),1);
+         await h.evaluate(()=>{window.BrlEngine=window.__realBrl;});
+         await h.locator('#robotRecoveryPanel button').click();
+         await h.waitForFunction(n=>auctionHistory.length>n,st.hist+1,{timeout:15000});
+         await g.waitForFunction(n=>auctionHistory.length>n,st.hist+1,{timeout:10000});
+         assert.equal(await h.locator('#robotRecoveryPanel').count(),0);
+         recoveryChecked=true;console.log('PASS real recovery UI: malformed model result is not broadcast, no automatic retry, explicit retry resumes verified SL');
+       }else await target.evaluate(()=>uiMakeCall('PASS'));
      }
      await h.waitForFunction(n=>auctionHistory.length>n,st.hist,{timeout:40000});
      assert(await h.evaluate(()=>{const over=isAuctionOver(auctionHistory),slots='NESW'.indexOf(currentDeal().dealer)+auctionHistory.length;return document.querySelector('#auctionLedgerBody').rows.length===(over?Math.max(1,Math.ceil(slots/4)):Math.floor(slots/4)+1);}));
 
    }
    assert(await h.evaluate(()=>isAuctionOver(auctionHistory)));
+   if(process.env.PLAY_TEST_ROBOT_RECOVERY==='1')assert(recoveryChecked,'robot recovery scenario not exercised');
    assert(await h.evaluate(()=>document.querySelector('#auctionLedgerBody').rows.length===Math.max(1,Math.ceil(('NESW'.indexOf(currentDeal().dealer)+auctionHistory.length)/4))));
 
    await g.waitForFunction(n=>auctionHistory.length===n,await h.evaluate(()=>auctionHistory.length));

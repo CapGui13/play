@@ -53,3 +53,27 @@ Relecture des 2 041 messages archivés 25–29 décembre, séquences PLAY et dé
 - Recette Chromium : 18 contrôles réels du chargement, relecture IDB, corruption des données/rejet/retentative, garde invité/Pons/réseau et diagnostic ; huit alertes réelles avec poids SL, deux camps, undo. Autres gates historiques, cache, menus, mobile, Creole/RL et Solo réussis ; 3 888 assertions SL.
 - Blackwood aux clés **non livré** : le prototype reste à part sur la branche research/brl-sl-rkcb-natural-audit, les alertes décrivent le comportement actuel aux As sur la séquence mesurée. Ne pas importer le pilote dans la distribution.
 - Reste convergence reprise d'erreur robot 8046d2d, secours direct physique sans serveur, recette et promotion finale.
+
+## Candidat V27 : reprise explicite après erreur robot
+Port du correctif normal 8046d2d pour PLAY2 sans écraser Creole/SEF ni le précalcul.
+- Verrou unique par donne et jeton, contexte public exact de l'historique, identité
+  de la partie, rôle, configuration, identité de la donne et signature locale.
+  Même longueur après undo ou remplacement de donne ne suffit plus.
+- Décision bornée à 60 s ; une réponse tardive est jetée. Le coordinateur SEF reçoit
+  également une fonction de validité pendant son travail. Aucun appel fantôme en
+  arrière-plan, aucun Passe substitué après erreur/malformed, seul le mode explicite
+  « passe en boucle » peut générer un Passe de ce type.
+- Bouton Réessayer visible, uniquement pour une erreur du contexte courant.
+  La préparation 4 robots continue les autres donnes même si une donne échoue ;
+  celle-ci reste incomplète jusqu'au nouvel essai. Remote CREOLE et son retry
+  existant conservés, journal et cadence locale/distance testés.
+- Gate nouveau : doublons, malformed/illégal, réponse tardive, timeout avec retry,
+  undo même longueur, changement rôle/moteur/donne, échec arrière-plan, invité.
+  Recette Chromium réelle : simulation d'une annonce invalide BRL-SL, aucune
+  annonce diffusée (2 clients), aucun retry automatique, bouton réessayer visible
+  et reprise du vrai modèle, partie terminée et reprise du host ; transport P2P
+  simulé, aucun appel cloud hors deux réservations 503 simulées.
+- 4 robots : Pons, SL et RL, 1/8/20/100 donnes, ancien comportement immédiat préservé ;
+  4 robots Creole cadence et pré-calcul historique conservés.
+- Reste : Blackwood aux clés séparé, test secours physique sans serveur et recette
+  de promotion sur PLAY normal. Aucune publication automatique.
