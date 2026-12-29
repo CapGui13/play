@@ -1,0 +1,21 @@
+# BRL-SL — alertes publiques, étude indépendante (29/12)
+Source de la version utilisée : SL blob Git a89b1dca483284d2b783f0ec5286c51c64091ba4, 14 725 276 octets, poids WBridge5 SAYC supervisés, inférence et masque PLAY exacts. Aucune modification du moteur, de ses décisions ou des paramètres. Trois campagnes distinctes : 2 000, 1 200, 2 000 mains d'ouvreur 15–17 équilibrées avec décision effective 1SA, partenaire pris sans chevauchement dans le paquet restant. Les deux premières en ouverture du donneur, la troisième avec 0–3 passes avant ouverture et vulnérabilités alternées. Résultats conditionnels à l'ouverture 1SA et au choix du répondant ; les tests ne sont pas un échantillon de toutes les enchères.
+
+| Enchère réponse à 1SA sans intervention | Observations de la main du BRL-SL | Retour attendu constaté |
+|---|---:|---:|
+| 2♣ | 915/915 au moins une majeure quatrième | Sous-échantillon 360 : 135 2♦ sans majeure, 96 2♥ sans 4♠, 96 2♠ sans 4♥, 33 2SA deux majeures quatrièmes ; tous cohérents |
+| 2♦ | 542/542 au moins 5♥ | 542/542 2♥ ou 3♥ |
+| 2♥ | 587/587 au moins 5♠ | 586/587 2♠ ou 3♠ |
+| 2♠ | 115/115 au moins 5 cartes dans une mineure | 114/115 3♣ |
+
+Ces indications sont signalées « probables », même lorsque l'échantillon est unanimement concordant. Pas de sens imposé après intervention, 2SA naturel, 3m, splinters ou tout historique non vérifié. 2♣ ouverture : garde-fou public au moins 20 H et aucune longueur promise par la garde ; 2♦ réponse à 2♣, test conditionnel 300 mains dont 107 réponses 2♦ de 0 à 6♦, donc réponse d'attente probable et non promesse de longueur.
+
+4SA après 1M–Passe–3M–Passe–4SA–Passe, 450 cas conditionnels indépendants (45 par majeure et nombre d'As), 5♣ 0/3 As, 5♦ 1/4, 5♥ 2, tous sans prise en compte du Roi d'atout. Le test ciblé impose le préfixe public, ne prétend pas prouver que le réseau demanderait toujours 4SA dans ces situations. Aucun Blackwood quantitatif ou séquence sans fit clairement établi n'est alerté. GC souhaite passer aux cinq clés ; c'est un chantier de modification du moteur distinct. Ne pas publier de conversion des réponses sans contrôler le demandeur, l'identification du fit, les suites, la Dame d'atout, les ambiguïtés 0/3 et 1/4 et les effets sur niveau. Quand une vraie adaptation est validée, mettre simultanément les alertes et les tests à jour.
+
+Recette candidate : 3 888 assertions (quatre donneurs, précédents passes, 23 types, séquences illégales, données privées inaccessibles, provenance de SL distincte de RL/FSP/Creole/humain). 232 anciennes assertions RL et 996 Creole inchangées. Chromium réel, vrais poids SL, quatre types de réponse 1SA dans deux rotations, 8 dialogues d'alerte ouverts et fermés puis retirés après undo, aucune erreur JS, aucun appel de production. Les alertes s'affichent pour les deux camps, jamais selon les cartes privées. Les scripts probes et fixtures sont conservés.
+
+## Chantier distinct : Blackwood cinq clés (30–41)
+
+Demande GC 29/12 18h29 : compter le Roi d'atout avec les As, et non changer uniquement l'alerte. Prototype non chargé par PLAY : `brl/brl-keycard-experiment.js`. Il traite le fit majeur explicite 1M–3M–4SA sans intervention, avec rotations et passes d'entrée, réponse 30–41 et Dame d'atout, décodage de la réponse par l'auteur du Blackwood. N'utilise que sa propre main et les enchères publiques. Ne pas publier ce prototype : décision de chelem conservatrice, pas de 5SA/7 ni demande de Dame ; ne couvre pas encore les séquences de contrôle longues, les fits mineurs ou les cas ambigus. Les parties anciennes devront garder le système épinglé à leur création. Le changement ne doit pas contaminer les paramètres du réseau ni les alertes historiques.
+
+`node tests/test-brl-keycard-experiment.cjs` : 39 676 assertions, 6 400 positions, réponses 30–41 exactes, 2 373 demandes robot admissibles, 572 réponses ambiguës, 278 décisions de petit chelem dont aucune avec deux clés manquantes. Ce n'est pas une validation de la réussite des chelems (contrôles extérieurs et qualité d'atout non prouvés). Les 16 demandes de 4SA de BRL-SL dans les archives Top16 (4 auto-jeu + 12 duels, mêmes quatre séquences) ne passent pas le filtre étroit : une extension et une campagne sur des séquences d'enchères réelles sont indispensables. Les alertes actuelles décrivent donc honnêtement le Blackwood aux As en attendant.

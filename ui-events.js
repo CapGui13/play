@@ -59,6 +59,7 @@
             case 'dismiss-ios-lock': return call('uiDismissIosLockScreenWarning');
             case 'report-bug': return call('uiReportBug');
             case 'report-entry-bug': return call('uiReportEntryBug');
+            case 'retry-creole-server': return call('uiRetryCreoleServer');
             case 'connection-details': return call('uiOpenConnectionDetails');
             case 'retry-save': return call('uiRetryPlaySave');
             case 'cancel-loading': return call('uiCancelLoading');
@@ -120,6 +121,7 @@
             case 'transfer-host': return call('uiTransferHost', el.dataset.participantId || '');
             case 'self-wizz': return call('uiSelfWizz');
             case 'send-wizz': return call('uiSendWizz', el.dataset.participantId || '', el);
+            case 'creole-convention': return call('uiShowCreoleConvention', Number(el.dataset.alertIndex));
             case 'select-bid-level': return call('uiSelectBidLevel', Number(el.dataset.level));
             case 'select-bid-strain': return call('uiSelectBidStrain', el.dataset.strain || '');
             case 'make-call': return call('uiMakeCall', el.dataset.call || '');
@@ -156,6 +158,7 @@
     function routeChange(el) {
         switch (el.dataset.uiChange) {
             case 'robot-mode': return call('uiSetRobotBiddingMode', !!el.checked);
+            case 'creole-auto-cache': return call('uiSetCreoleCacheEnabled', !!el.checked);
             case 'robot-engine': return call('uiSetRobotEngine', el.value);
             case 'robot-short-nt': return call('uiSetRobotShortNtMode', !!el.checked);
             case 'randomize-deals': return call('uiToggleRandomizeDeals');

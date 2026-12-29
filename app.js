@@ -1,3 +1,11 @@
+// SEF candidate: disabled in all source builds until explicitly released to PLAY-beta.
+const CREOLE_SEF_BETA_BUILD = false;
+const BRL_RL_BETA_BUILD = false;
+// V24: keep experimental engines for exact historical room replays, not new selections.
+const PLAY_BETA_SL_ONLY_MENU = false;
+// Promotion candidate: stable engine menu without beta storage/diagnostic/engine flags.
+const PLAY_NORMAL_CONVERGED_BUILD = true;
+const PLAY_APP_BUILD = 'source';
 // app.js — État de l'application et rendu de l'interface.
 // S'appuie sur bidding-rules.js (logique pure), deal-parser.js (lecture PBN/LIN)
 // et peer-connection.js (connexion WebRTC) chargés avant ce fichier.
@@ -12,9 +20,6 @@
 //
 // TOPOLOGIE : à partir de 2 invités, les invités ne sont jamais connectés entre eux —
 // l'hôte relaie tout message reçu d'un invité vers les autres (voir relayIfHost).
-
-// Le workflow Pages marque le code réellement chargé, indépendamment du SW actif.
-const PLAY_APP_BUILD = 'source';
 
 const SUIT_SYMBOLS = { S: '♠', H: '♥', D: '♦', C: '♣' };
 const SUIT_CLASSES = { S: 'spades', H: 'hearts', D: 'diamonds', C: 'clubs' };
@@ -959,7 +964,8 @@ const PLAY_PROTOCOL_CAPABILITIES = Object.freeze([
     'contract-chance-sync-v1',
     'contract-chance-collab-v1',
     'contract-chance-adaptive-v1',
-    'contract-chance-declarer-split-v1'
+    'contract-chance-declarer-split-v1',
+    'creole-server-live-v1'
 ]);
 
 let hostPeerProtocolInfo = null;
@@ -1089,29 +1095,129 @@ let robotBiddingMode = loadBoolPref('bridgeBidRobotPassOnly', false) ? 'passOnly
 // Variante système optionnelle : les robots actifs jouent une ouverture de 1SA faible
 // (12-14H au lieu de 15-17H). Seule la branche issue d'une vraie ouverture de 1SA est
 // adaptée ; toutes les autres enchères continuent d'être décidées par PONS inchangé.
-let robotShortNtMode = loadBoolPref('bridgeBidRobotShortNT', false);
+// Feature flag: preservée pour réactivation future, non proposée dans la bêta.
+const ROBOT_SHORT_NT_UI_ENABLED = false;
+let robotShortNtMode = ROBOT_SHORT_NT_UI_ENABLED && loadBoolPref('bridgeBidRobotShortNT', false);
 
-// Moteur d'enchères sélectionné dans le salon. PONS reste le choix par défaut pour
-// préserver le comportement des sessions existantes. BRL-RL-FSP est volontairement
-// désactivé dans PLAY : toute ancienne préférence qui le sélectionnait est migrée vers BRL-SL.
+// Creole est un choix utilisateur unique ; le routage local/serveur est
+// interne. Migrer les anciennes préférences et salons vers le mode automatique
+// sans modifier les choix explicites PONS ou BRL-SL.
 function normalizeRobotEngine(value) {
     if (value === 'brl-rl-fsp') return 'brl-sl';
-    return ['pons', 'brl-sl'].includes(value) ? value : 'pons';
+    if (PLAY_NORMAL_CONVERGED_BUILD) return ['pons','brl-sl'].includes(value) ? value : 'pons';
+    if (value === 'creole' || value === 'creole-server') return 'creole-auto';
+    return (['pons', 'brl-sl', 'creole-auto'].includes(value) || (BRL_RL_BETA_BUILD && value === 'brl-rl')) ? value : 'pons';
 }
-let robotEngine = normalizeRobotEngine(loadStringPref('bridgeBidRobotEngine', 'pons'));
+function stableBetaEnginesOnly(){return PLAY_NORMAL_CONVERGED_BUILD || (typeof PLAY_BETA_SL_ONLY_MENU !== 'undefined' && PLAY_BETA_SL_ONLY_MENU);}
+function localRoomPinningEnabled(){return BRL_RL_BETA_BUILD || PLAY_NORMAL_CONVERGED_BUILD;}
+function selectableRobotEngine(value){return !stableBetaEnginesOnly() || ['pons','brl-sl'].includes(value);}
+const DEFAULT_ROBOT_ENGINE = stableBetaEnginesOnly() ? 'brl-sl' : BRL_RL_BETA_BUILD ? 'brl-rl' : 'creole-auto';
+function preferredRobotEngine(){return stableBetaEnginesOnly() ? DEFAULT_ROBOT_ENGINE : normalizeRobotEngine(loadStringPref('bridgeBidRobotEngine', DEFAULT_ROBOT_ENGINE));}
+let robotEngine = preferredRobotEngine();
+// Only the beta remembers the selection that preceded BRL-RL; legacy V15
+// snapshots did not record local engines. Never apply a later RL preference
+// retroactively to a legacy room whose engine is not recorded.
+const LEGACY_LOCAL_ENGINE_PREF = PLAY_NORMAL_CONVERGED_BUILD ? 'bridgeBidRobotEnginePreStableV1' : 'bridgeBidRobotEnginePreBrlRl';
+const localRoomEngineValue = value => ['pons','brl-sl',...(BRL_RL_BETA_BUILD?['brl-rl']:[])].includes(value) ? value : null;
+let roomLocalRobotEngine = null;
+function legacyLocalRoomEngineFallback() {
+    // Derive legacy untagged rooms from an actually stored preference, never
+    // from the new default BRL-RL. A fresh browser retains the old Pons fallback.
+    const stored = normalizeRobotEngine(loadStringPref('bridgeBidRobotEngine', 'creole-auto'));
+    return stored === 'brl-sl' || stored === 'brl-rl' ? 'brl-sl' : 'pons';
+}
+if (localRoomPinningEnabled() && !loadStringPref(LEGACY_LOCAL_ENGINE_PREF, '')) {
+    saveStringPref(LEGACY_LOCAL_ENGINE_PREF, legacyLocalRoomEngineFallback());
+}
+function localRoomEngineMetadata() {
+    return localRoomPinningEnabled() && roomLocalRobotEngine ? {localRobotEngine: roomLocalRobotEngine} : {};
+}
+function restoreLocalRoomEngine(snapshot, roomCode) {
+    if (!localRoomPinningEnabled()) return;
+    // Normal historic deferred tables have always used Pons on the server.
+    if (PLAY_NORMAL_CONVERGED_BUILD && snapshot?.deferredRoomMode === true) {roomLocalRobotEngine='pons';robotEngine='pons';return;}
+    let recorded = localRoomEngineValue(snapshot?.localRobotEngine);
+    if (!recorded && roomCode) {
+        try { recorded = localRoomEngineValue(readResumableHostState(String(roomCode))?.localRobotEngine); } catch (_) {}
+    }
+    const legacy = loadStringPref(LEGACY_LOCAL_ENGINE_PREF, legacyLocalRoomEngineFallback());
+    roomLocalRobotEngine = recorded || (legacy === 'brl-sl' ? 'brl-sl' : 'pons');
+    robotEngine = roomLocalRobotEngine;
+}
+function isServerCapableEngine(engine=robotEngine){return engine==='creole-server'||engine==='creole-auto';}
+
+// Enchères Creole SEF : hôte live uniquement, de un à quatre robots.
+// Aucun autre profil Creole n'est proposé en bêta.
+function creoleSefDisplayEligible(engine = robotEngine) {
+    if (!CREOLE_SEF_BETA_BUILD || myRole !== 'host' || robotBiddingMode === 'passOnly' ||
+        !['creole', 'creole-auto', 'creole-server'].includes(engine)) return false;
+    const robotSeats = deals ? autoPassSeats : SEATS.filter(seat => !seatAssignment[seat]);
+    const deferred = deals ? deferredRoomMode : SEATS.some(seat => seatAssignment[seat] === SEAT_PENDING);
+    if (deferred || !sefRobotSeatsSupported(robotSeats)) return false;
+    if (deals) {
+        const deal = deals[boardIndex], key = sefBoardKey(deal, robotSeats);
+        if (!key || sefLegacyBoards.has(key)) return false;
+        // Une ancienne donne sans journal vérifié peut rester native. Ne pas
+        // annoncer SEF sur une reprise qu'on sait inéligible.
+        try {
+            if (sessionStorage.getItem(sefJournalStorageKey(key) + ':legacy') === '1') return false;
+            const history = deal.auctionHistory || [];
+            if (history.some(entry => robotSeats.includes(entry.seat))) {
+                const journal = JSON.parse(sessionStorage.getItem(sefJournalStorageKey(key)) || 'null');
+                if (!Array.isArray(journal) || !history.every((entry, i) => !robotSeats.includes(entry.seat) ||
+                    journal.some(r => r.at === i && r.seat === entry.seat && r.call === entry.call))) return false;
+            }
+        } catch (_) {
+            if ((deal.auctionHistory || []).some(entry => robotSeats.includes(entry.seat))) return false;
+        }
+    }
+    return true;
+}
 
 function robotEngineLabel(engine = robotEngine) {
-    if (engine === 'brl-sl') return 'BRL-SL';
-    if (engine === 'brl-rl-fsp') return 'BRL-RL-FSP';
-    return 'PONS';
+    if (['creole-auto', 'creole', 'creole-server'].includes(engine)) return CREOLE_SEF_BETA_BUILD ? 'Creole SEF' : 'Creole';
+    if (engine === 'brl-rl' && BRL_RL_BETA_BUILD) return 'BRL-RL';
+    if (engine === 'brl-sl' || engine === 'brl-rl-fsp') return stableBetaEnginesOnly() ? 'BRL-SL (WBridge5)' : 'BRL';
+    return 'Pons';
+}
+
+function updateRobotEngineLabels() {
+    const select = document.getElementById('robotEngineSelect');
+    if (!select) return;
+    const option = select.querySelector?.('option[value="creole-auto"]');
+    const eligible = creoleSefDisplayEligible('creole-auto');
+    const seats = deals ? autoPassSeats : SEATS.filter(seat => !seatAssignment[seat]);
+    const deferred = deals ? deferredRoomMode : SEATS.some(seat => seatAssignment[seat] === SEAT_PENDING);
+    const detail = eligible
+        ? 'Creole SEF : donnes live, de un à quatre robots.'
+        : robotBiddingMode === 'passOnly' ? 'Robots désactivés.'
+        : !seats?.length ? 'Aucun robot : le moteur est inactif.'
+        : deferred ? 'Creole SEF indisponible en différé. Avec des robots, choisissez Pons.'
+        : deals && CREOLE_SEF_BETA_BUILD ? 'Creole SEF : ancienne donne non vérifiable. Historique conservé ; recommencez l’enchère ou passez à une autre donne.'
+        : 'Creole SEF réservé aux salles live.';
+    if (option) {
+        const label = CREOLE_SEF_BETA_BUILD ? 'Creole SEF' : 'Creole';
+        if (option.textContent !== label) option.textContent = label;
+        option.title = detail;
+    }
+    const selected = select.value === 'creole-auto';
+    select.title = selected ? detail : '';
+    select.setAttribute('aria-label', "Moteur d'enchères des robots" + (selected ? '. ' + detail : ''));
 }
 
 function updateRobotEngineOptionUi() {
     const select = document.getElementById('robotEngineSelect');
     if (select) {
-        select.value = normalizeRobotEngine(robotEngine);
+        const rlOption = select.querySelector?.('option[value=brl-rl]');
+        if (rlOption) { rlOption.hidden = !BRL_RL_BETA_BUILD || stableBetaEnginesOnly(); rlOption.disabled = rlOption.hidden; }
+        if (stableBetaEnginesOnly()) {
+            const retired = select.querySelector?.('option[value=creole-auto]');
+            if (retired) { retired.hidden = true; retired.disabled = true; }
+        }
+        select.value = selectableRobotEngine(robotEngine) ? normalizeRobotEngine(robotEngine) : '';
         select.disabled = robotBiddingMode === 'passOnly';
     }
+    updateRobotEngineLabels();
     const shortNtCheckbox = document.getElementById('robotShortNtModeCheckbox');
     if (shortNtCheckbox) {
         shortNtCheckbox.checked = !!robotShortNtMode;
@@ -1120,28 +1226,477 @@ function updateRobotEngineOptionUi() {
             ? 'Variante PONS : ouverture de 1SA faible 12-14H'
             : 'La variante 1SA faible est disponible avec PONS uniquement.';
     }
+    updateAutoCacheUi();
 }
 
 async function ensureBrlClientReady(engine = robotEngine) {
     if (!window.BrlEngine || typeof window.BrlEngine.ensureReady !== 'function') {
         throw new Error('Moteur BRL navigateur absent');
     }
-    const model = engine === 'brl-sl' ? 'sl' : 'rl-fsp';
+    const model = window.BrlEngine.modelNameFromEngine(engine);
     return window.BrlEngine.ensureReady(model);
+}
+
+// Creole: option live. Unique tentative active, progrès réels et échéances bornées.
+let creoleEngine = null;
+let creoleModulePromise = null;
+let creoleModuleRetry = 0;
+let creoleLoadPromise = null;
+let creoleBootAttempt = null;
+let creoleLoadState = 'idle';
+let creoleLoadStage = '';
+let creoleFailureText = '';
+let creoleFreshNext = false;
+let creoleAutoPreloadRoom = null;
+const CREOLE_BOOT_TOTAL_MS = 120000;
+const CREOLE_STAGE_MS = {
+    sw: 5500, module: 25000, 'worker-start': 25000, 'worker-ready': 10000,
+    'wasm-download': 30000, 'model-download': 30000, 'session-init': 45000
+};
+const CREOLE_STAGE_LABELS = {
+    sw: 'Préparation du cache local',
+    module: 'Chargement des composants Creole',
+    'worker-start': 'Démarrage du moteur en arrière-plan',
+    'worker-ready': 'Moteur en arrière-plan démarré',
+    'wasm-download': 'Téléchargement de WebAssembly',
+    'model-download': 'Téléchargement du modèle',
+    'session-init': 'Compilation WebAssembly et initialisation du modèle',
+    ready: 'Moteur prêt'
+};
+function updateCreoleLobbyStatus() {
+    const el = document.getElementById('creoleEngineStatus');
+    const pons = document.getElementById('ponsEngineStatus');
+    const diag = document.getElementById('creoleEngineDiagnostic');
+    const serverSelected = myRole === 'host' && isServerCapableEngine();
+    const selected = myRole === 'host' && (robotEngine === 'creole' || serverSelected);
+    if (pons) pons.style.display = selected ? 'none' : '';
+    if (diag) diag.hidden = !selected || serverSelected || creoleLoadState !== 'error';
+    if (!el) return;
+    el.hidden = !selected;
+    if (!selected) return;
+    if (serverSelected) {
+        if(robotEngine==='creole-auto'){
+            el.textContent='Creole : '+(robotBiddingMode==='passOnly'?'robots désactivés.':creoleEngine?.isReady()?'moteur local prêt.':autoCacheState==='ready'?(creoleLoadState==='error'?'serveur disponible ; moteur local indisponible.':'cache prêt ; initialisation locale en cours.'):autoCacheState==='loading'?'serveur disponible ; '+autoCacheDetail:remoteCreoleFailure||'serveur, sans attendre le téléchargement.');
+            el.className='wbridge-status '+(creoleEngine?.isReady()||remoteCreoleEngine?.isReady()?'is-online':'is-offline');
+            if(diag)diag.hidden=true;return;
+        }
+        const text = robotBiddingMode === 'passOnly' ? 'Robots désactivés.' : remoteCreoleFailure || remoteCreoleStage || 'Aucun téléchargement du modèle. Solo ou live : l’hôte doit rester connecté ; invités sur cette bêta.';
+        el.textContent = 'Creole serveur : ' + text;
+        el.className = 'wbridge-status ' + (remoteCreoleEngine?.isReady() ? 'is-online' : 'is-offline');
+        if(diag) diag.hidden=true;
+        return;
+    }
+    const state = robotBiddingMode === 'passOnly' ? 'off' :
+        creoleEngine?.isReady() ? 'ready' : (creoleLoadState === 'ready' ? 'idle' : creoleLoadState);
+    const messages = {
+        off: 'Robots désactivés.',
+        idle: 'Creole : prêt à charger (~64 Mio au premier chargement).',
+        loading: 'Creole : ' + (creoleLoadStage || 'préparation…'),
+        ready: 'Creole : moteur prêt.',
+        error: 'Creole : ' + creoleFailureText + ' Relance pour réessayer.'
+    };
+    el.className = `wbridge-status ${state === 'ready' ? 'is-online' : 'is-offline'}`;
+    el.textContent = messages[state] || messages.idle;
+}
+function creoleStageLabel(stage, loaded, total) {
+    const label = CREOLE_STAGE_LABELS[stage] || 'Préparation Creole';
+    if (!(Number.isFinite(loaded) && Number.isFinite(total) && total > 0)) return label;
+    const percent = Math.floor(Math.max(0, Math.min(1, loaded / total)) * 100);
+    return `${label} : ${percent} % (${(loaded / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} Mio)`;
+}
+function clearCreoleAttemptTimers(a) {
+    clearTimeout(a.totalTimer); clearTimeout(a.stageTimer);
+    document.removeEventListener('visibilitychange', a.onVisibility);
+}
+function settleCreoleAttempt(a, error = null, cancelled = false) {
+    if (creoleBootAttempt !== a) return;
+    creoleBootAttempt = null;
+    creoleLoadPromise = null;
+    clearCreoleAttemptTimers(a);
+    if (!error) {
+        creoleEngine = a.engine; creoleLoadState = 'ready'; creoleLoadStage = 'Moteur prêt';
+        creoleFreshNext = false;
+        recordPlayPerfMilestone('creole-ready');
+        updateCreoleLobbyStatus(); a.resolve(creoleEngine);
+        if(robotEngine==='creole-auto'&&myRole==='host'&&creoleServerRoom){renderRemoteCreoleStatus();scheduleLocalSefPrecalc();}
+        return;
+    }
+    if (a.engine) a.engine.destroy(cancelled ? 'boot-cancelled' : 'boot-failed');
+    if (creoleEngine === a.engine) creoleEngine = null;
+    const code = String(error.code || 'boot-error').replace(/[^a-z0-9-]/gi, '').slice(0, 40) || 'boot-error';
+    const stage = a.stage || 'module';
+    if (cancelled) {
+        creoleLoadState = 'idle'; creoleLoadStage = '';
+        recordPlayPerfMilestone('creole-cancelled-' + stage);
+    } else {
+        creoleLoadState = 'error';
+        const timedOut = code.includes('timeout');
+        creoleFailureText = timedOut ? 'Délai dépassé : ' + (CREOLE_STAGE_LABELS[stage] || 'chargement') + '.'
+            : 'Échec : ' + (CREOLE_STAGE_LABELS[stage] || 'chargement') + '.';
+        if (stage === 'module' && timedOut) creoleFailureText += ' Si le composant reste bloqué, recharge la page.';
+        // Reprendre une entrée en cache existante après un simple délai/une annulation.
+        // Si un asset ou la session a échoué, une retentative explicite revalide les gros fichiers.
+        if (!timedOut && (/^(wasm|model)-/.test(code) || stage === 'session-init')) creoleFreshNext = true;
+        recordPlayPerfMilestone('creole-failed-' + code + '-' + stage);
+    }
+    updateCreoleLobbyStatus(); a.reject(error);
+}
+function checkCreoleDeadline(a) {
+    if (creoleBootAttempt !== a) return false;
+    const now = Date.now();
+    const code = now >= a.deadline ? 'total-timeout' : now >= a.stageDeadline ? 'stage-timeout' : '';
+    if (code) {
+        settleCreoleAttempt(a, Object.assign(Error(code), { code }));
+        return false;
+    }
+    return true;
+}
+function setCreoleStage(a, stage, loaded, total) {
+    if (!checkCreoleDeadline(a) || !(stage in CREOLE_STAGE_MS)) return;
+    const changed = a.stage !== stage;
+    const hasBytes = Number.isFinite(loaded) && Number.isFinite(total) && total > 0;
+    if (!changed && hasBytes && loaded < a.loaded) return;
+    const advances = changed || (hasBytes && loaded > a.loaded);
+    if (changed) {
+        a.stage = stage; a.loaded = 0; a.bucket = -1;
+        recordPlayPerfMilestone('creole-stage-' + stage);
+    }
+    if (hasBytes) {
+        a.loaded = loaded;
+        const bucket = Math.floor(Math.min(100, loaded / total * 100) / 10) * 10;
+        if (bucket > a.bucket) {
+            a.bucket = bucket;
+            recordPlayPerfMilestone('creole-' + stage + '-' + bucket + 'pct');
+        }
+    }
+    if (advances) {
+        a.stageDeadline = Math.min(a.deadline, Date.now() + CREOLE_STAGE_MS[stage]);
+        clearTimeout(a.stageTimer);
+        a.stageTimer = setTimeout(() => checkCreoleDeadline(a), Math.max(0, a.stageDeadline - Date.now()));
+    }
+    creoleLoadStage = creoleStageLabel(stage, loaded, total);
+    if (robotEngine === 'creole') updatePlayLoadingStage('engine', creoleLoadStage);
+    updateCreoleLobbyStatus();
+}
+function cancelCreoleBoot() {
+    const a = creoleBootAttempt;
+    if (a) settleCreoleAttempt(a, Object.assign(Error('boot-cancelled'), { code: 'boot-cancelled' }), true);
+}
+// Automatic mode: prefetch immutable assets, independent of server inference.
+// Download by default on mobile and desktop; honor explicit opt-out and constrained connections.
+let autoCacheWorker=null,autoCacheState='idle',autoCacheDetail='',autoCacheTimer=null;
+let autoCacheEnabled=loadBoolPref('bridgeBidCreoleCacheEnabled',true);
+function updateAutoCacheUi(){
+ // La préparation est invisible dans l'écran d'accueil et le salon.
+ // L'option de désactivation reste accessible depuis le diagnostic explicite.
+ const box=document.getElementById('entryDiagnosticCreoleCache');
+ if(box)box.checked=autoCacheEnabled;
+ updateCreoleLobbyStatus();
+}
+function cancelAutoCache(){
+ if(autoCacheWorker){autoCacheWorker.terminate();autoCacheWorker=null;}
+ clearTimeout(autoCacheTimer);autoCacheTimer=null;
+ if(autoCacheState==='loading')autoCacheState='idle';
+}
+function autoMayDownload(){return autoCacheEnabled&&navigator.onLine!==false&&!isConstrainedNetworkForPreload()&&document.visibilityState==='visible';}
+function uiSetCreoleCacheEnabled(enabled){
+ autoCacheEnabled=!!enabled;saveBoolPref('bridgeBidCreoleCacheEnabled',autoCacheEnabled);
+ if(!enabled){cancelAutoCache();if(robotEngine==='creole-auto')cancelCreoleBoot();}
+ else if(robotEngine==='creole-auto'){if(autoCacheState==='error'||autoCacheState==='missing')autoCacheState='idle';if(creoleLoadState==='error')creoleLoadState='idle';prepareAutoCache();}
+ updateAutoCacheUi();
+}
+function prepareAutoCache(){
+ if(robotEngine!=='creole-auto'||robotBiddingMode==='passOnly'||myRole==='guest'||document.visibilityState!=='visible'||(!myRole&&new URLSearchParams(location.search).has('room')))return;
+ if(myRole==='host'&&seatAssignment&&SEATS.every(s=>seatAssignment[s])){cancelAutoCache();return;}
+ const allow=autoMayDownload();
+ if(autoCacheState==='ready'){if(myRole==='host'&&!creoleEngine?.isReady()&&creoleLoadState!=='error')ensureCreoleClientReady().catch(()=>{});return;}
+ if(autoCacheWorker||autoCacheState==='error'||(autoCacheState==='missing'&&!allow))return;
+ let worker;try{worker=new Worker(new URL('./creole/v1/cache-preload-worker.mjs',document.baseURI),{type:'module'});}catch(_){autoCacheState='error';updateAutoCacheUi();return;}
+ autoCacheWorker=worker;autoCacheState='loading';autoCacheDetail='préparation du cache local…';updateAutoCacheUi();
+ const finish=state=>{if(autoCacheWorker!==worker)return;clearTimeout(autoCacheTimer);autoCacheTimer=null;worker.terminate();autoCacheWorker=null;autoCacheState=state;updateAutoCacheUi();if(state==='ready'&&myRole==='host'&&robotEngine==='creole-auto')ensureCreoleClientReady().catch(()=>{});
+  // A mobile user can opt in while the initial cache-only worker is still running.
+  // Once it releases its slot, honor that new preference exactly once, without retrying
+  // a download-enabled worker or bypassing the normal eligibility/visibility checks.
+  else if(state==='missing'&&!allow&&autoMayDownload())prepareAutoCache();
+ };
+ worker.onmessage=({data})=>{if(autoCacheWorker!==worker)return;if(data.kind==='progress'){autoCacheDetail=creoleStageLabel(data.asset+'-download',data.loaded,data.total);updateCreoleLobbyStatus();}else if(['ready','missing','error'].includes(data.kind))finish(data.kind);};
+ worker.onerror=()=>finish('error');autoCacheTimer=setTimeout(()=>finish('error'),300000);
+ worker.postMessage({kind:'prepare',download:allow});
+}
+// The newly selected default engine inherits the transparent preparation
+// formerly specific to Creole. No server admission; guests never fetch weights.
+let brlAutoPreloadPending=null,brlAutoPreloadRetryAfter=0;
+function prepareBrlAutoPreload(){
+    if(robotEngine!=='brl-sl'||!stableBetaEnginesOnly()||robotBiddingMode==='passOnly'||
+       myRole==='guest'||document.visibilityState!=='visible'||navigator.onLine===false||
+       isConstrainedNetworkForPreload()||(!myRole&&new URLSearchParams(location.search).has('room')))return null;
+    if(myRole==='host'&&seatAssignment&&SEATS.every(s=>seatAssignment[s]))return null;
+    if(!window.BrlEngine||window.BrlEngine.isReady('sl'))return null;
+    if(brlAutoPreloadPending)return brlAutoPreloadPending;
+    if(Date.now()<brlAutoPreloadRetryAfter)return null;
+    brlAutoPreloadPending=ensureBrlClientReady('brl-sl').then(()=>{
+        recordPlayPerfMilestone('brl-sl-preload-ready');
+    }).catch(()=>{
+        // Throttle optional automatic retries. An explicit robot decision
+        // remains free to retry immediately and retains normal error handling.
+        brlAutoPreloadRetryAfter=Date.now()+60000;
+        recordPlayPerfMilestone('brl-sl-preload-failed');
+    }).finally(()=>{brlAutoPreloadPending=null;});
+    return brlAutoPreloadPending;
+}
+function scheduleAutoLandingPreload(){
+ if(new URLSearchParams(location.search).has('room')||myRole==='guest')return;
+ const run=()=>{if(document.body.classList.contains('on-landing-screen')||document.getElementById('screen-landing')?.style.display!=='none'){prepareAutoCache();prepareBrlAutoPreload();}};
+ if(window.requestIdleCallback)requestIdleCallback(run,{timeout:2500});else setTimeout(run,1200);
+}
+// The explicit-local mode keeps its stricter preloading policy. Auto mode has its own
+// non-blocking cache worker above, including the landing page.
+function scheduleCreoleLobbyPreload(explicit = false) {
+    if(robotEngine==='brl-sl'){prepareBrlAutoPreload();return;}
+    if(robotEngine==='creole-auto'){prepareAutoCache();return;}
+    if (myRole !== 'host' || robotEngine !== 'creole' || robotBiddingMode === 'passOnly') return;
+    if (!explicit) {
+        if (!currentRoomCode || navigator.onLine === false || isConstrainedNetworkForPreload() ||
+            creoleAutoPreloadRoom === currentRoomCode || !SEATS.some(seat => !seatAssignment[seat])) return;
+        creoleAutoPreloadRoom = currentRoomCode;
+    }
+    ensureCreoleClientReady().catch(error => {
+        if (error.code !== 'boot-cancelled') console.warn('[PLAY/Creole] préparation interrompue', error.code || 'boot-error');
+    });
+}
+// Wait briefly for the cache controller only on selection.
+async function waitForCreoleServiceWorker() {
+    if (!('serviceWorker' in navigator) || navigator.serviceWorker.controller) return;
+    await new Promise(resolve => {
+        let timer;
+        const finish = () => { clearTimeout(timer); navigator.serviceWorker.removeEventListener('controllerchange', finish); resolve(); };
+        navigator.serviceWorker.addEventListener('controllerchange', finish, { once: true });
+        timer = setTimeout(finish, 4500);
+        if (navigator.serviceWorker.controller) finish();
+    });
+}
+// Native import() cannot be aborted; timeout detaches the attempt, without starting
+// a second import or worker. A retry joins an unresolved import, or uses a new URL
+// after a definitive rejection. If the import is stuck, the UI recommends a reload.
+function importCreoleAdapter() {
+    const url = new URL(CREOLE_SEF_BETA_BUILD?'./creole/v1/play-adapter-sef.mjs':'./creole/v1/play-adapter.mjs', document.baseURI);
+    if (creoleModuleRetry) url.searchParams.set('boot', String(creoleModuleRetry));
+    return import(url.href);
+}
+function getCreoleAdapter() {
+    if (!creoleModulePromise) {
+        const promise = importCreoleAdapter().catch(error => {
+            if (creoleModulePromise === promise) { creoleModulePromise = null; creoleModuleRetry++; }
+            throw Object.assign(Error('module-import'), { code: 'module-import' });
+        });
+        creoleModulePromise = promise;
+    }
+    return creoleModulePromise;
+}
+function ensureCreoleClientReady() {
+    if (creoleEngine?.isReady()) return Promise.resolve(creoleEngine);
+    if (creoleLoadPromise) return creoleLoadPromise;
+    if (creoleEngine) { creoleEngine.destroy(); creoleEngine = null; }
+    const a = { deadline: Date.now() + CREOLE_BOOT_TOTAL_MS, stageDeadline: Infinity };
+    a.onVisibility = () => {
+        if (creoleBootAttempt !== a) return;
+        recordPlayPerfMilestone(document.visibilityState === 'visible' ? 'creole-visible' : 'creole-hidden');
+        checkCreoleDeadline(a);
+    };
+    creoleBootAttempt = a;
+    creoleLoadPromise = new Promise((resolve, reject) => { a.resolve = resolve; a.reject = reject; });
+    const output = creoleLoadPromise;
+    creoleLoadState = 'loading'; creoleLoadStage = '';
+    recordPlayPerfMilestone('creole-start');
+    recordPlayPerfMilestone(document.visibilityState === 'visible' ? 'creole-visible' : 'creole-hidden');
+    if (creoleFreshNext) recordPlayPerfMilestone('creole-fresh-assets');
+    a.totalTimer = setTimeout(() => checkCreoleDeadline(a), CREOLE_BOOT_TOTAL_MS);
+    document.addEventListener('visibilitychange', a.onVisibility);
+    // Side task may settle late after cancellation; identity and wall-clock guards
+    // forbid any side effects (worker startup, ready state, room launch).
+    (async () => {
+        if (!creoleModulePromise) {
+            setCreoleStage(a, 'sw');
+            await waitForCreoleServiceWorker();
+            if (!checkCreoleDeadline(a)) return;
+        }
+        setCreoleStage(a, 'module');
+        const m = await getCreoleAdapter();
+        if (!checkCreoleDeadline(a)) return;
+        setCreoleStage(a, 'worker-start');
+        a.engine = m.createCreoleEngine({
+            freshAssets: creoleFreshNext,
+            cachedOnly: robotEngine==='creole-auto',
+            onProgress: data => setCreoleStage(a, data.stage, data.loaded, data.total)
+        });
+        await a.engine.preload();
+        if (checkCreoleDeadline(a)) settleCreoleAttempt(a);
+    })().catch(error => {
+        if (checkCreoleDeadline(a)) settleCreoleAttempt(a, error);
+    });
+    return output;
+}
+
+// Creole serveur : uniquement l'hôte live, aucune requête depuis les invités.
+let creoleServerRoom = false;
+let remoteCreoleEngine = null, remoteCreoleModule = null, remoteCreoleBoot = null, remoteCreoleEpoch = 0;
+let remoteCreoleStage = '', remoteCreoleFailure = '', remoteCreoleTimer = null;
+const remoteRobotFailures = new Map(), remoteRobotScheduled = new Map();
+function isRemoteCreoleRoom() { return creoleServerRoom === true; }
+function remoteErrorText(err) {
+    if(err?.code==='host-required')return 'L’autorité hôte n’est plus disponible.';
+    if(err?.code==='resume-sef-history-unverified')return 'Ancienne donne sans journal Creole SEF vérifiable. Historique conservé : recommencez l’enchère de cette donne ou passez à une autre.';
+    if(err?.code==='sef-configuration-incompatible')return 'Creole SEF requiert une salle live et des robots actifs. En différé, choisissez Pons au lancement.';
+    return remoteCreoleModule?.remoteCreoleMessage(err) || 'Creole serveur indisponible.';
+}
+function isTerminalSefFailure(err){return ['resume-sef-history-unverified','sef-configuration-incompatible'].includes(err?.code);}
+function cancelServerCreole() {
+    if(CREOLE_SEF_BETA_BUILD)cancelSefBoardRuntime();
+    remoteCreoleEpoch++; remoteCreoleEngine?.destroy(); remoteCreoleEngine = null; remoteCreoleBoot = null;
+    remoteCreoleStage = ''; remoteCreoleFailure = ''; remoteRobotFailures.clear(); remoteRobotScheduled.clear();
+    if (remoteCreoleTimer) { clearInterval(remoteCreoleTimer); remoteCreoleTimer = null; }
+}
+function ensureServerCreoleReady() {
+    if (myRole !== 'host' || !isServerCapableEngine()) return Promise.reject(Object.assign(Error('hôte live requis'), {code:'host-required'}));
+    if (remoteCreoleEngine?.isReady()) return Promise.resolve(remoteCreoleEngine);
+    if (remoteCreoleBoot) return remoteCreoleBoot;
+    const epoch = remoteCreoleEpoch;
+    const check = () => { if (epoch !== remoteCreoleEpoch || myRole !== 'host' || !isServerCapableEngine()) throw Object.assign(Error('cancelled'), {code:'cancelled'}); };
+    const p = (async () => {
+        remoteCreoleFailure = ''; remoteCreoleStage = 'Connexion au serveur…'; updateCreoleLobbyStatus();
+        if (!remoteCreoleModule) {
+            let timer; try { remoteCreoleModule = await Promise.race([import(new URL(CREOLE_SEF_BETA_BUILD?'./creole/v1/server-adapter-sef.mjs':'./creole/v1/server-adapter.mjs', document.baseURI).href),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error('timeout'),{code:'timeout'})),15000);})]); } finally {clearTimeout(timer);}
+        }
+        check();
+        if (!remoteCreoleEngine) remoteCreoleEngine = remoteCreoleModule.createRemoteCreoleEngine({sefResearch:CREOLE_SEF_BETA_BUILD,onState: stage => {
+            if (epoch !== remoteCreoleEpoch) return; remoteCreoleStage=stage; updatePlayLoadingStage('engine',stage); updateCreoleLobbyStatus();
+        }});
+        await remoteCreoleEngine.preload(); check(); remoteCreoleStage='Moteur prêt.'; updateCreoleLobbyStatus(); return remoteCreoleEngine;
+    })().catch(err=>{if(epoch===remoteCreoleEpoch){remoteCreoleFailure=remoteErrorText(err);remoteCreoleStage='';updateCreoleLobbyStatus();}throw err;}).finally(()=>{if(remoteCreoleBoot===p)remoteCreoleBoot=null;});
+    remoteCreoleBoot=p; return p;
+}
+function remoteRobotKey(idx) {
+    const d=deals?.[idx], h=d?.auctionHistory || []; if(!d || isAuctionOver(h))return null;
+    const seat=currentTurnSeat(d.dealer,h); if(!autoPassSeats?.includes(seat))return null;
+    return JSON.stringify([currentRoomCode,idx,d.dealer,d.vulnerable,seat,d.hands?.[seat],h.map(x=>[x.seat,x.call])]);
+}
+function currentRemoteFailure(idx) {
+    const f=remoteRobotFailures.get(idx); if(!f)return null;
+    if(f.key!==remoteRobotKey(idx)){remoteRobotFailures.delete(idx);return null;}return f;
+}
+function setRemoteRobotFailure(idx,key,err) {
+    if(myRole!=='host'||!creoleServerRoom||!isServerCapableEngine()||key!==remoteRobotKey(idx))return;
+    remoteRobotFailures.set(idx,{key,err});renderRemoteCreoleStatus();
+}
+function firstRemoteFailure() {
+    const here=currentRemoteFailure(boardIndex);if(here)return [boardIndex,here];
+    for(const idx of remoteRobotFailures.keys()){const f=currentRemoteFailure(idx);if(f)return [idx,f];}return null;
+}
+function renderRemoteCreoleStatus() {
+    const wrap=document.getElementById('remoteCreoleStatus'),message=document.getElementById('remoteCreoleStatusText'),retry=document.getElementById('remoteCreoleRetry');
+    if(!wrap||!message||!retry)return;
+    const f=creoleServerRoom&&myRole==='host'?firstRemoteFailure():null;
+    const blocked=creoleServerRoom&&myRole==='guest'&&(!peerConn||!peerConn.isConnected());
+    const terminal=!!f&&isTerminalSefFailure(f[1].err);
+    wrap.hidden=!f&&!blocked;retry.hidden=!f||terminal;
+    if(blocked)message.textContent='Creole serveur : l’hôte doit rester connecté. Reconnectez-vous pour continuer ; aucun repli PONS automatique.';
+    const localAlternative=f&&robotEngine==='creole-auto'&&creoleEngine?.isReady();
+    const wait=f&&!terminal&&!localAlternative?(remoteCreoleEngine?.waitTime()||0):0;
+    if(f){message.textContent='Donne '+(f[0]+1)+' : '+remoteErrorText(f[1].err)+(terminal?'':localAlternative?' Le moteur local est prêt : réessaie sans serveur.':wait?' Attends '+wait+' s.':' Tu peux réessayer manuellement.')+' Aucune annonce ajoutée.';retry.disabled=terminal||wait>0;}
+    if(wait&&!remoteCreoleTimer)remoteCreoleTimer=setInterval(renderRemoteCreoleStatus,1000);
+    if(!wait&&remoteCreoleTimer){clearInterval(remoteCreoleTimer);remoteCreoleTimer=null;}
+}
+function uiRetryCreoleServer() {
+    if(myRole!=='host'||!creoleServerRoom||!isServerCapableEngine())return;
+    const localAlternative=robotEngine==='creole-auto'&&creoleEngine?.isReady();
+    if(!localAlternative&&remoteCreoleEngine?.waitTime())return;
+    const f=firstRemoteFailure();if(!f||isTerminalSefFailure(f[1].err))return;
+    if(CREOLE_SEF_BETA_BUILD){const key=sefBoardKey(deals?.[f[0]],autoPassSeats);if(key)sefBoardRuntime?.retry(key);}
+    remoteRobotFailures.delete(f[0]);renderRemoteCreoleStatus();
+    if(f[0]===boardIndex)maybeRobotBid();else continueRobotBidsOnBoardInBackground(f[0]);
 }
 
 async function ensureConfiguredRobotEngineReady() {
     if (robotBiddingMode === 'passOnly') return null;
     if (robotEngine === 'pons') return ensurePonsClientReady();
+    if (robotEngine === 'creole') return ensureCreoleClientReady();
+    if (robotEngine==='creole-auto') {prepareAutoCache();if(creoleEngine?.isReady())return creoleEngine;}
+    if (isServerCapableEngine()) return ensureServerCreoleReady();
     return ensureBrlClientReady(robotEngine);
 }
 
-async function decideConfiguredRobotCall(turnSeat, deal, hist, robotSeats) {
+// Only the active live host computes Creole SEF; one to four robots.
+// The transport model/cache is shared, not duplicated.
+let sefBoardRuntime=null,sefRuntimeBoot=null,sefRuntimeEpoch=0;
+const sefLegacyBoards=new Set();
+function cancelSefBoardRuntime(){sefRuntimeEpoch++;sefBoardRuntime?.reset();sefBoardRuntime=null;sefRuntimeBoot=null;sefLegacyBoards.clear();}
+function sefRobotSeatsSupported(robotSeats){return Array.isArray(robotSeats)&&robotSeats.length>=1&&robotSeats.length<=4&&new Set(robotSeats).size===robotSeats.length&&robotSeats.every(s=>SEATS.includes(s));}
+function sefBoardKey(deal,robotSeats){
+ if(!deal||!deals||!sefRobotSeatsSupported(robotSeats))return null;
+ const i=deals.indexOf(deal);if(i<0)return null;
+ const identity=JSON.stringify([deal.dealer,deal.vulnerable,deal.board,deal.statisticalSeedId||null,SEATS.map(s=>deal.hands?.[s]),[...robotSeats].sort()]);
+ let hash=2166136261;for(let j=0;j<identity.length;j++)hash=Math.imul(hash^identity.charCodeAt(j),16777619);
+ return String(currentRoomCode||'local')+':'+i+':'+(hash>>>0).toString(16);
+}
+const sefJournalStorageKey=key=>'PLAY-beta:SEF-journal-v1:'+key;
+function sefEligibility(robotSeats){return CREOLE_SEF_BETA_BUILD&&myRole==='host'&&robotBiddingMode!=='passOnly'&&deferredRoomMode===false&&sefRobotSeatsSupported(robotSeats)&&['creole','creole-auto','creole-server'].includes(robotEngine);}
+function getSefBoardRuntime(){
+ if(sefBoardRuntime)return Promise.resolve(sefBoardRuntime);if(sefRuntimeBoot)return sefRuntimeBoot;
+ const epoch=sefRuntimeEpoch;
+ const p=import(new URL('./creole/v1/sef-board-coordinator.mjs',document.baseURI).href).then(m=>{
+  if(epoch!==sefRuntimeEpoch||myRole!=='host')throw Object.assign(Error('hôte live requis'),{code:'host-required'});
+  return sefBoardRuntime=m.createSefBoardCoordinator({enabled:true,strict:false,remote:{ready:()=>['creole-server','creole-auto'].includes(robotEngine)?remoteCreoleEngine?.ready?.():null,preload:async()=>{if(robotEngine==='creole')throw Object.assign(Error('local unavailable'),{code:'sef-transport-unavailable'});await ensureServerCreoleReady();},bid:packet=>remoteCreoleEngine.bid(packet)},local:{ready:()=>['creole','creole-auto'].includes(robotEngine)?creoleEngine?.ready?.():null,bid:packet=>creoleEngine.bid(packet)},loadJournal:key=>{try{return JSON.parse(sessionStorage.getItem(sefJournalStorageKey(key))||'null');}catch{return null;}},saveJournal:(key,value)=>{try{sessionStorage.setItem(sefJournalStorageKey(key),JSON.stringify(value));}catch{}}});
+ }).finally(()=>{if(sefRuntimeBoot===p)sefRuntimeBoot=null;});sefRuntimeBoot=p;return p;
+}
+async function decideSefBoardIfEligible(turnSeat,deal,hist,robotSeats,options={}){
+ if(myRole!=='host')throw Object.assign(Error('hôte live requis'),{code:'host-required'});
+ if(!sefEligibility(robotSeats))throw Object.assign(Error('Configuration Creole SEF incompatible'),{code:'sef-configuration-incompatible'});
+ const key=sefBoardKey(deal,robotSeats);if(!key)throw Object.assign(Error('invalid-board-key'),{code:'invalid-board-key'});
+ const room=currentRoomCode,engine=robotEngine,initial=JSON.stringify(hist.map(x=>[x.seat,x.call])),epoch=sefRuntimeEpoch;
+ const robots=JSON.stringify([...robotSeats].sort());
+ const stillCurrent=()=> (!options.isCurrent||options.isCurrent())&&myRole==='host'&&room===currentRoomCode&&engine===robotEngine&&epoch===sefRuntimeEpoch&&sefEligibility(robotSeats)&&Array.isArray(autoPassSeats)&&JSON.stringify([...autoPassSeats].sort())===robots&&sefBoardKey(deal,robotSeats)===key&&JSON.stringify((deal.auctionHistory||hist).map(x=>[x.seat,x.call]))===initial;
+ if(!stillCurrent())throw Object.assign(Error('stale-board'),{code:'stale-board'});
+ // No silent native fallback. A historic board without verifiable robot evidence
+ // keeps its history. Only a genuinely empty auction (e.g. explicit reset) can
+ // clear the legacy marker and begin a new SEF auction.
+ let legacy=sefLegacyBoards.has(key);try{legacy=legacy||sessionStorage.getItem(sefJournalStorageKey(key)+':legacy')==='1';}catch{}
+ if(legacy){
+   if(hist.length)throw Object.assign(Error('resume-sef-history-unverified'),{code:'resume-sef-history-unverified'});
+   sefLegacyBoards.delete(key);try{sessionStorage.removeItem(sefJournalStorageKey(key)+':legacy');}catch{}
+ }
+ if(!options.localOnly&&engine==='creole'&&!creoleEngine?.isReady())await ensureCreoleClientReady();
+ if(!options.localOnly&&engine==='creole-auto')prepareAutoCache();
+ const runtime=await getSefBoardRuntime();
+ try{const o=await runtime.decide({host:true,boardKey:key,deal,history:hist,seat:turnSeat,robotSeats,isCurrent:stillCurrent,localOnly:options.localOnly===true});if(o.coverage==='unresolved-continuation')pushDebugLog('Créole SEF : jugement naturel non certifié ('+o.source+')');return {call:o.call,explanation:'Creole SEF',engine:'creole-sef'};}
+ catch(e){if(options.localOnly||e?.code!=='resume-sef-history-unverified'||!stillCurrent())throw e;sefLegacyBoards.add(key);try{sessionStorage.setItem(sefJournalStorageKey(key)+':legacy','1');}catch{}pushDebugLog('Creole SEF : ancienne donne sans journal vérifiable, aucune annonce ajoutée.');throw e;}
+}
+
+async function decideConfiguredRobotCall(turnSeat, deal, hist, robotSeats, options={}) {
+    if(CREOLE_SEF_BETA_BUILD&&creoleServerRoom&&myRole!=='host')throw Object.assign(Error('hôte live requis'),{code:'host-required'});
+    if(CREOLE_SEF_BETA_BUILD&&['creole','creole-auto','creole-server'].includes(robotEngine))return decideSefBoardIfEligible(turnSeat,deal,hist,robotSeats,options);
+    // Snapshot the ready local engine for this decision only. A server request already
+    // selected is allowed to finish; the following robot turn can use the local model.
+    const localEngine=robotEngine==='creole-auto'&&creoleEngine?.isReady()?creoleEngine:null;
+    if(localEngine){
+        try {return await localEngine.decideRobotCallForApp(turnSeat,deal,hist,{system:'gib_bbo'});}
+        catch(err){
+            if(creoleEngine===localEngine){localEngine.destroy();creoleEngine=null;creoleLoadState='error';updateAutoCacheUi();}
+            recordPlayPerfMilestone('creole-auto-local-failed');
+        }
+    }
+    if (isServerCapableEngine()) {
+        const engine = await ensureServerCreoleReady();
+        return engine.decideRobotCallForApp(turnSeat, deal, hist, {system:'gib_bbo'});
+    }
+    if (robotEngine === 'creole') {
+        const creole = await ensureCreoleClientReady();
+        return creole.decideRobotCallForApp(turnSeat, deal, hist, { system: 'gib_bbo' });
+    }
     if (robotEngine === 'pons') {
         const pons = await ensurePonsClientReady();
         return pons.decideRobotCallForApp(turnSeat, deal, hist, robotSeats, { shortNT: robotShortNtMode });
     }
-    const model = robotEngine === 'brl-sl' ? 'sl' : 'rl-fsp';
+    const model = window.BrlEngine?.modelNameFromEngine(robotEngine);
     await ensureBrlClientReady(robotEngine);
     return window.BrlEngine.decideRobotCallForApp(turnSeat, deal, hist, { model });
 }
@@ -1718,7 +2273,15 @@ function createPlayWakeLockController(requestLock, onChange) {
     return {sync,getState:()=>state};
 }
 const PLAY_WAKE_LOCK_PREF='bridgeBidKeepScreenAwake';
-let playWakeLockPreferred=loadBoolPref(PLAY_WAKE_LOCK_PREF,false);
+// Do not infer a phone from a narrow desktop window, or from touchscreen laptops.
+// iPadOS desktop mode reports MacIntel/Macintosh, but has multiple touch points.
+function playWakeLockMobileDevice() {
+    if(typeof navigator==='undefined')return false;
+    const ua=String(navigator.userAgent||''), platform=String(navigator.platform||'');
+    return navigator.userAgentData?.mobile===true || /Android|iPhone|iPad|iPod|Windows Phone|Mobile|Tablet/i.test(ua)
+        || ((/MacIntel/i.test(platform)||/Macintosh/i.test(ua)) && Number(navigator.maxTouchPoints)>1);
+}
+let playWakeLockPreferred=loadBoolPref(PLAY_WAKE_LOCK_PREF,playWakeLockMobileDevice());
 let playWakeLockController=null;
 let playWakeLockPageHidden=false;
 function playWakeLockSupported() {
@@ -1727,6 +2290,14 @@ function playWakeLockSupported() {
 function renderPlayWakeLockOption() {
     const button=document.getElementById('playWakeLockBtn');
     if(!button)return;
+    const mobile=playWakeLockMobileDevice();
+    button.hidden=!mobile;
+    if(!mobile){
+        button.disabled=true;
+        const status=document.getElementById('playWakeLockStatus');
+        if(status)status.textContent='';
+        return;
+    }
     const supported=playWakeLockSupported();
     const state=!supported?'unsupported':!playWakeLockPreferred?'off':(playWakeLockController && playWakeLockController.getState()!=='off'?playWakeLockController.getState():'paused');
     const messages={
@@ -1745,16 +2316,16 @@ function renderPlayWakeLockOption() {
     if(status && status.textContent!==messages[state])status.textContent=messages[state];
 }
 function syncPlayWakeLock(retry=false) {
-    if(!playWakeLockController && playWakeLockSupported()) {
+    if(!playWakeLockController && playWakeLockMobileDevice() && playWakeLockSupported()) {
         playWakeLockController=createPlayWakeLockController(()=>navigator.wakeLock.request('screen'),renderPlayWakeLockOption);
     }
-    const wanted=playWakeLockPreferred && !playWakeLockPageHidden && document.visibilityState==='visible' &&
+    const wanted=playWakeLockMobileDevice() && playWakeLockPreferred && !playWakeLockPageHidden && document.visibilityState==='visible' &&
         document.body.classList.contains('on-game-screen') && !!deals;
     if(playWakeLockController)playWakeLockController.sync(wanted,retry);
     renderPlayWakeLockOption();
 }
 function uiTogglePlayWakeLock() {
-    if(!playWakeLockSupported())return;
+    if(!playWakeLockMobileDevice() || !playWakeLockSupported())return;
     playWakeLockPreferred=!playWakeLockPreferred;
     saveBoolPref(PLAY_WAKE_LOCK_PREF,playWakeLockPreferred);
     syncPlayWakeLock(true);
@@ -2027,7 +2598,7 @@ function applyPregameTransferSetup(setup) {
     if (!setup) return;
 
     robotBiddingMode = setup.robotBiddingMode;
-    robotEngine = normalizeRobotEngine(setup.robotEngine);
+    robotEngine = selectableRobotEngine(setup.robotEngine) ? normalizeRobotEngine(setup.robotEngine) : DEFAULT_ROBOT_ENGINE;
     robotShortNtMode = !!setup.robotShortNtMode;
 
     const randomize = document.getElementById('randomizeDealsToggle');
@@ -6148,6 +6719,17 @@ function syncContractChanceSidecarRows(root) {
     const table = wrapper && wrapper.querySelector('table.dd-table');
     const sidecar = wrapper && wrapper.querySelector('.dd-chance-sidecar');
     if (!wrapper || !table || !sidecar || !sidecar.classList.contains('is-visible')) return;
+    // In the fluid grid, a row can contain several declarer probabilities and wrap.
+    // Match the exact DDS row height to the visible statistics; on compact layouts
+    // statistics form a separate labelled list and must not affect table geometry.
+    const stackedSidecar = window.matchMedia('(max-width: 1000px)').matches;
+    for (const strain of STRAIN_ORDER) {
+        const tableRow=table.querySelector(`tbody tr[data-dd-strain="${strain}"]`);
+        const chanceRow=sidecar.querySelector(`[data-dd-chance-strain="${strain}"]`);
+        if(!tableRow||!chanceRow)continue;
+        const height=!isPlayResponsiveUi()||stackedSidecar?'':`${Math.ceil(chanceRow.getBoundingClientRect().height+8)}px`;
+        if(tableRow.style.height!==height)tableRow.style.height=height;
+    }
     const tableRect = table.getBoundingClientRect();
     if (!Number.isFinite(tableRect.height) || tableRect.height <= 0) return;
     sidecar.style.height = `${tableRect.height}px`;
@@ -6555,7 +7137,284 @@ function defaultParticipantName(pid) {
 
 // ===== Navigation entre écrans =====
 
+
+// Optional presentation only. The classic DOM and CSS are the canonical baseline.
+// Each original element has one position marker; switching moves those same elements
+// without rebuilding a room, a board, its history, chat, input values or bidder state.
+const PLAY_RESPONSIVE_UI_ENABLED=false;
+const PLAY_RESPONSIVE_UI_PREF = 'bridgeBidResponsiveUiV1';
+let playUiLayout = null;
+function isPlayResponsiveUi(){return PLAY_RESPONSIVE_UI_ENABLED&&document.documentElement.classList.contains('play-ui-responsive');}
+function createPlayUiElement(tag,cls,text){
+    const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;
+}
+function dockPlayUiToggle(screenId){
+    if(!playUiLayout)return;
+    const target=screenId==='screen-game'?document.querySelector('#screen-game .play-save-row'):
+        screenId==='screen-lobby'?document.querySelector('#screen-lobby .lobby-header-actions'):
+        document.querySelector('#screen-landing .felt-hero');
+    if(target&&playUiLayout.button.parentNode!==target)target.append(playUiLayout.button);
+}
+function playUiStaticLabels(responsive) {
+    // Replace only unchanged literal text nodes; dynamic notices, countdowns and labels
+    // owned by other renderers are never overwritten.
+    const beta=/PLAY BÊTA/i.test(document.title);
+    const pairs=[
+        ['.hero-suits','♠ ♥ ♦ ♣',beta?'PLAY BÊTA':'PLAY'],
+        ['.felt-hero h1',beta?"PLAY BÊTA — Table d'enchères":"Table d'enchères","Table d'enchères"],
+        ['.felt-hero .tagline:last-of-type','Entraînez-vous aux enchères à deux, à distance, sur les donnes que vous avez générées.','Enchérissez seul ou entre amis, sur vos propres donnes.'],
+        ['.felt-hero .tagline','Environnement de test distinct • Créez une nouvelle salle de test.','Environnement de test distinct • Nouvelle salle de test.'],
+        ['.landing-card:first-child p','Vous choisirez qui joue où une fois dans le salon, puis vous chargerez le fichier de donnes (.pbn ou .lin).','Choisissez vos joueurs, vos robots et vos donnes.'],
+        ['#screen-landing [data-ui-click="report-entry-bug"]','🐞 Diagnostic / dernier incident','Aide et diagnostic'],
+        ['.app-home-btn','🏠','Accueil'],
+        ['[data-ui-click="report-bug"]','🐞','Diagnostic'],
+        ['#copyShareLinkBtn','🔗 Copier lien de connexion','Copier le lien'],
+        ['#gameHeaderCopyLinkBtn','🔗','Lien'],
+        ['#hostTransferToggleBtn',"👑 Transférer l'hôte ▾","Transférer l'hôte ▾"],
+        ['#hostRobotModeGroup .ios-switch-label > span:first-child','🤖 Robots actifs','Robots actifs'],
+        ['.lobby-participants h3','👁 Kibbitz','Spectateurs'],
+        ['[for="dealFileInput"]','📁 Choisir un fichier','Choisir un fichier'],
+        ['#randomDealConstraintsToggle','⚙️ Contraintes avancées','Contraintes avancées'],
+        ['#generateRandomDealsBtn','🎲 Générer','Générer'],
+        ['#dealPreviewBtn','👁 Prévisualiser','Prévisualiser'],
+        ['#boardOverviewBtn .btn-label-full',"📋 Vue d'ensemble","Vue d'ensemble"],
+        ['#boardOverviewBtn .btn-label-short','📋 Donnes','Donnes'],
+        ['#resetAuctionBtn .btn-label-full',"↺ Recommencer l'enchère","Recommencer l'enchère"],
+        ['#resetAuctionBtn .btn-label-short','↺ Recommencer','Recommencer'],
+        ['#allPassBtn .btn-label-full,#allPassBtn .btn-label-short','⏩ All Pass','All Pass'],
+        ['#rotateSeatsBtn .btn-label-full','🔄 Rotation 90°','Rotation 90°'],
+        ['#rotateSeatsBtn .btn-label-short','🔄 Rotation','Rotation'],
+        ['#seatReorgBtn .btn-label-full','🪑 Réorganiser les sièges','Réorganiser les sièges'],
+        ['#seatReorgBtn .btn-label-short','🪑 Sièges','Sièges'],
+        ['#exportSessionBtn .btn-label-full','📦 Exporter la session','Exporter la session'],
+        ['#exportSessionBtn .btn-label-short','📦 Session','Session'],
+        ['#hostSeeAllHandsBtn .btn-label-full','👁 Voir les 4 mains','Voir les 4 mains'],
+        ['#hostSeeAllHandsBtn .btn-label-short','👁 4 mains','4 mains'],
+        ['#parBiddingToggleBtn','📊 Voir le PAR','Voir le PAR']
+    ];
+    for(const [selector,classic,modern] of pairs){
+        if(classic===modern)continue;
+        const from=responsive?classic:modern,to=responsive?modern:classic;
+        for(const node of document.querySelectorAll(selector)){
+            for(const text of node.childNodes){
+                if(text.nodeType===Node.TEXT_NODE&&text.nodeValue.trim()===from)text.nodeValue=text.nodeValue.replace(from,to);
+            }
+        }
+    }
+}
+function initPlayUiLayout(){
+    if(!PLAY_RESPONSIVE_UI_ENABLED){
+        document.documentElement.classList.remove('play-ui-responsive');
+        saveBoolPref(PLAY_RESPONSIVE_UI_PREF,false);
+        return;
+    }
+    if(playUiLayout)return;
+    const byId=id=>document.getElementById(id);
+    const q=s=>document.querySelector(s);
+    function slot(node,label){
+        if(!node)throw Error('Missing layout node: '+label);
+        const marker=document.createComment('layout:'+label);node.before(marker);return {node,marker};
+    }
+    const keypad=slot(byId('mobileRoomCodeKeypad'),'keypad');
+    const launch=slot(q('#hostSetupPanel .start-game-row'),'launch');
+    launch.node.id='uxLobbyLaunch';launch.node.classList.add('ux-lobby-launch');
+    const room=slot(q('#screen-game .game-room-code-row'),'room');
+    const connection=slot(room.node.querySelector('.play-connection-chip'),'connection');
+    const action1=slot(q('.game-actions-row1'),'actions1');
+    const action2=slot(q('.game-actions-row2'),'actions2');
+    const overview=slot(byId('boardOverviewBtn'),'overview');
+    const undo=slot(byId('requestUndoBtn'),'undo');
+    const options=slot(q('.hand-display-options'),'options');
+    const ledger=slot(q('.auction-ledger'),'ledger');
+    const keypadWrap=createPlayUiElement('details','ux-room-code-keypad');
+    keypadWrap.id='uxRoomCodeKeypadDisclosure';
+    keypadWrap.append(createPlayUiElement('summary','btn btn-secondary btn-small','Saisir le code'));
+    const quick=createPlayUiElement('div','ux-quick-actions');
+    const menu=createPlayUiElement('details','ux-table-menu');
+    const menuSummary=createPlayUiElement('summary','btn btn-secondary btn-small','Fermer le menu');
+    const menuToggle=createPlayUiElement('button','btn btn-secondary btn-small ux-menu-toggle','Menu');
+    menuToggle.type='button';menuToggle.setAttribute('aria-controls','uxTableMenu');menuToggle.setAttribute('aria-expanded','false');
+    menu.id='uxTableMenu';
+    const menuContent=createPlayUiElement('div','ux-table-menu-content');
+    const roomTitle=createPlayUiElement('h3','','Salle et connexion');
+    const chat=createPlayUiElement('button','btn btn-secondary btn-small ux-chat-shortcut','Chat');
+    chat.type='button';chat.dataset.uiClick='scroll-chat';chat.setAttribute('aria-controls','chatPanel');
+    const actionTitle=createPlayUiElement('h3','','Actions de table');
+    const optionTitle=createPlayUiElement('h3','','Affichage');
+    const menuClose=createPlayUiElement('button','btn btn-secondary btn-small ux-menu-close','Fermer le menu');
+    menuClose.type='button';
+    menuContent.append(roomTitle,chat,actionTitle,optionTitle,menuClose);
+    menu.append(menuSummary,menuContent);quick.append(menuToggle);
+    const chatClose=createPlayUiElement('button','btn btn-secondary btn-small ux-chat-close','Fermer');
+    chatClose.type='button';chatClose.setAttribute('aria-label','Fermer le chat');
+    document.querySelector('#chatPanel .chat-panel-header').append(chatClose);
+    const chatToggle=document.getElementById('chatToggleBtn');
+    const chatSlot=slot(chatToggle,'chat-toggle');
+    chatToggle.addEventListener('click',event=>{
+        if(!isPlayResponsiveUi()||!document.body.classList.contains('on-game-screen'))return;
+        event.stopPropagation();
+        const open=playUiLayout.chatCollapsed||!chatPanelOpen;
+        setPlayUiChatCollapsed(!open);
+        if(open){if(!chatPanelOpen)uiEnsureChatVisible(false);document.getElementById('chatPanel').scrollIntoView({block:'nearest'});}
+    });
+    menuToggle.addEventListener('click',()=>{
+        const open=!menu.open;menu.open=open;
+        menuToggle.setAttribute('aria-expanded',String(open));
+        if(open&&innerWidth<740)menuSummary.scrollIntoView({block:'nearest'});
+        if(!open)menuToggle.focus({preventScroll:true});
+    });
+    menu.addEventListener('toggle',()=>menuToggle.setAttribute('aria-expanded',String(menu.open)));
+    menuSummary.addEventListener('click',()=>requestAnimationFrame(()=>{
+        if(!menu.open){menuToggle.focus({preventScroll:true});menuToggle.scrollIntoView({block:'nearest'});}
+    }));
+    menuClose.addEventListener('click',()=>{
+        menu.open=false;menuToggle.focus({preventScroll:true});menuToggle.scrollIntoView({block:'nearest'});
+    });
+    menu.addEventListener('keydown',event=>{
+        if(event.key==='Escape'){event.preventDefault();event.stopPropagation();menu.open=false;menuToggle.focus({preventScroll:true});menuToggle.scrollIntoView({block:'nearest'});}
+    });
+    chatClose.addEventListener('click',()=>setPlayUiChatCollapsed(true,true));
+    document.getElementById('chatPanel').addEventListener('keydown',event=>{
+        if(event.key==='Escape'&&isPlayResponsiveUi()&&document.body.classList.contains('on-game-screen')){
+            event.preventDefault();event.stopPropagation();setPlayUiChatCollapsed(true,true);
+        }
+    });
+    const history=createPlayUiElement('div','ux-auction-history');
+    history.tabIndex=0;history.setAttribute('role','region');history.setAttribute('aria-label','Historique des enchères');
+    const button=createPlayUiElement('button','btn btn-secondary btn-small ux-ui-toggle');
+    button.id='playUiLayoutToggle';button.type='button';
+    const prefix=createPlayUiElement('span','ux-ui-toggle-prefix','Interface : ');
+    const label=createPlayUiElement('span','ux-ui-toggle-label','Classique ⇄');
+    button.append(prefix,label);
+    playUiLayout={keypad,launch,room,connection,action1,action2,overview,undo,options,ledger,keypadWrap,quick,menu,menuContent,roomTitle,chat,actionTitle,optionTitle,menuClose,history,button,label,menuToggle,menuSummary,chatClose,chatSlot,chatCollapsed:false,historyBoard:null,historyRoom:null,historyDeal:null,historyScroll:0,applied:false};
+    // Preserve an editor while the layout button is tapped. A regular keyboard
+    // activation still behaves as a native button and has its own focus.
+    button.addEventListener('pointerdown',event=>{
+        const active=document.activeElement;
+        if(active instanceof HTMLTextAreaElement || (active instanceof HTMLInputElement &&
+            !['button','checkbox','radio','file','submit','reset','range','color'].includes(active.type)))event.preventDefault();
+    });
+    button.addEventListener('click',()=>setPlayUiLayout(!isPlayResponsiveUi(),true));
+    byId('joinCodeInput')?.addEventListener('click',()=>{if(isPlayResponsiveUi())keypadWrap.open=true;});
+    const screen=document.body.classList.contains('on-game-screen')?'screen-game':document.body.classList.contains('on-lobby-screen')?'screen-lobby':'screen-landing';
+    dockPlayUiToggle(screen);
+    setPlayUiLayout(loadBoolPref(PLAY_RESPONSIVE_UI_PREF,false),false);
+}
+function choosePlayUiScrollAnchor(){
+    if(window.scrollY<8)return null;
+    const candidates=['#myHandsContainer','#allHandsDiagram','#biddingBox','#contractResult','.auction-ledger','#hostSetupPanel','.lobby-body','#chatPanel','.landing-choices','#resumeSessionBanner'];
+    let best=null;
+    for(const selector of candidates){
+        const e=document.querySelector(selector);
+        if(!e||!e.getClientRects().length||getComputedStyle(e).visibility==='hidden')continue;
+        const r=e.getBoundingClientRect();
+        if(r.bottom<=0||r.top>=innerHeight)continue;
+        const score=Math.abs(r.top-75);
+        if(!best||score<best.score)best={e,top:r.top,score};
+    }
+    return best;
+}
+function setPlayUiLayout(responsive,persist=true){
+    if(!PLAY_RESPONSIVE_UI_ENABLED)return;
+    const u=playUiLayout;if(!u)return;
+    responsive=!!responsive;
+    if(u.applied===responsive){
+        u.label.textContent=responsive?'Refonte ⇄':'Classique ⇄';
+        u.button.setAttribute('aria-pressed',String(responsive));
+        u.button.setAttribute('aria-label',responsive?'Interface refonte active. Passer à l’interface classique.':'Interface classique active. Passer à la refonte.');
+        u.button.title=responsive?'Passer à l’interface classique':'Passer à la refonte';
+        if(persist)saveBoolPref(PLAY_RESPONSIVE_UI_PREF,responsive);
+        return;
+    }
+    const anchor=choosePlayUiScrollAnchor();
+    const oldY=window.scrollY,active=document.activeElement;
+    const selection=active instanceof HTMLInputElement||active instanceof HTMLTextAreaElement?[active.selectionStart,active.selectionEnd,active.selectionDirection]:null;
+    const movingFocus=active&&active!==document.body&&[u.room.node,u.action1.node,u.action2.node,u.options.node,u.keypad.node].some(node=>node.contains(active));
+    const restore=x=>x.marker.after(x.node);
+    if(responsive){
+        // Move nodes, not their contents. Preserve the existing handler and disabled state.
+        document.documentElement.classList.add('play-ui-responsive');
+        u.keypad.marker.after(u.keypadWrap);u.keypadWrap.append(u.keypad.node);
+        const code=document.getElementById('joinCodeInput')?.value||'';
+        if((code.length>0&&code.length<4)||u.keypad.node.contains(active))u.keypadWrap.open=true;
+        const panel=document.getElementById('hostSetupPanel');panel.after(u.launch.node);
+        u.launch.node.hidden=myRole!=='host';
+        u.action1.marker.after(u.quick);
+        u.quick.prepend(u.overview.node,u.undo.node,u.connection.node);
+        document.querySelector('.game-body').append(u.menu);
+        // Keep chat in the document flow; its header control is docked only in a live game.
+        syncPlayUiChatDock();
+        if(document.getElementById('chatPanel').contains(active))setPlayUiChatCollapsed(false);
+        u.actionTitle.before(u.room.node);
+        u.optionTitle.before(u.action1.node,u.action2.node);
+        u.menuClose.before(u.options.node);
+        if(movingFocus&&u.menuContent.contains(active))u.menu.open=true;
+        u.ledger.marker.after(u.history);u.history.append(u.ledger.node);
+        u.history.dataset.board=String(boardIndex);
+        u.history.scrollTop=u.historyBoard===boardIndex&&u.historyRoom===currentRoomCode&&u.historyDeal===deals?.[boardIndex]?u.historyScroll:u.history.scrollHeight;
+    }else{
+        u.historyBoard=boardIndex;u.historyRoom=currentRoomCode;u.historyDeal=deals?.[boardIndex];u.historyScroll=u.history.scrollTop;
+        // Restore the exact position of each node, including nested markers.
+        restore(u.room);restore(u.connection);restore(u.action1);restore(u.action2);
+        restore(u.overview);restore(u.undo);restore(u.options);restore(u.keypad);
+        restore(u.launch);u.launch.node.hidden=false;restore(u.ledger);
+        u.keypadWrap.remove();u.quick.remove();u.history.remove();u.menu.remove();restore(u.chatSlot);
+        document.documentElement.classList.remove('play-ui-responsive');
+    }
+    u.applied=responsive;
+    syncPlayUiChatDock();
+    playUiStaticLabels(responsive);
+    u.label.textContent=responsive?'Refonte ⇄':'Classique ⇄';
+    u.button.setAttribute('aria-pressed',String(responsive));
+    u.button.setAttribute('aria-label',responsive?'Interface refonte active. Passer à l’interface classique.':'Interface classique active. Passer à la refonte.');
+    u.button.title=responsive?'Passer à l’interface classique':'Passer à la refonte';
+    if(persist)saveBoolPref(PLAY_RESPONSIVE_UI_PREF,responsive);
+    // Geometry only; NO showScreen, renderBoard, engine or network call.
+    if(document.body.classList.contains('on-game-screen')){
+        syncHandsPanelMinHeight();
+        syncContractChanceSidecarRows(document.getElementById('contractResult'));
+    }
+    if(active&&active!==document.body&&active.isConnected&&active.getClientRects().length&&getComputedStyle(active).visibility!=='hidden'){
+        if(document.activeElement!==active)active.focus({preventScroll:true});
+        if(selection&&selection[0]!=null&&typeof active.setSelectionRange==='function')try{active.setSelectionRange(...selection);}catch(_){}
+    }else if(active&&active!==document.body)u.button.focus({preventScroll:true});
+    if(anchor&&anchor.e.getClientRects().length){
+        const delta=anchor.e.getBoundingClientRect().top-anchor.top;
+        window.scrollBy(0,delta);
+    }else if(oldY<8)window.scrollTo(0,0);
+}
+
+// Visual disclosure only: chat messages/participants and unread state stay live.
+function setPlayUiChatCollapsed(collapsed,restoreFocus=false){
+    const u=playUiLayout;if(!u)return;
+    u.chatCollapsed=!!collapsed;
+    syncPlayUiChatDock();
+    if(restoreFocus){u.chatSlot.node.focus({preventScroll:true});u.chatSlot.node.scrollIntoView({block:'nearest'});}
+}
+function syncPlayUiChatDock(){
+    const u=playUiLayout;if(!u)return;
+    const game=isPlayResponsiveUi()&&document.body.classList.contains('on-game-screen');
+    const panel=document.getElementById('chatPanel'),button=u.chatSlot.node;
+    if(game){
+        const dock=document.querySelector('#screen-game .board-nav-row');
+        if(button.parentElement!==dock)dock.append(button);
+        panel.classList.toggle('ux-chat-collapsed',u.chatCollapsed);
+        const visible=chatPanelOpen&&!u.chatCollapsed;
+        button.setAttribute('aria-expanded',String(visible));
+        button.setAttribute('aria-label',visible?'Fermer le chat':'Ouvrir le chat');
+        button.title=visible?'Fermer le chat':'Ouvrir le chat';
+    }else{
+        if(button.parentElement!==u.chatSlot.marker.parentElement)u.chatSlot.marker.after(button);
+        panel.classList.remove('ux-chat-collapsed');
+        button.setAttribute('aria-expanded',String(chatPanelOpen));
+        button.setAttribute('aria-label','Aller au chat');
+        button.removeAttribute('title');
+    }
+}
+
 function showScreen(id) {
+    if(id==='screen-landing'){cancelServerCreole();creoleServerRoom=false;roomLocalRobotEngine=null;robotEngine=preferredRobotEngine();updateAutoCacheUi();scheduleAutoLandingPreload();}
+    else if(id==='screen-lobby'&&!deals){creoleServerRoom=false;roomLocalRobotEngine=null;remoteRobotFailures.clear();remoteRobotScheduled.clear();}
     document.querySelectorAll('.app-home-btn').forEach(btn => {
         btn.href = currentAppHomeUrl();
     });
@@ -6613,6 +7472,9 @@ function showScreen(id) {
     document.body.classList.toggle('on-game-screen', id === 'screen-game');
     if (id !== 'screen-game') syncPlayTurnClock();
     document.body.classList.toggle('on-lobby-screen', id === 'screen-lobby');
+    dockPlayUiToggle(id);
+    if(id!=='screen-game'&&playUiLayout){playUiLayout.menu.open=false;if(id==='screen-landing')playUiLayout.chatCollapsed=false;}
+    syncPlayUiChatDock();
     if (typeof syncPlayWakeLock === 'function') syncPlayWakeLock();
 
     // Une mise à jour PWA détectée reste volontairement en attente pendant toute la vie
@@ -7042,7 +7904,7 @@ function formatBugNetworkTrace(entries, maxChars) {
 function playRunningBuildLabel() {
     let shellBuild = 'inconnu';
     try { shellBuild = document.querySelector('meta[name="play-shell-build"]')?.content || shellBuild; } catch (_) {}
-    return 'Version PLAY normal : code ' + (typeof PLAY_APP_BUILD === 'string' ? PLAY_APP_BUILD : 'inconnu') + ' · page ' + shellBuild;
+    return 'Version PLAY '+(typeof PLAY_BETA_SL_ONLY_MENU!=='undefined'&&PLAY_BETA_SL_ONLY_MENU?'2':'normal')+' : code '+(typeof PLAY_APP_BUILD==='string'?PLAY_APP_BUILD:'inconnu')+' · page '+shellBuild+(typeof PLAY_APP_BUILD==='string'&&shellBuild!==PLAY_APP_BUILD?' · versions différentes':'');
 }
 
 async function buildBugReportText(maxLogChars) {
@@ -7149,6 +8011,7 @@ function uiReportEntryBug() {
         'En ligne : ' + navigator.onLine,
         'Visibilité : ' + document.visibilityState,
         'Étape affichée : ' + (activePlayLoading?.stage || 'Accueil'),
+        'Creole (cache local) : ' + autoCacheState + (autoCacheDetail ? ' — ' + autoCacheDetail : '') + ' ; préparation autorisée : ' + autoCacheEnabled,
         '--- Tentative en cours ---', JSON.stringify(incident?.current || null, null, 2),
         '--- Dernier incident (7 jours maximum) ---', JSON.stringify(incident?.last || null, null, 2),
         '--- Traces réseau récentes ---', JSON.stringify(network, null, 2)
@@ -7156,11 +8019,20 @@ function uiReportEntryBug() {
     const showCopy = () => {
         const previous = document.getElementById('entryDiagnosticCopy');
         if (previous) previous.remove();
+        const opener = document.activeElement;
         const panel = document.createElement('div');
         panel.id = 'entryDiagnosticCopy';
         panel.setAttribute('role','dialog');
         panel.setAttribute('aria-label','Diagnostic PLAY');
+        panel.setAttribute('aria-modal','true');
         panel.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#f6f7f3;color:#193b31;padding:16px;display:flex;flex-direction:column;gap:12px;box-sizing:border-box';
+        const dismiss = () => { panel.remove(); if (opener?.isConnected && typeof opener.focus === 'function') opener.focus({preventScroll:true}); };
+        const header = document.createElement('div'); header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0';
+        const title = document.createElement('strong'); title.textContent = 'Diagnostic PLAY';
+        const cross = document.createElement('button'); cross.type = 'button'; cross.id = 'entryDiagnosticClose';
+        cross.textContent = '×'; cross.setAttribute('aria-label','Fermer le diagnostic'); cross.title = 'Fermer le diagnostic';
+        cross.style.cssText = 'min-width:44px;min-height:44px;border:1px solid #53675c;border-radius:8px;background:transparent;color:#193b31;font:700 28px/1 sans-serif;cursor:pointer;flex-shrink:0';
+        cross.addEventListener('click',dismiss); header.append(title,cross);
         const area = document.createElement('textarea');
         area.value = text; area.readOnly = true; area.setAttribute('aria-label','Rapport de diagnostic');
         area.style.cssText = 'flex:1;min-height:0;width:100%;font-size:16px;box-sizing:border-box';
@@ -7169,8 +8041,20 @@ function uiReportEntryBug() {
             if(navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(()=>{copy.textContent='Rapport copié';}).catch(()=>{copy.textContent='Sélectionné — copie le texte';});
             else {try {if(document.execCommand('copy'))copy.textContent='Rapport copié';}catch(_){}}
         });
-        const close = document.createElement('button');close.className='btn btn-secondary';close.textContent='Fermer';close.addEventListener('click',()=>panel.remove());
-        panel.append(copy,area,close);document.body.append(panel);
+        const cacheSettings = document.createElement('details');
+        const cacheSummary = document.createElement('summary');cacheSummary.textContent='Cache Creole';
+        const cacheLabel = document.createElement('label');
+        const cacheCheckbox = document.createElement('input');cacheCheckbox.type='checkbox';cacheCheckbox.id='entryDiagnosticCreoleCache';cacheCheckbox.checked=autoCacheEnabled;
+        cacheCheckbox.addEventListener('change',()=>uiSetCreoleCacheEnabled(cacheCheckbox.checked));
+        cacheLabel.append(cacheCheckbox,document.createTextNode(' Préparer en arrière-plan (~65 Mio une fois par version)'));
+        cacheSettings.append(cacheSummary,cacheLabel);
+        const close = document.createElement('button');close.className='btn btn-secondary';close.textContent='Fermer';close.addEventListener('click',dismiss);
+        panel.addEventListener('keydown',e=>{
+            if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dismiss();}
+            else if(e.key==='Tab'&&e.shiftKey&&document.activeElement===cross){e.preventDefault();close.focus();}
+            else if(e.key==='Tab'&&!e.shiftKey&&document.activeElement===close){e.preventDefault();cross.focus();}
+        });
+        panel.append(header,copy,area,cacheSettings,close);document.body.append(panel);cross.focus({preventScroll:true});
     };
     if (typeof navigator.share === 'function' && isMobileOrTabletDevice()) {
         try { navigator.share({title:'Diagnostic PLAY',text}).catch(err=>{if(err?.name!=='AbortError')showCopy();}); }
@@ -7411,6 +8295,7 @@ function buildRoomShareUrl(roomCode) {
     if (!isPlayableRoomCode(code)) throw new Error('Code de salle invalide : 4 ou 8 chiffres requis.');
     const url = new URL(window.location.href);
     url.searchParams.set('room', code);
+    url.searchParams.delete('direct-test');
     url.searchParams.delete('access');
     url.searchParams.delete('pid');
     url.searchParams.delete('secret');
@@ -7453,15 +8338,33 @@ function rememberRoomAccessFromUrl(params) {
     window.history.replaceState(null, '', cleanUrl.toString());
 }
 
+// Opt-in diagnostic in PLAY2 only: exercise the exact live direct-room path
+// without creating a reservation or provoking an outage on the shared service.
+function isDirectPlayTestEntry() {
+    if (!PLAY_BETA_SL_ONLY_MENU) return false;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('direct-test') === '1' && !params.has('room');
+}
+function renderDirectPlayTestEntry() {
+    const button = document.getElementById('createRoomBtn');
+    const note = document.getElementById('directPlayTestNote');
+    const active = isDirectPlayTestEntry();
+    if (button) button.textContent = active ? 'Créer une partie directe (test)' : 'Créer une partie';
+    if (note) note.hidden = !active;
+}
+
 function uiCreateRoom() {
     if (playEntryBusy() || navigator.onLine === false) return;
+    const directTest = isDirectPlayTestEntry();
+    robotEngine=preferredRobotEngine();
+    if (!ROBOT_SHORT_NT_UI_ENABLED) robotShortNtMode = false;
     deferredRoomMode = false;
     hostReconnectInFlight = false;
     if (typeof beginPlayEntryDiagnostic === 'function') beginPlayEntryDiagnostic();
     recordPlayPerfMilestone('create-click');
     document.getElementById('landingError').style.display = 'none';
     let attemptPeer = null, failed = false, succeeded = false;
-    const op = showConnectingOverlay('Création de la partie…', { kind: 'connection', stage: 'Réservation du code de salle', entry: true,
+    const op = showConnectingOverlay('Création de la partie…', { kind: 'connection', stage: directTest ? 'Connexion directe de test' : 'Réservation du code de salle', entry: true,
         onTimeout: () => fail('overlay-timeout', 'Délai de création dépassé.') });
     function fail(reason, message) {
         if (failed || succeeded || (attemptPeer && peerConn !== attemptPeer)) return;
@@ -7548,7 +8451,7 @@ function uiCreateRoom() {
     };
     attemptPeer = new BridgePeerConnection(handlers);
     peerConn = attemptPeer;
-    peerConn.createRoom();
+    peerConn.createRoom(6, undefined, { directTest });
     } catch (_) { fail('create-initialization-error', 'Erreur JavaScript pendant l’initialisation.'); }
 }
 
@@ -7575,6 +8478,7 @@ function buildHostHandlers(onOpenExtra) {
             }
             const url = new URL(window.location.href);
             url.searchParams.set('room', roomCode);
+            url.searchParams.delete('direct-test');
             updateShareLinkForRoom(roomCode);
             const codeInline = document.getElementById('lobbyRoomCodeInline');
             codeInline.textContent = isDirectPlayRoomCode(roomCode) ? `Code ${roomCode} · direct, sans cloud` : `(code ${roomCode})`;
@@ -7599,6 +8503,7 @@ function buildHostHandlers(onOpenExtra) {
             // réinitialisation complète pour rien.
             clearTimeout(hostReconnectWatchdogTimer);
             window.history.replaceState(null, '', url.toString());
+            renderDirectPlayTestEntry();
             if (onOpenExtra) {
                 onOpenExtra(roomCode);
             } else if (deals) {
@@ -7703,6 +8608,11 @@ function buildHostHandlers(onOpenExtra) {
                 return;
             }
 
+            if (creoleServerRoom && !playProtocolAllowsCapability(remoteProtocol,'creole-server-live-v1',false)) {
+                rejectPeerProtocolMessage({type:'identity'},guestIndex,'Creole serveur : ouvrir cette version bêta de PLAY.');
+                peerConn.send({type:'identity-rejected',reason:'creole-server-beta-required'},guestIndex);
+                const badConn=peerConn.conns&&peerConn.conns[guestIndex]; setTimeout(()=>{try{if(badConn)badConn.close();}catch(e){}},80);return;
+            }
             // Seulement APRÈS authentification : une reconnexion valide peut remplacer une
             // ancienne DataConnection fantôme portant la même identité publique.
             guestPeerProtocolInfoByParticipantId.set(token, remoteProtocol);
@@ -7788,7 +8698,7 @@ function buildHostHandlers(onOpenExtra) {
                     type: 'resync',
                     deals, boardIndex, auctionHistory,
                     yourSeats: seatsForThisGuest,
-                    botSeats: autoPassSeats,
+                    botSeats: autoPassSeats, ...(creoleServerRoom?{creoleServerRoom:true}:{}), ...localRoomEngineMetadata(),
                     // Voir ARCHITECTURE-P2P-SERVEUR.md (étape 4) : jeton de l'hôte
                     // actuel, toujours utile pour qu'un invité identifie correctement
                     // l'hôte dans ses propres échanges avec le serveur (voir
@@ -8241,6 +9151,7 @@ function initMobileRoomCodeKeypad() {
     input.setAttribute('inputmode', 'none');
     input.setAttribute('aria-readonly', 'true');
     input.setAttribute('tabindex', '-1');
+
 }
 
 function uiJoinCodeKeypadDigit(digit) {
@@ -8249,6 +9160,10 @@ function uiJoinCodeKeypadDigit(digit) {
     if (!input) return;
     if (input.value.length >= 8) return;
     input.value += String(digit);
+    if(isPlayResponsiveUi()&&input.value.length===4){
+        const disclosure=document.getElementById('uxRoomCodeKeypadDisclosure');
+        if(disclosure?.open){disclosure.open=false;document.getElementById('joinRoomBtn')?.focus({preventScroll:true});}
+    }
     const error = document.getElementById('landingError');
     if (error) error.style.display = 'none';
 }
@@ -8291,6 +9206,7 @@ function isGuestActiveRoom(roomCode) {
 
 function uiJoinRoom() {
     if (playEntryBusy() || navigator.onLine === false) return;
+    cancelAutoCache();cancelCreoleBoot();
     document.getElementById('landingError').style.display = 'none';
     const code = document.getElementById('joinCodeInput').value.trim();
     if (!isPlayableRoomCode(code)) {
@@ -8708,13 +9624,16 @@ function enterLobbyScreen() {
     // côté invité, donc ne pas masquer ce bloc selon le rôle.
     document.getElementById('lobbyRoomCodeBlock').style.display = 'block';
     document.getElementById('hostSetupPanel').style.display = myRole === 'host' ? 'block' : 'none';
+    const launchBar=document.getElementById('uxLobbyLaunch');
+    if(launchBar)launchBar.hidden=isPlayResponsiveUi()&&myRole!=='host';
     // Voir échange avec Guillaume (session du 23 juillet) : déplacé hors de hostSetupPanel
     // (voir index.html), donc sa visibilité host-only doit être pilotée séparément ici,
     // avec la même condition.
     document.getElementById('hostRobotModeGroup').style.display = myRole === 'host' ? 'flex' : 'none';
     document.getElementById('hostRobotEngineGroup').style.display = myRole === 'host' ? 'flex' : 'none';
-    document.getElementById('hostShortNtModeGroup').style.display = myRole === 'host' ? 'flex' : 'none';
+    document.getElementById('hostShortNtModeGroup').style.display = myRole === 'host' && ROBOT_SHORT_NT_UI_ENABLED ? 'flex' : 'none';
     document.getElementById('guestWaitingNote').style.display = myRole === 'host' ? 'none' : 'block';
+    if (myRole !== 'host') { cancelAutoCache(); cancelCreoleBoot(); cancelServerCreole(); updateCreoleLobbyStatus(); }
 
     // Voir échange avec Guillaume : reprend la préférence persistée (voir
     // robotBiddingMode/loadBoolPref) — sans ça, la case reviendrait toujours décochée par
@@ -8731,6 +9650,7 @@ function enterLobbyScreen() {
         const robotModeCheckbox = document.getElementById('robotBiddingModeCheckbox');
         if (robotModeCheckbox) robotModeCheckbox.checked = robotBiddingMode === 'smart';
         updateRobotEngineOptionUi();
+        scheduleCreoleLobbyPreload();
     }
 
     const nameInput = document.getElementById('myNameInput');
@@ -8761,6 +9681,7 @@ function renderLobby() {
     renderParticipantsList();
     renderSeatAssignmentGrid();
     renderHostTransferWidget();
+    updateRobotEngineLabels();
 }
 
 // Vrai si ce participant occupe un siège à la table — utilisé pour la coloration de son
@@ -9542,11 +10463,15 @@ function uiSetRobotBiddingMode(robotsActive) {
     robotBiddingMode = robotsActive ? 'smart' : 'passOnly';
     saveBoolPref('bridgeBidRobotPassOnly', !robotsActive);
     updateRobotEngineOptionUi();
+    if (robotsActive) scheduleCreoleLobbyPreload(true); else { cancelAutoCache(); cancelCreoleBoot(); cancelServerCreole(); }
 }
 
 function uiSetRobotEngine(engine) {
-    if (myRole !== 'host') return;
+    if (myRole !== 'host' || !selectableRobotEngine(engine)) return;
     robotEngine = normalizeRobotEngine(engine);
+    if (robotEngine !== 'creole'&&robotEngine!=='creole-auto') cancelCreoleBoot();
+    if(robotEngine!=='creole-auto'){cancelAutoCache();if(robotEngine!=='creole') {creoleEngine?.destroy();creoleEngine=null;}}
+    if (!isServerCapableEngine()) cancelServerCreole();
     saveStringPref('bridgeBidRobotEngine', robotEngine);
     updateRobotEngineOptionUi();
     if (robotBiddingMode === 'passOnly') return;
@@ -9554,8 +10479,14 @@ function uiSetRobotEngine(engine) {
     if (robotEngine === 'pons') {
         setPonsClientLoadingStatus('🧠 PONS : prêt à charger au besoin');
         schedulePonsClientPreload();
+    } else if (robotEngine === 'creole') {
+        scheduleCreoleLobbyPreload(true);
+    } else if (isServerCapableEngine()) {
+        if(robotEngine==='creole-auto')prepareAutoCache();
+        // Le choix seul n'éveille pas Railway. Connexion au lancement, uniquement si robots.
+        updateCreoleLobbyStatus();
     } else {
-        const model = robotEngine === 'brl-sl' ? 'sl' : 'rl-fsp';
+        const model = window.BrlEngine?.modelNameFromEngine(robotEngine);
         if (window.BrlEngine && typeof window.BrlEngine.ensureReady === 'function') {
             window.BrlEngine.ensureReady(model).catch(err => console.warn('[PLAY/BRL] préchargement impossible', err));
         }
@@ -9566,7 +10497,7 @@ function uiSetRobotEngine(engine) {
 // de « Robots actifs » : s'il est mémorisé pendant que les robots sont coupés, le
 // système 12-14H reprend immédiatement dès qu'ils sont réactivés.
 function uiSetRobotShortNtMode(enabled) {
-    if (myRole !== 'host') return;
+    if (myRole !== 'host' || !ROBOT_SHORT_NT_UI_ENABLED) return;
     robotShortNtMode = !!enabled;
     saveBoolPref('bridgeBidRobotShortNT', robotShortNtMode);
 }
@@ -10629,15 +11560,21 @@ async function startGameAsHostOnce(actionToken) {
         return;
     }
 
+    if (isServerCapableEngine() && hasRobotSeatsAtLaunch && robotBiddingMode !== 'passOnly' && participants.some(p=>p.id!=='host' && !p.disconnected && !guestPlayProtocolAllowsCapability(p.id,'creole-server-live-v1',false))) {
+        setHostSetupMessage('Creole serveur : chaque invité connecté doit ouvrir cette version bêta de PLAY. Rechargez la même page ou choisissez un autre moteur.',false); return;
+    }
+
     // Le chargement différé ne doit JAMAIS changer silencieusement le moteur choisi :
     // quand un siège robot existe, on attend le moteur sélectionné avant de lancer.
     const needsRobotEngineAtLaunch = robotBiddingMode !== 'passOnly' && hasRobotSeatsAtLaunch;
     if (needsRobotEngineAtLaunch) {
         const engineLabel = robotEngineLabel();
         let launchCancelled = false;
+        const launchEngine = robotEngine;
         const op = showConnectingOverlay(`Préparation du moteur ${engineLabel}…`, {
-            kind: 'engine', stage: robotEngine === 'pons' ? (describePlayLoadingStage('pons-stage', ponsLoadStage) || 'Chargement du moteur') : 'Initialisation du moteur',
-            cancel: () => { launchCancelled = true; setHostSetupMessage('Lancement annulé. Tu peux réessayer.', true); releaseAndRefreshPlayAction(actionToken); }
+            kind: 'engine', stage: launchEngine === 'pons' ? (describePlayLoadingStage('pons-stage', ponsLoadStage) || 'Chargement du moteur')
+                : launchEngine === 'creole' ? (creoleLoadStage || 'Préparation de Creole') : isServerCapableEngine(launchEngine) ? (remoteCreoleStage || 'Connexion Creole serveur') : 'Initialisation du moteur',
+            cancel: () => { launchCancelled = true; if (launchEngine === 'creole') cancelCreoleBoot(); if(isServerCapableEngine(launchEngine))cancelServerCreole(); setHostSetupMessage('Lancement annulé. Tu peux réessayer.', true); releaseAndRefreshPlayAction(actionToken); }
         });
         try {
             if (robotEngine === 'pons') {
@@ -10653,6 +11590,10 @@ async function startGameAsHostOnce(actionToken) {
                 ponsLastLoadError = err;
                 setHostSetupMessage('Le moteur PONS n’a pas pu être chargé. Le diagnostic ci-dessous indique maintenant l’étape exacte.', false);
                 showPonsFailureDiagnostic();
+            } else if (isServerCapableEngine(launchEngine)) {
+                setHostSetupMessage('Creole : '+remoteErrorText(err)+' Relance pour réessayer, ou choisis Pons / BRL si le problème persiste.',false);
+            } else if (launchEngine === 'creole') {
+                setHostSetupMessage('Creole : ' + (creoleFailureText || 'Préparation interrompue.') + ' Relance pour réessayer, ou copie le diagnostic.', false);
             } else {
                 setHostSetupMessage(`Le moteur ${engineLabel} n’a pas pu être chargé. Vérifiez la connexion Internet puis réessayez.`, false);
             }
@@ -10719,11 +11660,15 @@ async function startGameAsHostOnce(actionToken) {
         // effectivement — retire le marqueur "encore dans le salon" (voir
         // HOSTING_PREGAME_KEY tout en bas du fichier) : un rechargement à partir de
         // maintenant a du sens de garder le code dans l'URL (reprise possible).
+        clearHostingPregameMark();
         hostPendingUndo = null;
         clearUndoUiState();
 
         const botSeats = SEATS.filter(seat => !seatAssignment[seat]);
         autoPassSeats = botSeats;
+        creoleServerRoom = isServerCapableEngine() && robotBiddingMode!=='passOnly' && botSeats.length>0;
+        roomLocalRobotEngine = localRoomPinningEnabled() && !creoleServerRoom ? localRoomEngineValue(robotEngine) : null;
+        remoteRobotFailures.clear(); remoteRobotScheduled.clear();
         deferredRoomMode = SEATS.some(seat => seatAssignment[seat] === SEAT_PENDING);
         if (deferredRoomMode) ensureDeferredInviteCredentialRegistered(currentRoomCode);
         if (currentRoomCode) updateShareLinkForRoom(currentRoomCode);
@@ -10742,24 +11687,28 @@ async function startGameAsHostOnce(actionToken) {
         // Ainsi, par exemple, avec Sud humain et Est donneur à la donne 6, l'annonce
         // d'Est existe déjà lorsque la partie apparaît — ouvrir la donne 6 ou cliquer sur
         // fast-forward ne doit jamais être ce qui déclenche cette première annonce.
-        if (autoPassSeats.length > 0) {
+        if (autoPassSeats.length > 0 && !creoleServerRoom) {
             showConnectingOverlay('Préparation des enchères robots…', { kind: 'robots', stage: 'Calcul des enchères avant lancement' });
             try {
-                await resolveAllOtherRobotBoards(boardIndex, { quiet: true });
-            } catch (error) {
-                if (deals === orderedDeals) { deals = null; auctionHistory = []; }
-                setHostSetupMessage('Impossible de préparer les enchères robots : '+(error.message || error)+'. Réessayez.', false);
-                return;
+                // In beta four-robot live kibitz, the player should see even the
+                // first auction already complete, just like every later board.
+                // Reuse the existing local sequential preparation, no remote work.
+                const prepareFirstLocalKibitz = (CREOLE_SEF_BETA_BUILD || PLAY_NORMAL_CONVERGED_BUILD) && !deferredRoomMode &&
+                    botSeats.length === 4 && robotBiddingMode !== 'passOnly' &&
+                    ['pons','brl-sl','brl-rl'].includes(robotEngine);
+                await resolveAllOtherRobotBoards(prepareFirstLocalKibitz ? -1 : boardIndex, { quiet: true });
             } finally {
                 hideConnectingOverlay();
             }
         }
 
-        clearHostingPregameMark();
         resetAuctionVisualModeForNewSession();
+        const fastLaunchDeals=localSefEngineReady()?deals:null;
+        if(fastLaunchDeals)localSefLaunchPending=fastLaunchDeals;
         enterGameScreen();
 
         const finishSessionStartAfterFirstPaint = () => {
+            try {
             // La première donne est déjà peinte. On lance maintenant la séance SANS
             // recalculer d'un bloc toutes les donnes futures : sur le moteur legacy ce
             // pré-calcul était synchrone et pouvait monopoliser le thread principal juste
@@ -10779,7 +11728,7 @@ async function startGameAsHostOnce(actionToken) {
                 const seatsForThisGuest = SEATS.filter(seat => seatAssignment[seat] === p.id);
                 peerConn.send({
                     type: 'start-game',
-                    deals, yourSeats: seatsForThisGuest, botSeats,
+                    deals, yourSeats: seatsForThisGuest, botSeats, ...(creoleServerRoom?{creoleServerRoom:true}:{}), ...localRoomEngineMetadata(),
                     hostReconnectToken: getReconnectToken(),
                     roomCreatorName,
                     deferredRoomMode
@@ -10795,6 +11744,12 @@ async function startGameAsHostOnce(actionToken) {
             // de OLD. Le snapshot start-game ci-dessus contient donc déjà les historiques
             // pré-calculés. Les résolveurs d'arrière-plan restent utilisés ensuite pour
             // les continuations après une annonce humaine hors écran.
+            } finally {
+                if(fastLaunchDeals&&localSefLaunchPending===fastLaunchDeals){
+                    localSefLaunchPending=null;
+                    if(deals===fastLaunchDeals)maybeRobotBid();
+                }
+            }
         };
 
         // Deux frames : la première applique le DOM du jeu, la seconde garantit qu'un
@@ -11387,6 +12342,8 @@ function handlePeerData(msg, guestIndex) {
             deals = msg.deals;
             mySeats = msg.yourSeats;
             autoPassSeats = msg.botSeats || [];
+            creoleServerRoom = msg.creoleServerRoom === true;
+            roomLocalRobotEngine = localRoomPinningEnabled() && !creoleServerRoom ? localRoomEngineValue(msg.localRobotEngine) : null;
             boardIndex = 0;
             if (!deals[0].auctionHistory) deals[0].auctionHistory = [];
             auctionHistory = deals[0].auctionHistory;
@@ -11424,6 +12381,8 @@ function handlePeerData(msg, guestIndex) {
             deals = msg.deals;
             mySeats = msg.yourSeats;
             autoPassSeats = msg.botSeats || [];
+            creoleServerRoom = msg.creoleServerRoom === true;
+            roomLocalRobotEngine = localRoomPinningEnabled() && !creoleServerRoom ? localRoomEngineValue(msg.localRobotEngine) : null;
             if (typeof msg.deferredRoomMode === 'boolean') deferredRoomMode = msg.deferredRoomMode;
             if (deferredRoomMode) {
                 boardIndex = msg.isNewJoiner || !hadLocalGameBeforeResync
@@ -11865,32 +12824,33 @@ let robotBackgroundGeneration = 0;
 const robotBoardsResolving = new Map();
 const robotRecoveryFailures = new Map();
 const ROBOT_DECISION_TIMEOUT_MS = 60000; // marge conservatrice sur appareil lent, après préparation moteur
+function robotCallLegal(hist,call,seat){return typeof call==='string'&&/^(?:PASS|X|XX|[1-7](?:C|D|H|S|NT))$/.test(call)&&isCallLegal(hist,call,seat);}
 function robotAuctionSignature(hist) {
     return JSON.stringify((hist || []).map(x => [x.seat, x.call]));
 }
 function captureRobotContext(idx) {
     const deal = deals && deals[idx];
     return { idx, deal, history:deal && deal.auctionHistory, signature:robotAuctionSignature(deal && deal.auctionHistory),
-        room:currentRoomCode, role:myRole, config:JSON.stringify([robotEngine,robotBiddingMode,robotShortNtMode,autoPassSeats]) };
+        room:currentRoomCode, role:myRole, config:JSON.stringify([robotEngine,robotBiddingMode,typeof robotShortNtMode==='undefined'?false:robotShortNtMode,autoPassSeats]), dealSignature:JSON.stringify([deal?.dealer,deal?.vulnerable,deal?.hands]) };
 }
 function robotContextCurrent(ctx) {
     if (!ctx || !ctx.deal || !deals || deals[ctx.idx] !== ctx.deal || ctx.deal.auctionHistory !== ctx.history) return false;
     const now = captureRobotContext(ctx.idx);
-    return ctx.room === now.room && ctx.role === 'host' && ctx.role === now.role && ctx.config === now.config && ctx.signature === now.signature;
+    return ctx.room === now.room && ctx.role === 'host' && ctx.role === now.role && ctx.config === now.config && ctx.signature === now.signature && ctx.dealSignature===now.dealSignature;
 }
 function robotWorkIsCurrent(token) {
-    return !!token && (token.generation === null || token.generation === robotBackgroundGeneration) && robotContextCurrent(token.ctx);
+    return !!token && robotBoardsResolving.get(token.ctx.idx)===token && (token.generation === null || token.generation === robotBackgroundGeneration) && robotContextCurrent(token.ctx);
 }
 function robotBoardHasCurrentWork(idx) { return robotWorkIsCurrent(robotBoardsResolving.get(idx)); }
 function releaseRobotWork(token) {
     if (robotBoardsResolving.get(token.ctx.idx) === token) robotBoardsResolving.delete(token.ctx.idx);
 }
-async function boundedRobotDecision(seat, deal, hist, seats) {
-    let timer;
+async function boundedRobotDecision(seat, deal, hist, seats, token) {
+    let timer,finished=false;
     try {
-        return await Promise.race([Promise.resolve().then(() => decideConfiguredRobotCall(seat, deal, hist, seats)),
+        return await Promise.race([Promise.resolve().then(() => decideConfiguredRobotCall(seat, deal, hist, seats, {isCurrent:()=>!finished&&robotWorkIsCurrent(token)})),
             new Promise((_,reject) => {timer=setTimeout(() => reject(new Error('Délai de calcul robot dépassé')), ROBOT_DECISION_TIMEOUT_MS);})]);
-    } finally { clearTimeout(timer); }
+    } finally { finished=true;clearTimeout(timer); }
 }
 function renderRobotRecovery() {
     const parent = document.getElementById('biddingBox');
@@ -11898,11 +12858,11 @@ function renderRobotRecovery() {
     const failure = robotRecoveryFailures.get(boardIndex);
     const existing = document.getElementById('robotRecoveryPanel');
     if (existing) existing.remove();
-    if (!failure || !robotContextCurrent(failure.ctx)) { if(failure)robotRecoveryFailures.delete(boardIndex); return; }
+    if (creoleServerRoom || !failure || !robotContextCurrent(failure.ctx)) { if(failure)robotRecoveryFailures.delete(boardIndex); return; }
     const box=document.createElement('div');box.id='robotRecoveryPanel';box.setAttribute('role','alert');
     const message=document.createElement('span');message.textContent='Le robot n’a pas pu calculer son enchère. Aucune annonce n’a été ajoutée. ';
     const retry=document.createElement('button');retry.type='button';retry.className='btn btn-secondary btn-small';retry.textContent='Réessayer';
-    retry.onclick=()=>{if(robotRecoveryFailures.get(boardIndex)!==failure||!robotContextCurrent(failure.ctx))return;robotRecoveryFailures.delete(boardIndex);renderRobotRecovery();maybeRobotBid();};
+    retry.addEventListener('click',()=>{if(robotRecoveryFailures.get(boardIndex)!==failure||!robotContextCurrent(failure.ctx))return;robotRecoveryFailures.delete(boardIndex);renderRobotRecovery();maybeRobotBid();});
     box.append(message,retry);parent.insertAdjacentElement('afterend',box);
 }
 function rememberRobotFailure(ctx, error) {
@@ -11913,76 +12873,44 @@ function rememberRobotFailure(ctx, error) {
 
 async function resolveRobotBoardInBackground(idx, generation = robotBackgroundGeneration, options = {}) {
     if (myRole !== 'host' || !deals || !deals[idx] || generation !== robotBackgroundGeneration) return false;
-    if (!autoPassSeats || autoPassSeats.length === 0) return;
-    const failed = robotRecoveryFailures.get(idx);
-    if (failed && robotContextCurrent(failed.ctx)) {
-        if (options.quiet) throw failed.error;
-        return false;
-    }
-    if (failed) robotRecoveryFailures.delete(idx);
+    if (!autoPassSeats || autoPassSeats.length === 0) return true;
+    const failure=robotRecoveryFailures.get(idx);
+    if(failure&&robotContextCurrent(failure.ctx))return false;
+    if(failure)robotRecoveryFailures.delete(idx);
     if (robotBoardHasCurrentWork(idx)) return false;
-
-    const deal = deals[idx];
-    if (!deal.auctionHistory) deal.auctionHistory = [];
-    const hist = deal.auctionHistory;
-    if (isAuctionOver(hist)) return;
-    const historyLengthAtStart = hist.length;
-
-    const token = {ctx:captureRobotContext(idx),generation};
+    if (creoleServerRoom && (currentRemoteFailure(idx)||remoteRobotScheduled.has(idx))) return false;
+    const deal=deals[idx],hist=deal.auctionHistory||(deal.auctionHistory=[]);
+    if(isAuctionOver(hist))return true;
+    const historyLengthAtStart=hist.length,token={ctx:captureRobotContext(idx),generation};
     robotBoardsResolving.set(idx,token);
     try {
-        let safety = 0;
-        while (!isAuctionOver(hist) && safety < 60) {
-            if (!robotWorkIsCurrent(token)) return false;
-            const turnSeat = currentTurnSeat(deal.dealer, hist);
-            if (!autoPassSeats.includes(turnSeat)) return true; // premier humain atteint
-
-            const historyLengthBeforeDecision = hist.length;
-            let call, explanation;
-            if (robotBiddingMode === 'passOnly') {
-                call = 'PASS';
-                explanation = 'Mode « passe en boucle » activé';
-            } else {
-                try {
-                    ({ call, explanation } = await boundedRobotDecision(turnSeat, deal, hist, autoPassSeats));
-                } catch (err) {
-                    if (!robotWorkIsCurrent(token)) return false;
-                    console.error(`[PLAY/${robotEngineLabel()}] calcul robot arrière-plan arrêté : moteur indisponible`, err);
-                    if (options.quiet) throw err;
-                    rememberRobotFailure(token.ctx, err);
-                    return false;
-                }
-            }
-
-            // Une annonce humaine, un undo ou une resynchronisation cloud a pu modifier
-            // l'historique pendant le calcul WASM : jeter ce résultat devenu obsolète.
-            if (!robotWorkIsCurrent(token)) return false;
-            if (hist.length !== historyLengthBeforeDecision) return false;
-            if (isAuctionOver(hist) || currentTurnSeat(deal.dealer, hist) !== turnSeat) return false;
-
-            if (!isCallLegal(hist, call, turnSeat)) {
-                const err = new Error('Annonce robot illégale');
-                if (options.quiet) throw err;
-                rememberRobotFailure(token.ctx,err);
+        for(let safety=0;!isAuctionOver(hist)&&safety<60;safety++){
+            if(!robotWorkIsCurrent(token))return false;
+            const turnSeat=currentTurnSeat(deal.dealer,hist);
+            if(!autoPassSeats.includes(turnSeat))return true;
+            const serverKey=creoleServerRoom?remoteRobotKey(idx):null;
+            let call,explanation;
+            try {
+                if(robotBiddingMode==='passOnly'){call='PASS';explanation='Mode « passe en boucle » activé';}
+                else ({call,explanation}=await boundedRobotDecision(turnSeat,deal,hist,autoPassSeats,token));
+                if(!robotWorkIsCurrent(token)||(serverKey&&serverKey!==remoteRobotKey(idx)))return false;
+                if(isAuctionOver(hist)||currentTurnSeat(deal.dealer,hist)!==turnSeat)return false;
+                if(!robotCallLegal(hist,call,turnSeat))throw Object.assign(Error('Annonce robot illégale'),{code:'illegal-call'});
+            }catch(err){
+                if(!robotWorkIsCurrent(token))return false;
+                if(serverKey)setRemoteRobotFailure(idx,serverKey,err);else rememberRobotFailure(token.ctx,err);
                 return false;
             }
-            hist.push(explanation ? { seat: turnSeat, call, explanation } : { seat: turnSeat, call });
-            token.ctx = captureRobotContext(idx);
-            safety++;
+            hist.push(explanation?{seat:turnSeat,call,explanation}:{seat:turnSeat,call});
+            token.ctx=captureRobotContext(idx);
         }
-        return isAuctionOver(hist) || !autoPassSeats.includes(currentTurnSeat(deal.dealer, hist));
-    } finally {
-        const stillSameDeal = robotWorkIsCurrent(token);
+        return isAuctionOver(hist)||!autoPassSeats.includes(currentTurnSeat(deal.dealer,hist));
+    }finally{
+        const stillSameDeal=robotWorkIsCurrent(token);
         releaseRobotWork(token);
-        const historyChanged = stillSameDeal && deal.auctionHistory.length !== historyLengthAtStart;
-        if (historyChanged && !options.quiet) {
-            // `precalc-board` est un snapshot monotone : il met à jour aussi le guest qui
-            // travaille sur cette donne sans déplacer la vue locale de l'hôte.
+        if(stillSameDeal&&deal.auctionHistory.length!==historyLengthAtStart&&!options.quiet){
             broadcastPrecalculatedBoard(idx);
-            if (boardIndex === idx) {
-                auctionHistory = deal.auctionHistory;
-                renderBoard();
-            }
+            if(boardIndex===idx){auctionHistory=deal.auctionHistory;renderBoard();}
             saveHostGameStateToStorage();
         }
     }
@@ -12008,14 +12936,14 @@ function continueRobotBidsOnBoardInBackground(idx) {
 }
 
 async function resolveAllOtherRobotBoards(excludeIdx, options = {}) {
+    if(creoleServerRoom)return; // Pas de pré-calcul distant de toutes les donnes.
     if (!deals || !autoPassSeats || autoPassSeats.length === 0) return;
     const generation = ++robotBackgroundGeneration;
     for (let idx = 0; idx < deals.length; idx++) {
         if (generation !== robotBackgroundGeneration || !deals) return;
         if (idx === excludeIdx || isAuctionOver(deals[idx].auctionHistory || [])) continue;
         updatePlayLoadingStage('robots', 'Calcul de la donne ' + (idx + 1) + ' / ' + deals.length);
-        const completed = await resolveRobotBoardInBackground(idx, generation, options);
-        if (options.quiet && completed === false) throw new Error('Préparation interrompue à la donne ' + (idx + 1));
+        await resolveRobotBoardInBackground(idx,generation,options);
     }
 }
 
@@ -12023,12 +12951,14 @@ async function resolveAllOtherRobotBoards(excludeIdx, options = {}) {
 // est asynchrone et séquentiel pour ne pas lancer des dizaines d'inférences concurrentes.
 // En passOnly, le même resolver est immédiat mais on garde une seule sémantique commune.
 function advanceRobotBidsOnAllBoards(excludeIdx) {
+    if(creoleServerRoom)return; // La donne visible sera traitée par maybeRobotBid.
     if (myRole !== 'host') return;
     if (!deals || !autoPassSeats || autoPassSeats.length === 0) return;
     if (robotBiddingMode !== 'passOnly') {
         const configuredReady = robotEngine === 'pons'
             ? !!(window.PonsEngine && window.PonsEngine.loaded)
-            : !!(window.BrlEngine && window.BrlEngine.isReady(robotEngine === 'brl-sl' ? 'sl' : 'rl-fsp'));
+            : robotEngine === 'creole' ? !!(creoleEngine && creoleEngine.isReady())
+            : !!(window.BrlEngine && window.BrlEngine.isReady(window.BrlEngine.modelNameFromEngine(robotEngine)));
         if (!configuredReady) {
             ensureConfiguredRobotEngineReady()
                 .then(() => advanceRobotBidsOnAllBoards(excludeIdx))
@@ -12184,19 +13114,86 @@ function scheduleStartupLegacyRobotPrecalc(excludeIdx) {
     scheduleNext(runOneBoard);
 }
 
+// One local decision at a time across the visible and speculative robot paths.
+// Keep a rolling window: imported sessions may contain hundreds of deals, and
+// cached journals must coexist with the model on small mobile devices.
+const LOCAL_SEF_LOOKAHEAD=12;
+let localSefPrecalcTimer=null, localSefPrecalcActive=null;
+const localSefPrecalcPaused=new Map();
+let localSefVisibleActive=null, localSefLaunchPending=null;
+function isFourRobotSefLive(){
+    return CREOLE_SEF_BETA_BUILD&&creoleServerRoom&&robotEngine==='creole-auto'&&
+        sefEligibility(autoPassSeats)&&autoPassSeats.length===4;
+}
+function localSefEngineReady(){
+    const cap=creoleEngine?.ready?.();
+    return isFourRobotSefLive()&&autoCacheEnabled&&!allPassInProgress&&document.visibilityState==='visible'&&
+        cap?.ready===true&&cap.version==='creole-onnx-1.31.1-e0ce3c26'&&cap.capabilities?.maskedBid===true&&cap.capabilities?.protocol==='creole-sef-mask-v1';
+}
+function localSefPrecalcReady(){return localSefEngineReady()&&document.body.classList.contains('on-game-screen');}
+
+function scheduleLocalSefPrecalc(){
+    if(localSefPrecalcTimer!==null||localSefPrecalcActive||localSefVisibleActive||localSefLaunchPending===deals||!localSefPrecalcReady()||!deals||!isAuctionOver(auctionHistory))return;
+    const origin=boardIndex, list=deals, generation=robotBackgroundGeneration, room=currentRoomCode;
+    // Yield to the event loop, not an arbitrary inter-bid delay. The worker is asynchronous.
+    localSefPrecalcTimer=setTimeout(async()=>{
+        localSefPrecalcTimer=null;
+        if(deals!==list||room!==currentRoomCode||generation!==robotBackgroundGeneration||boardIndex!==origin){scheduleLocalSefPrecalc();return;}
+        if(!localSefPrecalcReady()||!isAuctionOver(auctionHistory)||remoteRobotScheduled.size||localSefPrecalcActive||localSefVisibleActive||localSefLaunchPending===deals)return;
+        let idx=-1;
+        for(const [i,pause] of localSefPrecalcPaused){if(pause.list!==list||i<=origin||i>origin+LOCAL_SEF_LOOKAHEAD||pause.key!==remoteRobotKey(i))localSefPrecalcPaused.delete(i);}
+        for(let i=origin+1;i<=Math.min(origin+LOCAL_SEF_LOOKAHEAD,list.length-1);i++){
+            if(isAuctionOver(list[i].auctionHistory||[])||robotBoardHasCurrentWork(i)||currentRemoteFailure(i)||localSefPrecalcPaused.has(i))continue;
+            if(remoteRobotKey(i)){idx=i;break;}
+        }
+        if(idx<0)return;
+        const deal=list[idx], hist=deal.auctionHistory|| (deal.auctionHistory=[]), seat=currentTurnSeat(deal.dealer,hist), key=remoteRobotKey(idx), engine=creoleEngine;
+        if(!key)return;
+        const token={idx,deal,ctx:captureRobotContext(idx),generation};localSefPrecalcActive=token;robotBoardsResolving.set(idx,token);
+        const current=()=>robotWorkIsCurrent(token)&&localSefPrecalcActive===token&&localSefPrecalcReady()&&creoleEngine===engine&&deals===list&&room===currentRoomCode&&generation===robotBackgroundGeneration&&list[idx]===deal&&deal.auctionHistory===hist&&remoteRobotKey(idx)===key&&
+            (boardIndex===idx||(boardIndex===origin&&isAuctionOver(auctionHistory)));
+        let done=false,paused=false;
+        try{
+            const o=await decideSefBoardIfEligible(seat,deal,hist,autoPassSeats,{localOnly:true,isCurrent:current});
+            if(!current()||!robotCallLegal(hist,o.call,seat))return;
+            if(boardIndex===idx){
+                releaseRobotWork(token);
+                applyCall(seat,o.call,o.explanation);peerConn.send({type:'call',boardIndex:idx,seat,call:o.call,explanation:o.explanation});
+            }else hist.push({seat,call:o.call,explanation:o.explanation});
+            done=true;
+        }catch(e){if(current()){localSefPrecalcPaused.set(idx,{list,key});paused=true;}}
+        finally{
+            releaseRobotWork(token);if(localSefPrecalcActive===token)localSefPrecalcActive=null;
+            // No speculative cloud/session write. A completed visible board follows the
+            // normal applyCall path; invisible histories are persisted on normal navigation.
+            if(deals===list&&room===currentRoomCode&&list[idx]===deal&&boardIndex===idx)renderBoard();
+            else if(deals&&isFourRobotSefLive()&&(deals!==list||room!==currentRoomCode||boardIndex!==origin))maybeRobotBid();
+            else if(done||paused)scheduleLocalSefPrecalc();
+        }
+    },0);
+}
+
 function maybeRobotBid() {
+    renderRemoteCreoleStatus();
     renderRobotRecovery();
     if (allPassInProgress) return;
     if (myRole !== 'host') return;
     if (robotBoardHasCurrentWork(boardIndex)) return;
-    const failure = robotRecoveryFailures.get(boardIndex);
-    if (failure && robotContextCurrent(failure.ctx)) return;
+    const failure=robotRecoveryFailures.get(boardIndex);
+    if(failure&&robotContextCurrent(failure.ctx))return;
     if (!autoPassSeats || autoPassSeats.length === 0) return;
-    if (!deals || isAuctionOver(auctionHistory)) return;
+    if (!deals) return;
+    // During fast local launch, let start-game reach observers before the first
+    // 0-ms robot timer. Ordinary human/mixed tables keep their original cadence.
+    const fourRobotLive=isFourRobotSefLive();
+    if(fourRobotLive&&(localSefLaunchPending===deals||localSefPrecalcActive||localSefVisibleActive))return;
+    if(isAuctionOver(auctionHistory)){scheduleLocalSefPrecalc();return;}
 
     const deal = currentDeal();
     const turnSeat = currentTurnSeat(deal.dealer, auctionHistory);
     if (!autoPassSeats.includes(turnSeat)) return;
+    const serverKey=creoleServerRoom?remoteRobotKey(boardIndex):null;
+    if(creoleServerRoom&&(currentRemoteFailure(boardIndex)||remoteRobotScheduled.get(boardIndex)===serverKey))return;
 
     // Autorité PONS serveur en mode relais/différé : un client qui n'a PAS la capacité
     // d'écriture host mais possède une preuve participant ne calcule plus l'annonce robot
@@ -12207,44 +13204,55 @@ function maybeRobotBid() {
     const hasHostCloudAuthority = typeof getSessionHostWriteKey === 'function'
         && !!getSessionHostWriteKey(currentRoomCode);
     if (relayCredential && !hasHostCloudAuthority) {
+        if(creoleServerRoom){setRemoteRobotFailure(boardIndex,serverKey,Object.assign(Error('host-required'),{code:'host-required'}));return;}
         pushDebugLog(`Tour robot ${turnSeat} : décision déléguée à l'autorité PONS serveur.`);
         pushCloudGameState();
         return;
     }
 
-    const ctx = captureRobotContext(boardIndex);
-    const token = {ctx,generation:null};
-    robotBoardsResolving.set(boardIndex,token);
-    setTimeout(async () => {
-        try {
-            if (!robotWorkIsCurrent(token) || allPassInProgress || boardIndex!==ctx.idx) return;
-            const hist = ctx.history;
-            if (isAuctionOver(hist) || currentTurnSeat(ctx.deal.dealer,hist)!==turnSeat) return;
-            let call, explanation;
-            if (robotBiddingMode === 'passOnly') {
-                call = 'PASS'; explanation = 'Mode « passe en boucle » activé';
-            } else {
-                try { ({call,explanation}=await boundedRobotDecision(turnSeat,ctx.deal,hist,autoPassSeats)); }
-                catch (err) { if(robotWorkIsCurrent(token))rememberRobotFailure(ctx,err); return; }
+    const boardAtSchedule=boardIndex,ctx=captureRobotContext(boardIndex),token={ctx,generation:null};
+    robotBoardsResolving.set(boardAtSchedule,token);
+    if(creoleServerRoom)remoteRobotScheduled.set(boardAtSchedule,serverKey);
+    const visibleTask=fourRobotLive?{}:null;
+    if(visibleTask)localSefVisibleActive=visibleTask;
+    const delay=fourRobotLive&&localSefPrecalcReady()?0:300;
+    setTimeout(async()=>{
+      try{
+        if(!robotWorkIsCurrent(token)||allPassInProgress||boardIndex!==boardAtSchedule||(serverKey&&serverKey!==remoteRobotKey(boardAtSchedule)))return;
+        const hist=ctx.history;
+        if(!hist||isAuctionOver(hist)||currentTurnSeat(ctx.deal.dealer,hist)!==turnSeat)return;
+        let call,explanation;
+        try{
+            if(robotBiddingMode==='passOnly'){call='PASS';explanation='Mode « passe en boucle » activé';}
+            else ({call,explanation}=await boundedRobotDecision(turnSeat,ctx.deal,hist,autoPassSeats,token));
+            if(!robotWorkIsCurrent(token)||allPassInProgress||boardIndex!==boardAtSchedule||isAuctionOver(hist)||currentTurnSeat(ctx.deal.dealer,hist)!==turnSeat||(serverKey&&serverKey!==remoteRobotKey(boardAtSchedule)))return;
+            if(!robotCallLegal(hist,call,turnSeat))throw Object.assign(Error('Annonce robot illégale'),{code:'illegal-call'});
+        }catch(err){
+            if(robotWorkIsCurrent(token)){
+                if(serverKey)setRemoteRobotFailure(boardAtSchedule,serverKey,err);
+                else rememberRobotFailure(ctx,err);
             }
-            if (!robotWorkIsCurrent(token) || allPassInProgress || boardIndex!==ctx.idx || isAuctionOver(hist) || currentTurnSeat(ctx.deal.dealer,hist)!==turnSeat) return;
-            if(!isCallLegal(hist,call,turnSeat)){rememberRobotFailure(ctx,new Error('Annonce robot illégale'));return;}
-            // applyCall may synchronously schedule the next seat. Release only this token before mutating.
-            releaseRobotWork(token);
-            applyCall(turnSeat,call,explanation);
-            peerConn.send({type:'call',boardIndex:ctx.idx,seat:turnSeat,call,explanation});
-        } finally {
-            releaseRobotWork(token);
-            // If navigation/undo invalidated this computation, the current robot turn may now need work.
-            // Do not automatically retry failures: user can explicitly retry the exact current turn.
-            if(myRole==='host' && deals && boardIndex===ctx.idx && !robotContextCurrent(ctx)) maybeRobotBid();
+            return;
         }
-    },300);
+        releaseRobotWork(token);
+        applyCall(turnSeat,call,explanation);
+        peerConn.send({type:'call',boardIndex:boardAtSchedule,seat:turnSeat,call,explanation});
+      }finally{
+          releaseRobotWork(token);
+          if(serverKey&&remoteRobotScheduled.get(boardAtSchedule)===serverKey)remoteRobotScheduled.delete(boardAtSchedule);
+          if(visibleTask&&localSefVisibleActive===visibleTask)localSefVisibleActive=null;
+          renderRemoteCreoleStatus();
+          if(visibleTask&&deals&&isFourRobotSefLive())maybeRobotBid();
+          else if(deals&&isAuctionOver(auctionHistory))scheduleLocalSefPrecalc();
+          else if(myRole==='host'&&deals&&!robotContextCurrent(ctx))maybeRobotBid();
+      }
+    },delay);
 }
 
 // ===== Écran de jeu =====
 
 function enterGameScreen() {
+    if(myRole==='host'&&robotEngine==='creole-auto')prepareAutoCache();
     showScreen('screen-game');
     // Voir échange avec Guillaume (session du 8 août — "le lien à copier devrait
     // apparaître même pour un non hôte") : point d'entrée UNIQUE et universel — les
@@ -12645,8 +13653,13 @@ function renderGameHeader() {
     const deal = currentDeal();
     document.getElementById('boardNumberLabel').textContent = `Donne #${deal.board} (${boardIndex + 1}/${deals.length})`;
     const mySeatsLabel = mySeats && mySeats.length > 0 ? mySeats.map(seatFullName).join(' + ') : 'kibbitz';
-    document.getElementById('dealerVulnLabel').textContent =
-        `Donneur : ${seatFullName(deal.dealer)} · ${VULN_LABEL[deal.vulnerable]} · Vous jouez : ${mySeatsLabel}`;
+    const dealerLabel=document.getElementById('dealerVulnLabel');
+    const fullDealerLabel=`Donneur : ${seatFullName(deal.dealer)} · ${VULN_LABEL[deal.vulnerable]} · Vous jouez : ${mySeatsLabel}`;
+    dealerLabel.textContent=fullDealerLabel;
+    // Keep the full label accessible; the compact equivalent saves one line on narrow displays.
+    const shortVuln=({'None':'NV','NS':'NS vuln.','EW':'EO vuln.','Both':'Tous vuln.'})[deal.vulnerable] || VULN_LABEL[deal.vulnerable];
+    dealerLabel.title=fullDealerLabel;
+    dealerLabel.innerHTML='<span class="ux-dealer-full">'+escapeHtml(fullDealerLabel)+'</span><span class="ux-dealer-short" aria-hidden="true">'+escapeHtml(`${seatFullName(deal.dealer)} donneur · ${shortVuln} · Vous : ${mySeatsLabel}`)+'</span>';
     // Voir échange avec Guillaume : le code de salle n'était visible que dans le salon
     // d'attente, plus du tout une fois la partie lancée — utile pourtant en cours de
     // route (inviter quelqu'un en plein milieu, ou simplement s'en souvenir).
@@ -12763,6 +13776,7 @@ function uiEnsureChatVisible(focusInput = false) {
         if (input && typeof input.focus === 'function') input.focus({ preventScroll: true });
     }
 
+    syncPlayUiChatDock();
     requestAnimationFrame(markChatReadIfLatestVisible);
 }
 
@@ -12789,6 +13803,7 @@ function prefersReducedMotion() {
 }
 
 function uiScrollToChat() {
+    if(isPlayResponsiveUi()&&document.body.classList.contains('on-game-screen'))setPlayUiChatCollapsed(false);
     uiEnsureChatVisible(false);
     const panel = document.getElementById('chatPanel');
     if (!panel) return;
@@ -12949,6 +13964,7 @@ function uiSendChatMessage() {
     input.focus();
     const text = input.value.trim().slice(0, 500);
     if (!text) return;
+    if(creoleServerRoom&&myRole==='guest'&&(!peerConn||!peerConn.isConnected())){renderRemoteCreoleStatus();return;} // texte conservé, pas de chat fantôme via cloud
     input.value = '';
 
     const me = participants.find(p => p.id === myParticipantId);
@@ -13749,7 +14765,125 @@ function renderMyHands() {
 // CALCUL de l'explication continue de tourner et d'être stocké sur chaque entrée
 // (utile ailleurs, ex. export de session), seul le petit point tapable est désactivé ici.
 // Pour le réactiver : décommenter le bloc `if (!explanation) return inner;` ci-dessous.
-function formatCallCellHtml(entry) {
+function isCreoleSefExplanation(value){return value==='Creole SEF'||value==='Creole · SEF';}
+// Public-only convention card. No hands, model logits, journal, HCP evaluation or
+// decision-state input. Every text describes the agreed meaning, not actual holdings.
+function creolePublicAlert(dealer, history, index) {
+    if (!Array.isArray(history) || !SEATS.includes(dealer) || !Number.isInteger(index) || index<0 || index>=history.length || index>=47) return null;
+    const target=history[index];
+    if (!isCreoleSefExplanation(target?.explanation) || !/^[1-7](?:NT|[CDHS])$/.test(target.call||'')) return null;
+    const a=[];
+    for (let i=0;i<=index;i++) {
+        const x=history[i];
+        if (!x || typeof x.call!=='string' || !/^(?:PASS|X|XX|[1-7](?:NT|[CDHS]))$/.test(x.call) || x.seat!==currentTurnSeat(dealer,a) || !isCallLegal(a,x.call,x.seat)) return null;
+        a.push({seat:x.seat,call:x.call});
+    }
+    const b=a.map((x,at)=>({...x,at})).filter(x=>x.call!=='PASS');
+    if (!b.length || b.some(x=>x.call==='X'||x.call==='XX')) return null;
+    const c=b.map(x=>x.call).join(' '), same=(x,y)=>partnershipOf(x)===partnershipOf(y), own=b.every(x=>same(x.seat,target.seat));
+    const suit={C:'trèfle',D:'carreau',H:'cœur',S:'pique'}, alert=(title,text)=>({title,text:'Accord du système : '+text});
+    const opening=b[0],partner=b[1];
+    if (own && b.some((x,i)=>x.seat!==b[i%2].seat)) return null;
+    if (own && b.length===1) {
+        if(c==='2C') return alert('2♣ fort','ouverture forte, artificielle.');
+        if(c==='3NT') return alert('3SA Gambling','ouverture de barrage avec une longue mineure affranchie.');
+        return null;
+    }
+    if (own && c==='2C 2D') return alert('Relais fort','2♦ relais d’attente sur 2♣ fort.');
+    if (own && b.length===2 && opening.call==='1NT') {
+        const t={
+            '2C':['Stayman','recherche d’une majeure quatrième ; une invitation sans majeure reste possible selon la main.'],
+            '2D':['Texas cœur','demande de nommer les cœurs.'],
+            '2H':['Texas pique','demande de nommer les piques.'],
+            '2S':['Texas trèfle','demande de nommer les trèfles.'],
+            '2NT':['Texas carreau','demande de nommer les carreaux.'],
+            '3C':['Double Stayman','recherche d’une majeure cinquième.'],
+            '3D':['Bicolore mineur','au moins cinq cartes dans chaque mineure, forcing de manche.'],
+            '3H':['Courte à cœur','courte à cœur et trois cartes à pique, bicolore mineur.'],
+            '3S':['Courte à pique','courte à pique et trois cartes à cœur, bicolore mineur.']
+        }[target.call]; if(t)return alert(...t);
+    }
+    if (own && c==='1NT 2C 2D') return alert('Réponse Stayman','pas de majeure quatrième.');
+    if (own && c==='1NT 2C 2NT') return alert('Réponse Stayman','les deux majeures quatrièmes, zone minimum.');
+    if (own && c==='1NT 2C 3C') return alert('Réponse Stayman','les deux majeures quatrièmes, zone maximum.');
+    if (own && c==='1NT 3C 3D') return alert('Réponse double Stayman','pas de majeure cinquième.');
+    if (own && /^1NT (?:2C 2D|3C 3D) 3[HS]$/.test(c)) {
+        const opposite=target.call.endsWith('H')?'pique':'cœur';
+        return alert(c.startsWith('1NT 2C')?'Chassé-croisé':'Double Stayman croisé',c.startsWith('1NT 2C')?'majeure cinquième à '+opposite+', quatre cartes dans la majeure nommée.':'majeure quatrième à '+opposite+'.');
+    }
+    if (own && c==='1NT 2S 2NT') return alert('Texas trèfle positif','modulation positive dans les trèfles.');
+    if (own && c==='1NT 2NT 3C') return alert('Texas carreau positif','modulation positive dans les carreaux.');
+    if (own && /^1NT (?:2S 2NT|2S 3C|2NT 3C|2NT 3D) 3[HS]$/.test(c)) return alert('Texas mineur : courte','courte à '+suit[target.call.at(-1)]+'.');
+    if (own && /^1NT (?:2S 2NT|2S 3C|2NT 3C|2NT 3D) 4NT$/.test(c)) return alert('Blackwood','demande de clés à l’atout mineur du Texas.');
+    if (own && /^1[HS] (?:2NT|2C)$/.test(c)) {
+        const m=opening.call.at(-1), passed=a.slice(0,opening.at).some(x=>x.seat===target.seat&&x.call==='PASS');
+        if(target.call==='2C'&&passed&&opening.at>=2) return alert('Drury','soutien limite à '+suit[m]+' avec trois ou quatre atouts.');
+        if(target.call==='2NT'&&!passed) return alert('2SA fitté','soutien limite à '+suit[m]+', 11–12 HLD et trois atouts.');
+    }
+    if (own && /^1[HS] 2C 2D$/.test(c)&&opening.at>=2&&a.slice(0,opening.at).some(x=>x.seat===partner.seat&&x.call==='PASS')) return alert('Réponse Drury','ouverture normale, intérêt pour la manche.');
+    if (own && /^1[CD] 1[HS] 1NT 2C$/.test(c)) return alert('Roudi','relais qui demande de préciser la force et le soutien dans la majeure du répondant.');
+    if (own && /^1[CD] 1[HS] 1NT 2C 2D$/.test(c)) return alert('Réponse Roudi','pas de soutien de trois cartes dans la majeure du répondant.');
+    if (own && /^1[CD] 1[HS] 1NT 2C 2H$/.test(c)) return alert('Réponse Roudi','trois cartes dans la majeure du répondant, ouverture minimum.');
+    if (own && /^1[CD] 1[HS] 1NT 2C 2S$/.test(c)) return alert('Réponse Roudi','trois cartes dans la majeure du répondant, ouverture maximum.');
+    if (own && /^1H (?:3S|4C|4D)$|^1S (?:4C|4D|4H)$/.test(c)&&!a.slice(0,opening.at).some(x=>x.seat===target.seat&&x.call==='PASS')) return alert('Splinter','fit dans la majeure ouverte et courte à '+suit[target.call.at(-1)]+'.');
+    if (own && c==='1H 1S 1NT 3H 3NT') return alert('3SA non sérieux','coopération pour le chelem à cœur, sans enthousiasme ; ce n’est pas une proposition naturelle de jouer 3SA.');
+    if (own && /^1H 1S 1NT 3H 3NT 4[CDS]$/.test(c)) return alert('Contrôle','contrôle à '+suit[target.call.at(-1)]+' dans une recherche de chelem à cœur.');
+    if (own && c==='1H 1S 1NT 3H 3NT 4NT') return alert('Blackwood','demande de clés à l’atout cœur.');
+    if (own && /^1[HS] 2NT 4NT$/.test(c)) return alert('Blackwood','demande de clés dans la majeure fittée.');
+    if (own && /^3NT [45]C$/.test(c)) return alert('Gambling : passe ou corrige','jouer la mineure longue de l’ouvreur au palier choisi.');
+    // Direct Multi-Landy. No ambiguous double, no intervention after another bid.
+    if (!own && opening.call==='1NT' && b.length===2 && !same(opening.seat,target.seat)&&index===opening.at+1) {
+        const x={'2C':['Landy','bicolore majeur.'],'2D':['Multi-Landy','unicolore dans une majeure non précisée.'],'2H':['Multi-Landy','cœurs et une mineure.'],'2S':['Multi-Landy','piques et une mineure.']}[target.call];if(x)return alert(...x);
+    }
+    if (!own && c==='1NT 2C 2D' && b[1].at===opening.at+1 && same(partner.seat,target.seat) && !same(opening.seat,target.seat) && target.seat!==partner.seat) return alert('Réponse Landy','pas de préférence entre les deux majeures.');
+    if (!own && c==='1NT 2D 2H' && b[1].at===opening.at+1 && same(partner.seat,target.seat) && !same(opening.seat,target.seat) && target.seat!==partner.seat) return alert('Réponse Multi-Landy','passe ou corrige dans l’autre majeure.');
+    return null;
+}
+
+// Preserve the two meanings: Creole agreements are explicit; BRL-RL hints are
+// public-only empirical readings, not a symbolic system card.
+function publicRobotAlert(dealer, history, index) {
+    return (CREOLE_SEF_BETA_BUILD?creolePublicAlert(dealer,history,index):null)
+        || (BRL_RL_BETA_BUILD?window.BrlRlPublicAlerts?.publicAlert(dealer,history,index):null)
+        || ((BRL_RL_BETA_BUILD||PLAY_NORMAL_CONVERGED_BUILD)?window.BrlSlPublicAlerts?.publicAlert(dealer,history,index):null)
+        || null;
+}
+let creoleAlertDialogContext=null;
+function creoleAlertContext(index) {
+    if(!(CREOLE_SEF_BETA_BUILD||BRL_RL_BETA_BUILD||PLAY_NORMAL_CONVERGED_BUILD)||!deals?.[boardIndex])return null;
+    const deal=currentDeal(),alert=publicRobotAlert(deal.dealer,auctionHistory,index);
+    if(!alert)return null;
+    return {deal,index,alert,signature:JSON.stringify([alert.title,alert.text,auctionHistory.slice(0,index+1).map(x=>[x.seat,x.call,typeof x.explanation==='string'?x.explanation:null])])};
+}
+function creoleAlertContextCurrent(old) {
+    if(!old)return null;
+    const next=creoleAlertContext(old.index);
+    return next&&next.deal===old.deal&&next.signature===old.signature?next:null;
+}
+function closeCreoleConventionDialog() {
+    const d=document.getElementById('creoleConventionDialog');
+    if(d?.open)d.close();
+}
+function uiShowCreoleConvention(index) {
+    const ctx=creoleAlertContext(index);
+    if(!ctx)return;
+    let d=document.getElementById('creoleConventionDialog');
+    if(!d){
+        d=document.createElement('dialog');d.id='creoleConventionDialog';d.className='creole-convention-dialog';d.setAttribute('aria-labelledby','creoleConventionTitle');d.setAttribute('aria-describedby','creoleConventionText');
+        const title=document.createElement('h2');title.id='creoleConventionTitle';
+        const text=document.createElement('p');text.id='creoleConventionText';
+        const close=document.createElement('button');close.type='button';close.className='creole-convention-close';close.textContent='Fermer';close.addEventListener('click',()=>d.close());
+        d.append(title,text,close);document.body.appendChild(d);
+        d.addEventListener('close',()=>{const old=creoleAlertDialogContext;creoleAlertDialogContext=null;if(creoleAlertContextCurrent(old))document.querySelector('.creole-alert-mark[data-alert-index="'+old.index+'"]')?.focus();});
+        d.addEventListener('click',e=>{if(e.target===d){const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)d.close();}});
+    }
+    creoleAlertDialogContext=ctx;
+    document.getElementById('creoleConventionTitle').textContent=ctx.alert.title;
+    document.getElementById('creoleConventionText').textContent=ctx.alert.text;
+    if(!d.open)d.showModal();
+}
+
+function formatCallCellHtml(entry, alert=null, alertIndex=-1) {
     const call = (typeof entry === 'string') ? entry : entry.call;
 
     const b = parseBid(call);
@@ -13757,6 +14891,7 @@ function formatCallCellHtml(entry) {
         ? escapeHtml(formatCallForDisplay(call)) // Passe / X / XX : pas de couleur de suite
         : `<span class="call-suit ${SUIT_CLASSES[b.strain] || 'notrump'}">${b.level}${formatStrainLabel(b.strain)}</span>`;
 
+    if(alert && Number.isInteger(alertIndex) && alertIndex>=0) return inner + `<button type="button" class="creole-alert-mark" data-ui-click="creole-convention" data-alert-index="${alertIndex}" aria-label="${escapeHtml('Alerte : '+alert.title)}" aria-haspopup="dialog">A</button>`;
     return inner;
 
     // Outil de diagnostic (désactivé, voir commentaire plus haut) :
@@ -13880,6 +15015,10 @@ function renderAuctionLedger() {
     const mobileLedgerAnchor = captureMobileLedgerViewportAnchor();
     const body = document.getElementById('auctionLedgerBody');
     const previousRowCount = body ? body.children.length : 0;
+    const historyViewport=body?.closest('.ux-auction-history');
+    const keepNewest=historyViewport && (historyViewport.dataset.board!==String(boardIndex) ||
+        historyViewport.scrollHeight-historyViewport.clientHeight-historyViewport.scrollTop<30);
+    if(historyViewport)historyViewport.dataset.board=String(boardIndex);
 
     const deal = currentDeal();
     const header = document.getElementById('auctionLedgerHeader');
@@ -13935,7 +15074,7 @@ function renderAuctionLedger() {
 
     const dealerIdx = SEATS.indexOf(deal.dealer);
     const slots = new Array(dealerIdx).fill('');
-    auctionHistory.forEach(entry => slots.push(formatCallCellHtml(entry)));
+    auctionHistory.forEach((entry,index) => slots.push(formatCallCellHtml(entry,publicRobotAlert(deal.dealer,auctionHistory,index),index)));
     // Index de la toute dernière enchère jouée (pas juste la dernière case du tableau,
     // qui peut être vide en fin de ligne) : sert à lui appliquer un bref flash visuel à
     // chaque NOUVELLE annonce.
@@ -13953,6 +15092,9 @@ function renderAuctionLedger() {
         if (i + 4 >= slots.length) break;
     }
 
+    // When the next live call is in Nord's column, reserve its whole row now.
+    // Keep the last actual call index intact for the one-shot flash.
+    if (turnSeat && slots.length > 0 && slots.length % 4 === 0) rows.push([]);
     const turnSeatIndex = turnSeat ? SEATS.indexOf(turnSeat) : -1;
     const bodyMarkup = rows.map(row => {
         const cells = [0, 1, 2, 3].map(i => {
@@ -13983,6 +15125,8 @@ function renderAuctionLedger() {
     // Une annonce qui reste dans la même rangée ne change pas la géométrie : aucune
     // correction. La compensation n'intervient qu'à la création/suppression réelle d'une
     // rangée (séquence longue, undo, reset...).
+    if(creoleAlertDialogContext&&!creoleAlertContextCurrent(creoleAlertDialogContext))closeCreoleConventionDialog();
+    if(keepNewest)historyViewport.scrollTop=historyViewport.scrollHeight;
     syncPlayTurnClock();
     if (body.children.length !== previousRowCount) {
         scheduleMobileLedgerViewportRestore(mobileLedgerAnchor);
@@ -14365,7 +15509,8 @@ function renderBiddingBox() {
     const turnSeat = currentTurnSeat(deal.dealer, auctionHistory);
     // Voir ARCHITECTURE-P2P-SERVEUR.md (étape 3) : ne gèle plus la boîte d'enchères
     // pour un invité déconnecté de l'hôte — uiMakeCall peut utiliser le relais serveur.
-    const myTurn = mySeats && mySeats.includes(turnSeat) && !participantServerCallInFlight && !isDirectGuestDisconnected();
+    const remoteGuestBlocked=creoleServerRoom&&myRole==='guest'&&(!peerConn||!peerConn.isConnected());
+    const myTurn = mySeats && mySeats.includes(turnSeat) && !participantServerCallInFlight && !remoteGuestBlocked && !isDirectGuestDisconnected();
 
     // Nouveau joueur à l'enchère = nouvelle sélection. C'est important même si le même
     // utilisateur contrôle deux sièges consécutifs : `myTurn` resterait vrai, mais le palier
@@ -14380,7 +15525,8 @@ function renderBiddingBox() {
     const ownerDisconnected = !!(turnOwner && turnOwner.disconnected);
 
     const showBlockingDisconnectedTurn = ownerDisconnected && !deferredRoomMode;
-    if (myTurn) {
+    if(remoteGuestBlocked){turnPanel.textContent='Creole serveur : reconnectez-vous à l’hôte.';}
+    else if (myTurn) {
         turnPanel.textContent = `À vous d'enchérir (${seatFullName(turnSeat)})`;
     } else if (showBlockingDisconnectedTurn) {
         turnPanel.textContent = `🔌 En attente que ${turnOwner.name} se reconnecte (${seatFullName(turnSeat)})...`;
@@ -14474,6 +15620,7 @@ function uiMakeCall(call) {
 
     const p2pConnected = !!(peerConn && peerConn.isConnected());
     const usesServerAuthority = myRole === 'guest' && (deferredRoomMode || !p2pConnected);
+    if(creoleServerRoom&&usesServerAuthority){renderRemoteCreoleStatus();return;}
     selectedBiddingLevel = null;
 
     if (usesServerAuthority) {
@@ -14640,6 +15787,11 @@ function renderAllHandsDiagram() {
 // temporairement mesurable (hors flux, invisible) le temps de la mesure, sans jamais
 // l'exposer visuellement ni perturber la mise en page pendant ce court instant.
 function syncHandsPanelMinHeight() {
+    if(isPlayResponsiveUi()){
+        const panel=document.querySelector('.hands-panel');
+        if(panel)panel.style.minHeight='';
+        return;
+    }
     const panel = document.querySelector('.hands-panel');
     const diagram = document.getElementById('allHandsDiagram');
     if (!panel || !diagram) return;
@@ -15857,6 +17009,7 @@ function deliverToParticipant(pid, msg) {
 
 function uiRequestUndo() {
     if (isDirectGuestDisconnected()) { setUndoStatus("Reconnectez-vous à l’hôte pour demander une annulation."); return; }
+    if(creoleServerRoom&&myRole==='guest'&&(!peerConn||!peerConn.isConnected())){renderRemoteCreoleStatus();return;}
     if (!canControlBoard() || !deals || auctionHistory.length === 0) return;
     if (undoRequestPending || pendingUndoAsk) return;
 
@@ -15940,6 +17093,7 @@ async function dispatchGuestUndoRequest(msg, requestedUndoTarget = null) {
 // enchère de trop si jamais elle s'avérait invalide entre-temps.
 async function pushUndoViaServerFallback(targetBoardIndex = boardIndex, requestedUndoTarget = null) {
     if (isDirectPlayRoomCode(currentRoomCode)) { undoRequestPending=false; renderUndoControls(); setUndoStatus("Reconnectez-vous à l’hôte."); return; }
+    if(creoleServerRoom){renderRemoteCreoleStatus();return;}
     const done = () => { undoRequestPending = false; renderUndoControls(); };
 
     if (!currentRoomCode || typeof pullSessionState !== 'function' || typeof pushSessionState !== 'function') {
@@ -16450,28 +17604,29 @@ function gotoBoard(newIndex) {
 // page — ce qui peut faire atterrir directement sur le chat.
 //
 // Les flèches ◀▶ du haut n'ont pas ce problème et restent volontairement inchangées.
-// Ici seulement, après le rendu COMPLET de la nouvelle donne, on replace la zone utile
-// (options des mains + mains + relevé) juste sous la barre de connexion fixe.
+// Après le rendu COMPLET de la nouvelle donne, on cadre le liseré des mains juste
+// sous la barre fixe. Les options restent au-dessus, accessibles en remontant.
 // Double requestAnimationFrame : le premier laisse renderBoard poser la nouvelle
 // géométrie, le second intervient après le recalage de scroll natif du navigateur.
 function positionNextBoardAfterParNavigation() {
-    if (window.innerWidth > 760) return;
+    if (window.innerWidth > 760 || !deals) return;
+    const targetIndex = boardIndex;
+    const targetDeal = deals[targetIndex];
 
     requestAnimationFrame(() => {
         requestAnimationFrame(() => {
-            if (!deals) return;
+            if (!deals || deals[boardIndex] !== targetDeal || boardIndex !== targetIndex ||
+                !document.body.classList.contains('on-game-screen') || window.innerWidth > 760) return;
 
-            const target = document.querySelector('#screen-game .hand-display-options')
-                || document.querySelector('#screen-game .game-content-row');
+            const hands = document.querySelector('#screen-game .hands-panel');
+            const target = hands?.getClientRects().length ? hands : document.querySelector('#screen-game .game-content-row');
             if (!target || !target.isConnected) return;
 
-            const connectionBar = document.getElementById('connectionBar');
-            let desiredTop = 8;
-            if (connectionBar && getComputedStyle(connectionBar).display !== 'none') {
-                const barRect = connectionBar.getBoundingClientRect();
-                desiredTop = Math.max(desiredTop, barRect.bottom + 8);
-            }
-
+            // Mobile's fixed connection bar is transparent and contains only the
+            // floating Chat shortcut. Its height must not consume the play viewport.
+            // Respect a standalone iPhone's safe-area inset, not the floating button.
+            const safeTop = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-top')) || 0;
+            const desiredTop = Math.max(0, safeTop) + 4;
             const delta = target.getBoundingClientRect().top - desiredTop;
             if (Math.abs(delta) > 0.5) {
                 window.scrollBy({ top: delta, left: 0, behavior: 'auto' });
@@ -16754,6 +17909,7 @@ async function uiFastForwardToMyTurn() {
         // clique très vite sur avance rapide, attendre/terminer le préfixe robot de cette
         // donne avant de décider si elle attend réellement une annonce humaine.
         await ensureRobotPrefixReadyOnBoard(idx);
+        if(creoleServerRoom&&currentRemoteFailure(idx)){renderRemoteCreoleStatus();return;}
         const hist = deals[idx].auctionHistory || [];
         if (isAuctionOver(hist)) continue;
         const turnSeat = currentTurnSeat(deals[idx].dealer, hist);
@@ -17152,6 +18308,8 @@ function saveHostGameStateToStorage() {
     const payload = {
         roomCode: currentRoomCode,
         deals, boardIndex, seatAssignment, participants, autoPassSeats,
+        ...(creoleServerRoom?{creoleServerRoom:true,creoleAutoRoom:robotEngine==='creole-auto'}:{}),
+        ...localRoomEngineMetadata(),
         roomCreatorName, roomCreatorToken, deferredRoomMode,
         // Voir échange avec Guillaume (session du 23 juillet — "sauve aussi le chat") :
         // sans ça, la conversation repartait de zéro à chaque reprise, même s'il y
@@ -17500,6 +18658,8 @@ async function uiResumeHostSession(roomCode) {
         if (own) { own.disconnected = false; own.disconnectedAt = null; }
     }
     autoPassSeats = saved.autoPassSeats || [];
+    creoleServerRoom = saved.creoleServerRoom === true;
+    if(creoleServerRoom){roomLocalRobotEngine=null;robotEngine=saved.creoleAutoRoom===true?'creole-auto':'creole-server';robotBiddingMode='smart';}else if(localRoomPinningEnabled()){restoreLocalRoomEngine(saved,saved.roomCode);}else if(isServerCapableEngine())robotEngine='pons';
     // Voir échange avec Guillaume (session du 23 juillet — "sauve aussi le chat") :
     // restaure la conversation telle qu'elle était juste avant la fermeture de l'onglet.
     chatMessages = saved.chatMessages || [];
@@ -17976,6 +19136,8 @@ function buildCloudStatePayload() {
         // R21 — sérialisation canonique : aucun marqueur UI local ne doit entrer dans
         // Redis/Pusher ni influencer les comparaisons de synchro.
         deals: cloneDealsForCloudPayload(deals), boardIndex, seatAssignment, participants, autoPassSeats, chatMessages,
+        ...(creoleServerRoom?{creoleServerRoom:true,creoleAutoRoom:robotEngine==='creole-auto'}:{}),
+        ...localRoomEngineMetadata(),
         roomCreatorName, deferredRoomMode,
         // Voir ARCHITECTURE-P2P-SERVEUR.md (étape 3) : roomCreatorToken n'est jamais
         // renseigné localement côté invité (variable réservée à l'hôte) — l'utiliser
@@ -18001,6 +19163,7 @@ function buildCloudStatePayload() {
 function pushCloudGameState() {
     if (isDirectPlayRoomCode(currentRoomCode)) return;
     if (!deals || !currentRoomCode) return;
+    if (creoleServerRoom&&myRole!=='host')return;
     if (typeof pushSessionState !== 'function') return;
 
     const ctx = captureCloudSyncContext(currentRoomCode);
@@ -18190,6 +19353,7 @@ async function nudgeDeferredRobotContinuationViaServer(authoritative, targetBoar
 
 async function pushCallViaServerFallback(targetBoardIndex, seat, call, explanation) {
     if (isDirectPlayRoomCode(currentRoomCode)) return;
+    if(creoleServerRoom){renderRemoteCreoleStatus();return;}
     if (!currentRoomCode || typeof pullSessionState !== 'function' || typeof pushSessionState !== 'function') {
         pushDebugLog(`Annonce ${call} (${seat}) : impossible de tenter le relais serveur (currentRoomCode ou fonctions cloud manquantes).`);
         return;
@@ -18579,6 +19743,8 @@ function applyCloudUpdate(result, options = {}) {
     participants = st.participants || participants;
     deferredRoomMode = st.deferredRoomMode === true || deferredRoomMode || SEATS.some(seat => seatAssignment[seat] === SEAT_PENDING);
     autoPassSeats = SEATS.filter(seat => !seatAssignment[seat]);
+    if(st.creoleServerRoom===true)creoleServerRoom=true;
+    if(localRoomPinningEnabled() && myRole==='guest' && !creoleServerRoom && localRoomEngineValue(st.localRobotEngine)) roomLocalRobotEngine=st.localRobotEngine;
     st.chatMessages = stabilizeDeferredOptimisticChatMessages(st.chatMessages || []);
     chatMessages = st.chatMessages || [];
     // Voir échange avec Guillaume : la sauvegarde qu'on vient de lire reflète le point de
@@ -18882,6 +20048,9 @@ function uiResumeFromCloud() {
     const hostToken = getReconnectToken();
     const creatorToken = st.roomCreatorToken || st.hostReconnectToken || null;
     const isCreatorResume = !!creatorToken && hostToken === creatorToken;
+    creoleServerRoom = st.creoleServerRoom===true;
+    roomLocalRobotEngine = localRoomPinningEnabled() && !creoleServerRoom ? localRoomEngineValue(st.localRobotEngine) : null;
+    if(isCreatorResume&&creoleServerRoom){robotEngine=st.creoleAutoRoom===true?'creole-auto':'creole-server';robotBiddingMode='smart';}else if(isCreatorResume&&localRoomPinningEnabled()){restoreLocalRoomEngine(st,codeToReclaim);}else if(isCreatorResume&&isServerCapableEngine())robotEngine='pons';
 
     const guestCredential = isCreatorResume ? null : getGuestRoomCredential(codeToReclaim, true);
     const myToken = isCreatorResume ? hostToken : (guestCredential ? guestCredential.participantId : null);
@@ -19074,10 +20243,12 @@ function uiResumeFromCloud() {
 
 window.addEventListener('DOMContentLoaded', () => {
     recordPlayPerfMilestone('dom-content-loaded');
+    renderDirectPlayTestEntry();
     scheduleServiceWorkerInit();
     initIosInstallHint();
     initIosLockScreenWarning();
     initMobileRoomCodeKeypad();
+    initPlayUiLayout();
     initOfflineHandling();
     initPlayForegroundRecovery();
     initPlayPartnerNavigation();
@@ -19098,6 +20269,10 @@ window.addEventListener('DOMContentLoaded', () => {
     // et ne contiennent plus cette capacité (voir buildRoomShareUrl).
     rememberRoomAccessFromUrl(params);
     const room = params.get('room');
+    updateAutoCacheUi();
+    if(!room)scheduleAutoLandingPreload();
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&myRole!=='guest'){prepareAutoCache();prepareBrlAutoPreload();scheduleLocalSefPrecalc();}});
+    window.addEventListener('online',()=>{if(autoCacheState==='error'&&autoCacheEnabled)autoCacheState='idle';prepareAutoCache();prepareBrlAutoPreload();});
     // Voir échange avec Guillaume (session du 23 juillet — reprise via localStorage) :
     // vérifiée AVANT le traitement du paramètre ?room= ci-dessous — si ce paramètre
     // correspond justement à la salle qu'on peut reprendre, la bannière de reprise prend

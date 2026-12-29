@@ -3,15 +3,21 @@
 // emulates PeerJS transport only; no external service or Redis is called.
 const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),assert=require('node:assert/strict');
 const root=process.env.PLAY_TEST_ROOT||path.resolve(__dirname,'..');
-const edition=process.env.PLAY_TEST_EDITION||'normal',mount=edition==='beta'?'/PLAY-beta/':'/play/';
+const legacyRoot=process.env.PLAY_TEST_OLD_ROOT||null,legacyEngine=process.env.PLAY_TEST_LEGACY_ENGINE||null;
+let servingRoot=legacyRoot||root;
+if(legacyRoot)assert(['pons','brl-sl'].includes(legacyEngine));
+const edition=process.env.PLAY_TEST_EDITION||'normal',mount=edition==='beta'?(process.env.PLAY_TEST_PLAY2==='1'?'/play2/':'/PLAY-beta/'):'/play/';
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.svg':'image/svg+xml','.wasm':'application/wasm','.pbn':'text/plain'};
 async function run(){
  const browser=await chromium.launch({executablePath:process.env.PW_EXECUTABLE||'/tmp/chromium',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
  let external=[],api=[],errors=[],logs=[];
  try{
  const sockets=new Set();
- async function context(mobile=false){const c=await browser.newContext({serviceWorkers:'block',viewport:mobile?{width:Number(process.env.PLAY_TEST_WIDTH||390),height:844}:{width:1280,height:800},...(mobile?{hasTouch:true,isMobile:true}:{} )});
+ async function context(mobile=false){const c=await browser.newContext({serviceWorkers:'block',viewport:mobile?{width:Number(process.env.PLAY_TEST_WIDTH||390),height:Number(process.env.PLAY_TEST_HEIGHT||844)}:{width:1280,height:800},...(mobile?{hasTouch:true,isMobile:true,...(process.env.PLAY_TEST_MOBILE_WAKE==='1'?{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile Safari/604.1'}:{})}:{} )});
  await c.routeWebSocket('wss://0.peerjs.com/direct-fixture',ws=>{sockets.add(ws);ws.onMessage(m=>{for(const t of sockets)if(t!==ws)try{t.send(m)}catch{}});ws.onClose(()=>sockets.delete(ws))});
+ if(process.env.PLAY_TEST_MOBILE_WAKE==='1')await c.addInitScript(()=>{
+  window.testWakeRequests=0;Object.defineProperty(navigator,'wakeLock',{configurable:true,value:{request:async()=>{window.testWakeRequests++;return{released:false,addEventListener(){},release(){this.released=true;return Promise.resolve()}}}}});
+ });
  await c.addInitScript(()=>{
   const channel=new WebSocket('wss://0.peerjs.com/direct-fixture');
   const queued=[];channel.onopen=()=>{for(const m of queued)channel.send(JSON.stringify(m));queued.length=0;};
@@ -44,9 +50,12 @@ async function run(){
  await c.route('**/*',async r=>{
   const u=new URL(r.request().url());
   if(u.origin==='https://play.fixture'){
-    let f=path.join(root,decodeURIComponent(u.pathname).slice(mount.length));if(f===root||f===root+'/')f=path.join(root,'index.html');
-    if(!f.startsWith(root+'/')||!fs.existsSync(f)||!fs.statSync(f).isFile())return r.fulfill({status:404,body:''});
+    let f=path.join(servingRoot,decodeURIComponent(u.pathname).slice(mount.length));if(f===servingRoot||f===servingRoot+'/')f=path.join(servingRoot,'index.html');
+    if(!f.startsWith(servingRoot+'/')||!fs.existsSync(f)||!fs.statSync(f).isFile())return r.fulfill({status:404,body:''});
     return r.fulfill({status:200,contentType:mime[path.extname(f)]||'application/octet-stream',body:fs.readFileSync(f)});
+  }
+  if((process.env.PLAY_TEST_SL_MODEL||process.env.PLAY_TEST_LEGACY_SL_MODEL) && u.origin==='https://raw.githubusercontent.com' && u.pathname==='/brannondorsey/nickel-bridge/27c8e0ff8947c1635dfea4c1b1a9e80a791b2840/packages/ai/models/sl.bin'){
+    return r.fulfill({status:200,headers:{'access-control-allow-origin':'*'},contentType:'application/octet-stream',body:fs.readFileSync(process.env.PLAY_TEST_SL_MODEL||process.env.PLAY_TEST_LEGACY_SL_MODEL)});
   }
   if(u.hostname.includes('api-gen-beta.vercel.app')){
     api.push({path:u.pathname,method:r.request().method()});
@@ -59,12 +68,26 @@ async function run(){
  return c;}
  const hc=await context(),gc=await context(process.env.PLAY_TEST_MOBILE==='1');
  async function tab(c,url){const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));p.on('console',m=>{if(process.env.TRACE)console.log('[browser]',m.text());if(m.type()==='error')logs.push(m.text())});await p.goto(url);return p}
- const h=await tab(hc,'https://play.fixture'+mount);
+ const forceDirect=process.env.PLAY_TEST_FORCE_DIRECT==='1';
+ const h=await tab(hc,'https://play.fixture'+mount+(forceDirect?'?direct-test=1':''));
+ const expectedDirectTest=forceDirect&&edition==='beta';
+ assert.equal(await h.locator('#directPlayTestNote').isVisible(),expectedDirectTest);
+ assert.equal(await h.locator('#createRoomBtn').innerText(),expectedDirectTest?'Créer une partie directe (test)':'Créer une partie');
  await h.locator('#createRoomBtn').click();
  await h.waitForFunction(()=>typeof currentRoomCode!=='undefined'&&/^\d{8}$/.test(currentRoomCode)&&document.querySelector('#screen-lobby').style.display!=='none',null,{timeout:15000}).catch(async e=>{console.log('host debug',errors,logs,external,api,await h.evaluate(()=>({code:typeof currentRoomCode==='undefined'?null:currentRoomCode,peer:typeof peerConn==='undefined'?null:peerConn?.peer?.id,screen:[...document.querySelectorAll('.screen')].map(e=>[e.id,e.className,e.style.display]),err:document.querySelector('#landingError')?.textContent})));throw e});
+ if(legacyRoot){await h.locator('#robotEngineSelect').selectOption(legacyEngine);assert.equal(await h.evaluate(()=>robotEngine),legacyEngine);}
+ if(process.env.PLAY_TEST_SL_MODEL){
+  assert.deepEqual(await h.locator('#robotEngineSelect option').evaluateAll(o=>o.map(x=>[x.value,x.textContent])),[['pons','Pons'],['brl-sl','BRL-SL (WBridge5)']]);
+  assert.equal(await h.locator('#robotEngineSelect').inputValue(),'brl-sl');
+  await h.evaluate(()=>uiSetRobotEngine('brl-rl'));assert.equal(await h.evaluate(()=>robotEngine),'brl-sl');
+  await h.evaluate(()=>uiSetRobotEngine('creole-auto'));assert.equal(await h.evaluate(()=>robotEngine),'brl-sl');
+  await h.locator('#robotEngineSelect').selectOption('pons');assert.equal(await h.evaluate(()=>robotEngine),'pons');
+  await h.locator('#robotEngineSelect').selectOption('brl-sl');
+ }
+ const boardCount=process.env.PLAY_TEST_BOARD_FRAMING==='1'?2:1;
  const room=await h.evaluate(()=>currentRoomCode);
  assert.match(room,/^\d{8}$/);
- const link=await h.locator('#shareLinkInput').inputValue();assert(link.includes('room='+room));
+ const link=await h.locator('#shareLinkInput').inputValue();assert(link.includes('room='+room));assert(!new URL(link).searchParams.has('direct-test'));assert(!new URL(h.url()).searchParams.has('direct-test'));
  assert.equal(await h.evaluate(()=>peerConn.peer.id),'bridge-bid-direct-v1-'+edition+'-'+room);
  assert.equal(await h.evaluate(()=>getSessionAccessKey(currentRoomCode)),null);
  const g=await tab(gc,'https://play.fixture'+mount);
@@ -79,16 +102,23 @@ async function run(){
  await h.evaluate(async robots=>{const guest=participants.find(p=>p.id!=='host').id;await uiAssignSeat('N','host');await uiAssignSeat('S',guest);await uiAssignSeat('E',robots?null:'host');await uiAssignSeat('W',robots?null:guest);if(robots)uiSetRobotBiddingMode(true)},process.env.PLAY_TEST_ROBOTS==='1');
  console.log('after assignment',await h.evaluate(()=>({seatAssignment,participants:participants.map(p=>({id:p.id,name:p.name}))})));
  // Generate through the production app with local generator, then start.
- await h.locator('#randomDealCount').fill('1');await h.locator('#generateRandomDealsBtn').click();
+ await h.locator('#randomDealCount').fill(String(boardCount));await h.locator('#generateRandomDealsBtn').click();
  await h.waitForFunction(()=>!!pendingParsedDeals?.length||!!pendingOrderedDeals?.length,null,{timeout:20000}).catch(async e=>{console.log('dealsdebug',await h.evaluate(()=>({pendingParsedDeals:pendingParsedDeals?.length,pendingOrderedDeals:pendingOrderedDeals?.length,err:document.querySelector('#dealStatus')?.textContent})));throw e});
  console.log('start disabled',await h.locator('#startGameBtn').isDisabled());
- await h.locator('#startGameBtn').click();await h.waitForFunction(()=>deals?.length===1,null,{timeout:20000});await g.waitForFunction(()=>deals?.length===1,null,{timeout:20000});
+ await h.locator('#startGameBtn').click();await h.waitForFunction(n=>deals?.length===n,boardCount,{timeout:20000});await g.waitForFunction(n=>deals?.length===n,boardCount,{timeout:20000});
+ if(process.env.PLAY_TEST_MOBILE_WAKE==='1'){
+   assert.equal(await h.locator('#playWakeLockBtn').evaluate(b=>b.hidden),true);
+   assert.equal(await h.evaluate(()=>window.testWakeRequests),0);
+   await g.waitForFunction(()=>window.testWakeRequests>0&&document.querySelector('#playWakeLockBtn').dataset.wakeState==='active');
+   assert.equal(await g.locator('#playWakeLockBtn').evaluate(b=>b.hidden),false);
+ }
  console.log('game host',await h.evaluate(()=>({ro:myRole,board:boardIndex,seatAssignment,auctionHistory,robotEngine,save:document.querySelector('#playSaveIndicator')?.textContent})));
  // Both client views share the same history; send guest/host bid if their turn.
  if(process.env.PLAY_TEST_ROBOTS==='1'){
-   assert.equal(await h.evaluate(()=>robotEngine),edition==='beta'?'brl-rl':'pons');
+   assert.equal(await h.evaluate(()=>robotEngine),process.env.PLAY_TEST_SL_MODEL?'brl-sl':edition==='beta'?'brl-rl':'pons');
    // Robot may have bid before either human. Continue until completed, never
    // force robot decisions; this exercises the actual selected local engine.
+   let recoveryChecked=false;
    for(let i=0;i<30;i++){
      if(await h.evaluate(()=>isAuctionOver(auctionHistory)))break;
      const st=await h.evaluate(()=>({seat:currentTurnSeat(currentDeal().dealer,auctionHistory),hist:auctionHistory.length,seatAssignment}));
@@ -96,14 +126,36 @@ async function run(){
      if(owner){
        const target=owner==='host'?h:g;
        await target.waitForFunction(n=>auctionHistory.length===n,st.hist,{timeout:10000});
-       await target.evaluate(()=>uiMakeCall('PASS'));
+       if(process.env.PLAY_TEST_ROBOT_RECOVERY==='1'&&!recoveryChecked&&!st.seatAssignment['NESW'[('NESW'.indexOf(st.seat)+1)%4]]){
+         await h.evaluate(()=>{window.__realBrl=window.BrlEngine;window.__badRobotCalls=0;window.BrlEngine={...window.__realBrl,decideRobotCallForApp:async()=>{window.__badRobotCalls++;return{call:'BAD'}}};});
+         const call=await target.evaluate(()=>{const seat=currentTurnSeat(currentDeal().dealer,auctionHistory);for(const n of [1,2,3,4,5,6,7])for(const suit of ['C','D','H','S','NT'])if(isCallLegal(auctionHistory,n+suit,seat))return n+suit;return 'PASS';});
+         await target.evaluate(c=>uiMakeCall(c),call);
+         await h.locator('#robotRecoveryPanel button').waitFor({state:'visible',timeout:10000});
+         assert.equal(await h.evaluate(()=>auctionHistory.length),st.hist+1);
+         await g.waitForFunction(n=>auctionHistory.length===n,st.hist+1);
+         await h.evaluate(()=>{maybeRobotBid();maybeRobotBid();maybeRobotBid()});
+         await h.waitForTimeout(500);assert.equal(await h.evaluate(()=>window.__badRobotCalls),1);
+         await h.evaluate(()=>{window.BrlEngine=window.__realBrl;});
+         await h.locator('#robotRecoveryPanel button').click();
+         await h.waitForFunction(n=>auctionHistory.length>n,st.hist+1,{timeout:15000});
+         await g.waitForFunction(n=>auctionHistory.length>n,st.hist+1,{timeout:10000});
+         assert.equal(await h.locator('#robotRecoveryPanel').count(),0);
+         recoveryChecked=true;console.log('PASS real recovery UI: malformed model result is not broadcast, no automatic retry, explicit retry resumes verified SL');
+       }else await target.evaluate(()=>uiMakeCall('PASS'));
      }
      await h.waitForFunction(n=>auctionHistory.length>n,st.hist,{timeout:40000});
+     assert(await h.evaluate(()=>{const over=isAuctionOver(auctionHistory),slots='NESW'.indexOf(currentDeal().dealer)+auctionHistory.length;return document.querySelector('#auctionLedgerBody').rows.length===(over?Math.max(1,Math.ceil(slots/4)):Math.floor(slots/4)+1);}));
+
    }
    assert(await h.evaluate(()=>isAuctionOver(auctionHistory)));
+   if(process.env.PLAY_TEST_ROBOT_RECOVERY==='1')assert(recoveryChecked,'robot recovery scenario not exercised');
+   assert(await h.evaluate(()=>document.querySelector('#auctionLedgerBody').rows.length===Math.max(1,Math.ceil(('NESW'.indexOf(currentDeal().dealer)+auctionHistory.length)/4))));
+
    await g.waitForFunction(n=>auctionHistory.length===n,await h.evaluate(()=>auctionHistory.length));
    assert.deepEqual(await h.evaluate(()=>auctionHistory),await g.evaluate(()=>auctionHistory));
    assert(await h.evaluate(()=>auctionHistory.some(x=>x.seat==='E'||x.seat==='W')));
+   if(process.env.PLAY_TEST_SL_MODEL){assert.equal(await h.evaluate(()=>window.BrlEngine.isReady('sl')),true);assert.equal(await h.evaluate(()=>window.BrlEngine.isReady('rl')),false);assert.equal(await h.evaluate(()=>creoleEngine===null&&creoleServerRoom===false),true);}
+
  }else {
  let disconnectedChecked=false;
  for(let i=0;i<4;i++){
@@ -117,7 +169,7 @@ async function run(){
     await g.evaluate(()=>uiMakeCall('PASS'));
     assert.equal(await g.evaluate(()=>auctionHistory.length),i);
     await g.reload();
-    await g.waitForFunction(({id,i})=>myParticipantId===id&&deals?.length===1&&auctionHistory.length===i,{id,i},{timeout:20000});
+    await g.waitForFunction(({id,i,n})=>myParticipantId===id&&deals?.length===n&&auctionHistory.length===i,{id,i,n:boardCount},{timeout:20000});
     assert(await g.evaluate(()=>peerConn.isConnected()));
   }
   await target.evaluate(call=>uiMakeCall(call),i===0?'1C':'PASS');
@@ -128,15 +180,33 @@ async function run(){
  assert(await g.evaluate(()=>isAuctionOver(auctionHistory)));
  assert(disconnectedChecked);
  }
+ if(process.env.PLAY_TEST_BOARD_FRAMING==='1'){
+   // Real host navigation + remote goto-board, with the mobile guest at an arbitrary scroll.
+   await g.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+   const hostBefore=await h.evaluate(()=>scrollY);
+   await h.evaluate(()=>gotoBoard(1));
+   await g.waitForFunction(()=>boardIndex===1&&document.querySelector('#turnIndicator').textContent.trim().length>0,null,{timeout:10000});
+   await g.waitForFunction(()=>{const p=document.querySelector('#screen-game .hands-panel');const goal=(Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-top'))||0)+4;return Math.abs(p.getBoundingClientRect().top-goal)<=2},null,{timeout:3000}).catch(async e=>{console.log('Frame diagnostic',await g.evaluate(()=>({hand:document.querySelector('.hands-panel').getBoundingClientRect().toJSON(),options:document.querySelector('.hand-display-options').getBoundingClientRect().toJSON(),bar:document.querySelector('#connectionBar')?.getBoundingClientRect().toJSON(),view:visualViewport?.height,scrollY,docHeight:document.documentElement.scrollHeight,bodyClass:document.body.className,innerWidth,innerHeight,boardIndex,turn:document.querySelector('#turnIndicator').textContent})));throw e});
+   const frame=await g.evaluate(()=>({hand:document.querySelector('#screen-game .hands-panel').getBoundingClientRect().top,options:document.querySelector('#screen-game .hand-display-options').getBoundingClientRect().bottom,indicator:document.querySelector('#turnIndicator').getBoundingClientRect().bottom,viewport:visualViewport?.height||innerHeight,bar:document.querySelector('#connectionBar')&&getComputedStyle(document.querySelector('#connectionBar')).display!=='none'?document.querySelector('#connectionBar').getBoundingClientRect().bottom:0,scrollY}));
+   console.log('Mobile framing',JSON.stringify(frame));
+   assert(frame.options<=1,'options remain visible');assert(frame.indicator<=frame.viewport+1,'waiting line outside viewport');
+   assert.equal(await h.evaluate(()=>scrollY),hostBefore,'desktop auto-scroll unexpected');
+ }
  // A reload of the host uses its own device's isolated local snapshot.
  const history=await h.evaluate(()=>auctionHistory);
+ if(legacyRoot){
+   assert.equal(await h.evaluate(()=>readResumableHostState(currentRoomCode).localRobotEngine),undefined);
+   servingRoot=root;
+ }
  await h.evaluate(()=>peerConn.destroy());
  await h.reload();
- await h.waitForFunction(()=>myRole==='host'&&deals?.length===1&&peerConn?.signalingOpen,null,{timeout:20000});
+ await h.waitForFunction(n=>myRole==='host'&&deals?.length===n&&peerConn?.signalingOpen,boardCount,{timeout:20000});
  assert.deepEqual(await h.evaluate(()=>auctionHistory),history);
  assert.equal(await h.evaluate(()=>currentRoomCode),room);
+ if(legacyRoot){assert.equal(await h.evaluate(()=>robotEngine),legacyEngine);assert.equal(await h.evaluate(()=>roomLocalRobotEngine),legacyEngine);assert.equal(await h.evaluate(()=>readResumableHostState(currentRoomCode).localRobotEngine),legacyEngine);}
  assert.equal(await h.evaluate(()=>deals.length),await g.evaluate(()=>deals.length));
- assert.equal(api.filter(x=>x.path.includes('reserve-code')).length,edition==='beta'?1:2);
+ const reservationV2=fs.readFileSync(path.join(root,'session-storage.js'),'utf8').includes('function makeReservationRequestId()');
+ assert.equal(api.filter(x=>x.path.includes('reserve-code')).length,expectedDirectTest?0:reservationV2?2:1);
  assert.deepEqual(api.filter(x=>!x.path.includes('reserve-code')),[]);
  assert.deepEqual(errors,[]);
  console.log('PASS DIRECT browser host/guest/generation/game',room,JSON.stringify(api),JSON.stringify(logs.slice(0,5)));
