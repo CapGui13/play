@@ -34,12 +34,20 @@
         { name: 'actor',    w: { shape: [1024, 38], offset: 3641344, size: 38912 }, b: { shape: [38], offset: 3680256, size: 38 } }
     ];
 
+    const RL_ASSET = new URL('rl-2c470d9332c0a3949ff3dab5f5c658abc2caf3458e8a25129a124fbabfc55451.bin', global.document?.currentScript?.src || global.location?.href || 'http://localhost/brl/brl-engine.js').href;
+    const RL_CACHE_DB = 'PLAY-beta:BRL-RL:weights:v1';
+    // The isolated Pages wrapper enables this only after packaging verified bytes.
+    const SL_LOCAL_ASSET_BUILD = true;
+    const SL_ASSET = new URL('sl-96cc4c3c993d168657e216b8b3bf3ebb681493b965dd6c908ecdee14d45b375f.bin', global.document?.currentScript?.src || global.location?.href || 'http://localhost/brl/brl-engine.js').href;
+    const SL_CACHE_DB = 'PLAY-normal:BRL-SL:weights:v1';
     const MODELS = {
+        'rl': {label:'BRL-RL',file:'rl-2c470d9332c0a3949ff3dab5f5c658abc2caf3458e8a25129a124fbabfc55451.bin',bytes:14725276,gitBlobSha1:'8892aea567155e0d5d71a9970bea899577811dc9',sha256:'2c470d9332c0a3949ff3dab5f5c658abc2caf3458e8a25129a124fbabfc55451'},
         'sl': {
             label: 'BRL-SL',
             file: 'sl.bin',
             bytes: 14725276,
-            gitBlobSha1: 'a89b1dca483284d2b783f0ec5286c51c64091ba4'
+            gitBlobSha1: 'a89b1dca483284d2b783f0ec5286c51c64091ba4',
+            sha256: '96cc4c3c993d168657e216b8b3bf3ebb681493b965dd6c908ecdee14d45b375f'
         },
         'rl-fsp': {
             label: 'BRL-RL-FSP',
@@ -56,7 +64,7 @@
         if (typeof document === 'undefined') return;
         const select = document.getElementById('robotEngineSelect');
         if (select && modelName) {
-            const expected = modelName === 'sl' ? 'brl-sl' : 'brl-rl-fsp';
+            const expected = modelName === 'sl' ? 'brl-sl' : modelName === 'rl' ? 'brl-rl' : 'brl-rl-fsp';
             if (select.value && select.value !== expected) return;
         }
         const el = document.getElementById('ponsEngineStatus');
@@ -67,7 +75,7 @@
     }
 
     function modelNameFromEngine(engineName) {
-        return engineName === 'brl-sl' ? 'sl' : 'rl-fsp';
+        return engineName === 'brl-sl' ? 'sl' : engineName === 'brl-rl' ? 'rl' : 'rl-fsp';
     }
 
     function actionToCall(action) {
@@ -99,7 +107,8 @@
 
     // Garde-fou de cohérence "humaine" autour du réseau BRL.
     //
-    // Le modèle SL imite WBridge5 et le modèle RL-FSP est ensuite optimisé en self-play.
+    // Le modèle SL apprend sur des enchères produites par WBridge5 configuré en SAYC,
+    // différent du système natif de WBridge5 ; RL-FSP est ensuite optimisé en self-play.
     // Un réseau de politique n'a, à lui seul, aucune contrainte symbolique disant qu'une
     // ouverture naturelle à 1 promet une force minimale. Le port Nickel Bridge ajoute
     // lui aussi une couche de contraintes SAYC avant l'argmax. PLAY implémente ici sa
@@ -344,11 +353,55 @@
         }
     }
 
+    async function rlCache(mode, key, value, database=RL_CACHE_DB) {
+        if (!global.indexedDB) return null;
+        let db;
+        try {
+            db = await new Promise((resolve,reject) => {
+                const req=global.indexedDB.open(database,1);
+                req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('weights'))req.result.createObjectStore('weights');};
+                req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onblocked=()=>reject(new Error('BRL cache blocked'));
+            });
+            return await new Promise((resolve,reject)=>{
+                const tx=db.transaction('weights',mode==='get'?'readonly':'readwrite'), store=tx.objectStore('weights');
+                const req=mode==='get'?store.get(key):mode==='put'?store.put(value,key):store.delete(key);
+                let result=null;req.onsuccess=()=>{result=req.result;};req.onerror=()=>reject(req.error);
+                tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
+            });
+        } catch (_) { return null; } finally { db?.close(); }
+    }
+    async function verifyRlBuffer(buffer, meta) {
+        if (!(buffer instanceof ArrayBuffer) || buffer.byteLength!==meta.bytes) throw new Error('BRL: taille modèle BRL invalide');
+        if (!global.crypto?.subtle) throw new Error('BRL: SHA256 indisponible');
+        const digest = new Uint8Array(await global.crypto.subtle.digest('SHA-256',buffer));
+        const actual = Array.from(digest,x=>x.toString(16).padStart(2,'0')).join('');
+        if(actual !== meta.sha256) throw new Error('BRL: SHA256 modèle BRL invalide');
+        return buffer;
+    }
+    async function fetchVerifiedImmutable(meta,asset,database) {
+        let cached=await rlCache('get',meta.sha256,undefined,database);
+        if(cached){
+            try{return await verifyRlBuffer(cached,meta);}catch(_){await rlCache('delete',meta.sha256,undefined,database);cached=null;}
+        }
+        // Keep only verified bytes, one IDB copy. Both immutable assets
+        // bypass SW/HTTP caching to avoid storing bad or duplicate model bytes.
+        const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),60000);
+        try {
+            const response=await fetch(asset,{signal:abort.signal,cache:'no-store',mode:'same-origin'});
+            if(!response.ok)throw new Error('BRL: téléchargement '+meta.label+' HTTP '+response.status);
+            const bytes=await verifyRlBuffer(await response.arrayBuffer(),meta);
+            await rlCache('put',meta.sha256,bytes,database);
+            return bytes;
+        } finally { clearTimeout(timer); }
+    }
+
     async function fetchModelBytes(modelName) {
         const meta = MODELS[modelName];
         if (!meta) throw new Error(`BRL: modèle inconnu ${modelName}`);
-        const url = `${RAW_BASE}/${meta.file}`;
+        const url = modelName === 'rl' ? RL_ASSET : `${RAW_BASE}/${meta.file}`;
         setStatus(`🧠 ${meta.label} : chargement du modèle (~14 Mo)…`, 'is-offline', modelName);
+        if (modelName === 'rl') return fetchVerifiedImmutable(meta,RL_ASSET,RL_CACHE_DB);
+        if (modelName === 'sl' && SL_LOCAL_ASSET_BUILD) return fetchVerifiedImmutable(meta,SL_ASSET,SL_CACHE_DB);
         const response = await fetch(url, { cache: 'force-cache', mode: 'cors' });
         if (!response.ok) throw new Error(`BRL: téléchargement ${meta.file} HTTP ${response.status}`);
         const buffer = await response.arrayBuffer();
@@ -363,7 +416,7 @@
     }
 
     async function ensureReady(modelName) {
-        const normalized = modelName === 'sl' ? 'sl' : 'rl-fsp';
+        const normalized = modelName === 'sl' ? 'sl' : modelName === 'rl' ? 'rl' : 'rl-fsp';
         if (loadedModels.has(normalized)) {
             setStatus(`🧠 ${MODELS[normalized].label} : prêt`, 'is-online', normalized);
             return loadedModels.get(normalized);
@@ -388,7 +441,7 @@
     }
 
     async function decideRobotCallForApp(turnSeat, deal, history, options) {
-        const modelName = options && options.model === 'sl' ? 'sl' : 'rl-fsp';
+        const modelName = options?.model === 'sl' ? 'sl' : options?.model === 'rl' ? 'rl' : 'rl-fsp';
         const model = await ensureReady(modelName);
         if (!deal || !deal.hands || !deal.hands[turnSeat]) throw new Error(`BRL: main ${turnSeat} non disponible`);
         const hand = deal.hands[turnSeat];
@@ -419,7 +472,7 @@
     }
 
     function isReady(modelName) {
-        const normalized = modelName === 'sl' ? 'sl' : 'rl-fsp';
+        const normalized = modelName === 'sl' ? 'sl' : modelName === 'rl' ? 'rl' : 'rl-fsp';
         return loadedModels.has(normalized);
     }
 

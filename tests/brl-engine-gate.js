@@ -10,6 +10,7 @@ const ROOT = path.resolve(__dirname, '..');
 const context = {
   console,
   TextEncoder,
+  URL,
   Float32Array,
   ArrayBuffer,
   Uint8Array,
@@ -124,7 +125,8 @@ assert.strictEqual(zeroPolicy[test.callToAction('X')], 0, 'action illégale masq
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 assert(html.includes('src="brl/brl-engine.js"'), 'script BRL présent dans index.html');
 assert(html.includes('value="brl-sl"'), 'option BRL-SL présente');
-assert(/<option\s+value="brl-rl-fsp"\s+disabled>/.test(html), 'option BRL-RL-FSP présente mais désactivée');
+assert(!/<option\s+value="(?:brl-rl-fsp|brl-rl|creole-auto)"/.test(html), 'moteurs expérimentaux invisibles');
+assert(html.includes('value="brl-sl" selected>BRL-SL (WBridge5)'), 'BRL-SL par défaut et libellé exact');
 assert(html.includes("connect-src 'self' https://raw.githubusercontent.com"), 'CSP autorise le chargement des poids BRL');
 const uiEvents = fs.readFileSync(path.join(ROOT, 'ui-events.js'), 'utf8');
 assert(uiEvents.includes("case 'robot-engine'"), 'route UI robot-engine présente');

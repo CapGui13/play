@@ -546,6 +546,8 @@ body:not(.on-landing-screen) #offlineBanner {
 
 .pwa-inline-note .btn { margin-top: 8px; }
 
+
+
 /* ===== Écran d'accueil ===== */
 .screen { padding-top: 20px; }
 
@@ -4807,6 +4809,7 @@ button[data-play-busy="true"]::after { content:" …"; }
 .partner-navigation-hint { color:var(--text-muted); text-align:center; }
 
 #playWakeLockBtn { white-space:nowrap; }
+#playWakeLockBtn[hidden] { display:none!important; }
 #playWakeLockBtn .wake-lock-dot { display:inline-block; width:7px; height:7px; margin-left:5px; border-radius:50%; background:currentColor; opacity:.5; vertical-align:middle; }
 #playWakeLockBtn[data-wake-state="active"] .wake-lock-dot { background:#75d698; opacity:1; }
 #playWakeLockBtn[data-wake-state="pending"] .wake-lock-dot,
@@ -4826,3 +4829,348 @@ button[data-play-busy="true"]::after { content:" …"; }
     overflow: hidden;
     text-overflow: ellipsis;
 }
+
+
+/* V10 responsive rules are opt-in. The v9 stylesheet above remains canonical. */
+:where(html.play-ui-responsive) .ux-table-menu > summary,:where(html.play-ui-responsive) .ux-room-code-keypad > summary { cursor:pointer;list-style:none; }
+:where(html.play-ui-responsive) .ux-table-menu > summary::-webkit-details-marker,:where(html.play-ui-responsive) .ux-room-code-keypad > summary::-webkit-details-marker { display:none; }
+:where(html.play-ui-responsive) .ux-table-menu > summary::after,:where(html.play-ui-responsive) .ux-room-code-keypad > summary::after { content:' ▾'; }
+:where(html.play-ui-responsive) .ux-table-menu[open] > summary::after,:where(html.play-ui-responsive) .ux-room-code-keypad[open] > summary::after { content:' ▴'; }
+:where(html.play-ui-responsive) .ux-table-menu > summary:focus-visible,:where(html.play-ui-responsive) .ux-room-code-keypad > summary:focus-visible,:where(html.play-ui-responsive) .ux-auction-history:focus-visible { outline:2px solid var(--brass-bright);outline-offset:3px; }
+:where(html.play-ui-responsive) .ux-room-code-keypad { display:none; }
+:where(html.play-ui-responsive).mobile-room-code-keypad-enabled .ux-room-code-keypad { display:block; }
+:where(html.play-ui-responsive).mobile-room-code-keypad-enabled #joinCodeInput { pointer-events:auto;cursor:pointer; }
+:where(html.play-ui-responsive).mobile-room-code-keypad-enabled .ux-room-code-keypad:not([open]) .mobile-room-code-keypad { display:none; }
+:where(html.play-ui-responsive) .felt-hero { padding: clamp(18px,4vw,48px) 12px clamp(14px,2.4vw,32px); }
+:where(html.play-ui-responsive) .felt-hero .hero-suits { font-family:var(--font-display);font-size:clamp(.95rem,2vw,1.3rem);letter-spacing:.3em;margin-bottom:8px; }
+:where(html.play-ui-responsive) .felt-hero h1 { font-size:clamp(1.7rem,3vw,2.75rem);letter-spacing:-.02em;margin-bottom:8px; }
+:where(html.play-ui-responsive) .felt-hero .tagline { max-width:42rem;margin:4px auto;font-size:clamp(.86rem,1.3vw,1rem); }
+:where(html.play-ui-responsive) .landing-choices { gap:16px;margin-top:8px; }
+:where(html.play-ui-responsive) .landing-card { padding:18px;gap:8px;border-radius:12px; }
+:where(html.play-ui-responsive) .landing-card h2 { font-size:1.2rem; }
+:where(html.play-ui-responsive) .landing-card p { margin:0;font-size:.9rem; }
+:where(html.play-ui-responsive) .landing-card .btn { min-height:44px; }
+@media (min-width:740px) { .landing-choices { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:739px) { .landing-card { padding:12px; } .landing-choices { gap:10px; } }
+:where(html.play-ui-responsive) #screen-lobby { max-width:980px;padding:18px;margin-top:12px; }
+:where(html.play-ui-responsive) #screen-lobby h2 { font-size:clamp(1.12rem,2.4vw,1.55rem); }
+:where(html.play-ui-responsive) .lobby-header-row { gap:8px;flex-wrap:wrap;margin-bottom:8px; }
+:where(html.play-ui-responsive) .lobby-header-actions { gap:5px;flex-wrap:wrap; }
+:where(html.play-ui-responsive) #lobbyRoomCodeBlock { margin:5px 0; }
+:where(html.play-ui-responsive) #screen-lobby .form-group-name { margin-bottom:6px; }
+:where(html.play-ui-responsive) #screen-lobby .host-controls-row { margin-top:6px; }
+:where(html.play-ui-responsive) #screen-lobby .host-controls-column { gap:5px; }
+:where(html.play-ui-responsive) #screen-lobby .host-robot-options-row .form-group-checkbox { margin-top:0; }
+:where(html.play-ui-responsive) #hostShortNtModeGroup { display:none!important; }
+:where(html.play-ui-responsive) .lobby-body { gap:12px;grid-template-columns:1fr;margin:8px 0; }
+:where(html.play-ui-responsive) .lobby-table { grid-row:1;min-width:0; }
+:where(html.play-ui-responsive) .lobby-participants { grid-row:2;min-width:0; }
+:where(html.play-ui-responsive) .participants-list { min-height:54px; }
+:where(html.play-ui-responsive) .host-setup-panel { margin-top:8px;min-width:0;padding:12px; }
+:where(html.play-ui-responsive) .host-setup-panel h3 { margin-bottom:8px;text-align:left; }
+:where(html.play-ui-responsive) #screen-lobby .btn,:where(html.play-ui-responsive) #screen-lobby .seat-occupant-chip { min-height:44px; }
+:where(html.play-ui-responsive) #screen-lobby input:not([type=hidden]):not([type=checkbox]):not([type=file]),:where(html.play-ui-responsive) #screen-lobby select { min-height:44px; }
+:where(html.play-ui-responsive) #screen-lobby .constraints-table input,:where(html.play-ui-responsive) #screen-lobby .constraints-table select { min-height:36px; }
+:where(html.play-ui-responsive) .start-game-row { margin-top:10px; }
+:where(html.play-ui-responsive) #startGameBtn { width:100%;max-width:26rem;min-height:44px; }
+@media (min-width:740px) {
+:where(html.play-ui-responsive) body.on-lobby-screen #screen-lobby:has(#hostSetupPanel[style*="display: block"]) { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:'head head' 'share share' 'identity setup' 'seats setup' 'remaining remaining';align-items:start;gap:12px 18px; }
+:where(html.play-ui-responsive) body.on-lobby-screen #screen-lobby:has(#hostSetupPanel[style*="display: block"]) > * { min-width:0; }
+:where(html.play-ui-responsive) #screen-lobby > .lobby-header-row { grid-area:head; }
+:where(html.play-ui-responsive) #screen-lobby > #lobbyRoomCodeBlock { grid-area:share; }
+:where(html.play-ui-responsive) #screen-lobby > .form-group-name { grid-area:identity; }
+:where(html.play-ui-responsive) #screen-lobby > .lobby-body { grid-area:seats; }
+:where(html.play-ui-responsive) #screen-lobby > #hostSetupPanel { grid-area:setup; }
+:where(html.play-ui-responsive) #screen-lobby > #chatPanel { grid-column:1/-1; }
+:where(html.play-ui-responsive) #screen-lobby > #guestWaitingNote { grid-column:1/-1; }
+:where(html.play-ui-responsive) #screen-lobby > #creoleEngineDiagnostic:not([hidden]) { grid-column:1/-1; }
+}
+@media (max-width:739px) {
+:where(html.play-ui-responsive) #screen-lobby { padding:12px;margin-top:6px; }
+:where(html.play-ui-responsive) #screen-lobby .lobby-header-actions { margin-left:auto; }
+:where(html.play-ui-responsive) #screen-lobby .lobby-header-actions .btn { padding:5px 9px; }
+:where(html.play-ui-responsive) #screen-lobby .seat-box { padding:5px; }
+:where(html.play-ui-responsive) #screen-lobby .lobby-body { gap:8px; }
+:where(html.play-ui-responsive) #screen-lobby .host-setup-panel { padding:9px; }
+:where(html.play-ui-responsive) #screen-lobby .random-deal-controls { gap:5px; }
+:where(html.play-ui-responsive) #screen-lobby .random-deal-count-row { gap:5px; }
+}
+:where(html.play-ui-responsive) .app-container.wide-layout { max-width:1772px;padding:0 16px; }
+:where(html.play-ui-responsive) .game-header { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:12px;margin-bottom:10px;padding-bottom:8px; }
+:where(html.play-ui-responsive) .board-info { width:auto;min-width:0; }
+:where(html.play-ui-responsive) .board-nav-row { gap:6px;flex-wrap:wrap; }
+:where(html.play-ui-responsive) .board-nav-btn { min-width:44px;min-height:44px;padding:6px; }
+:where(html.play-ui-responsive) .board-number-label { font-size:clamp(1rem,1.8vw,1.4rem); }
+:where(html.play-ui-responsive) .dealer-vuln-label { font-size:.8rem; }
+:where(html.play-ui-responsive) .game-actions { display:block;min-width:0; }
+:where(html.play-ui-responsive) .ux-quick-actions { display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap; }
+:where(html.play-ui-responsive) .ux-quick-actions .btn,:where(html.play-ui-responsive) .ux-table-menu summary { min-height:44px;padding:6px 10px;white-space:nowrap; }
+:where(html.play-ui-responsive) .ux-table-menu { position:relative; }
+:where(html.play-ui-responsive) .ux-table-menu-content { background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;min-width:min(360px,calc(100vw - 32px));max-width:min(520px,calc(100vw - 32px));position:absolute;right:0;top:calc(100% + 6px);z-index:90;box-shadow:0 12px 24px rgba(0,0,0,.35);max-height:calc(100dvh - 100px);overflow:auto; }
+:where(html.play-ui-responsive) .ux-table-menu-content h3 { font-family:var(--font-body);font-size:.77rem;letter-spacing:.05em;text-transform:uppercase;color:var(--text-muted);margin:8px 0; }
+:where(html.play-ui-responsive) .ux-table-menu-content h3:first-child { margin-top:0; }
+:where(html.play-ui-responsive) .ux-table-menu-content .btn { min-height:44px;white-space:normal; }
+:where(html.play-ui-responsive) .ux-table-menu-content .game-room-code-row,:where(html.play-ui-responsive) .ux-table-menu-content .game-actions-row1,:where(html.play-ui-responsive) .ux-table-menu-content .game-actions-row2,:where(html.play-ui-responsive) .ux-table-menu-content .hand-display-options { display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px;overflow:visible; }
+:where(html.play-ui-responsive) .ux-table-menu-content .hand-display-options-left,:where(html.play-ui-responsive) .ux-table-menu-content .hand-display-options-right { display:contents; }
+:where(html.play-ui-responsive) .ux-table-menu-content .btn-label-full { display:inline; }
+:where(html.play-ui-responsive) .ux-table-menu-content .btn-label-short { display:none; }
+:where(html.play-ui-responsive) .ux-table-menu-content [style*="visibility: hidden"],:where(html.play-ui-responsive) .ux-table-menu-content [style*="visibility:hidden"] { display:none!important; }
+:where(html.play-ui-responsive) .ux-table-menu-content .game-room-code-label { width:100%;flex:0 0 100%; }
+:where(html.play-ui-responsive) .ux-table-menu-content .game-room-code-sizer { display:none; }
+:where(html.play-ui-responsive) .ux-table-menu-content .game-room-code-visible { position:static;justify-content:start; }
+:where(html.play-ui-responsive) .game-content-row { display:flex;flex-direction:column;align-items:stretch;gap:14px;min-width:0; }
+:where(html.play-ui-responsive) .game-content-row .game-body { width:100%;flex:1 1 auto;min-width:0; }
+:where(html.play-ui-responsive) .game-body { grid-template-columns:minmax(0,1fr);gap:10px;align-items:start; }
+:where(html.play-ui-responsive) .hands-panel,:where(html.play-ui-responsive) .auction-panel { padding:12px;min-width:0;min-height:0!important;align-self:start;border-radius:12px; }
+:where(html.play-ui-responsive) #myHandsContainer { flex:0 0 auto;justify-content:flex-start; }
+:where(html.play-ui-responsive) #myHandsContainer .hand-card { max-width:none;padding:14px 16px; }
+:where(html.play-ui-responsive) #myHandsContainer .hand-cards:not(.hand-cards-strip) { font-size:clamp(1rem,1.65vw,1.4rem); }
+:where(html.play-ui-responsive) #myHandsContainer .hand-card .cards { overflow-wrap:anywhere;letter-spacing:.04em; }
+:where(html.play-ui-responsive) #myHandsContainer .hand-card-title { margin-bottom:8px; }
+:where(html.play-ui-responsive) .ux-auction-history { max-height:clamp(120px,28vh,240px);overflow-y:auto;overscroll-behavior:contain;border-radius:5px; }
+:where(html.play-ui-responsive) .ux-auction-history .auction-ledger { margin-bottom:0; }
+:where(html.play-ui-responsive) .ux-auction-history .auction-ledger thead { position:sticky;top:0;z-index:1;background:var(--card); }
+:where(html.play-ui-responsive) .ux-auction-history + #undoAskBanner { margin-top:8px; }
+:where(html.play-ui-responsive) .auction-view-stack { margin-top:8px; }
+:where(html.play-ui-responsive) .bidding-box,:where(html.play-ui-responsive) .bidding-box.my-turn { margin-bottom:6px;padding:8px;border-radius:10px; }
+:where(html.play-ui-responsive) .bidding-box .call-btn,:where(html.play-ui-responsive) .bidding-box .call-btn-special,:where(html.play-ui-responsive) .bidding-box .two-step-special-row .call-btn-pass { min-width:44px;min-height:44px;height:44px; }
+:where(html.play-ui-responsive) .two-step-special-row { grid-template-columns:2fr 1fr 1fr; }
+@media (min-width:740px) {
+:where(html.play-ui-responsive) .game-body { grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr);gap:14px; }
+:where(html.play-ui-responsive) #myHandsContainer .hand-card { max-width:440px;margin:auto; }
+:where(html.play-ui-responsive) .all-hands-diagram { grid-template-columns:repeat(2,minmax(0,1fr));gap:7px; }
+:where(html.play-ui-responsive) .all-hands-diagram .hand-N { grid-column:1/span 2;grid-row:1; }
+:where(html.play-ui-responsive) .all-hands-diagram .hand-W { grid-column:1;grid-row:2; }
+:where(html.play-ui-responsive) .all-hands-diagram .hand-E { grid-column:2;grid-row:2; }
+:where(html.play-ui-responsive) .all-hands-diagram .hand-S { grid-column:1/span 2;grid-row:3; }
+:where(html.play-ui-responsive) .all-hands-diagram .hand-card.hand-N,:where(html.play-ui-responsive) .all-hands-diagram .hand-card.hand-S { width:100%;max-width:240px;justify-self:center; }
+}
+@media (min-width:1280px) {
+:where(html.play-ui-responsive) .game-body { grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:18px; }
+:where(html.play-ui-responsive) .all-hands-diagram { grid-template-columns:repeat(3,minmax(0,1fr)); }
+:where(html.play-ui-responsive) .all-hands-diagram .hand-N { grid-column:2;grid-row:1; }
+:where(html.play-ui-responsive) .all-hands-diagram .hand-W { grid-column:1;grid-row:2; }
+:where(html.play-ui-responsive) .all-hands-diagram .hand-E { grid-column:3;grid-row:2; }
+:where(html.play-ui-responsive) .all-hands-diagram .hand-S { grid-column:2;grid-row:3; }
+:where(html.play-ui-responsive) .bidding-box .call-btn,:where(html.play-ui-responsive) .bidding-box .call-btn-special,:where(html.play-ui-responsive) .bidding-box .two-step-special-row .call-btn-pass { height:52px; }
+}
+@media (min-width:1600px) {
+:where(html.play-ui-responsive) .game-content-row { flex-direction:row;align-items:flex-start; }
+:where(html.play-ui-responsive) .game-content-row .chat-panel.chat-panel-docked { width:320px;max-width:320px;flex:0 0 320px;height:min(600px,75vh); }
+}
+@media (max-width:739px) {
+:where(html.play-ui-responsive) .app-container.wide-layout { padding:0; }
+:where(html.play-ui-responsive) body.on-game-screen { padding-top:calc(6px + var(--safe-top)); }
+:where(html.play-ui-responsive) #screen-game { padding-top:0; }
+:where(html.play-ui-responsive) .game-header { grid-template-columns:1fr;gap:5px;padding-bottom:5px;margin-bottom:6px; }
+:where(html.play-ui-responsive) .board-info { width:auto; }
+:where(html.play-ui-responsive) .board-nav-row { gap:5px; }
+:where(html.play-ui-responsive) .board-nav-btn { min-width:44px;min-height:44px; }
+:where(html.play-ui-responsive) .board-number-label { font-size:1rem; }
+:where(html.play-ui-responsive) .dealer-vuln-label { display:block;line-height:1.2;font-size:.75rem; }
+:where(html.play-ui-responsive) .play-save-row { text-align:left;margin-top:2px; }
+:where(html.play-ui-responsive) .play-save-indicator { text-align:left;font-size:.7rem; }
+:where(html.play-ui-responsive) .ux-quick-actions { justify-content:flex-start;gap:4px; }
+:where(html.play-ui-responsive) .ux-quick-actions .btn,:where(html.play-ui-responsive) .ux-table-menu summary { padding:5px 8px;font-size:.76rem;min-height:44px; }
+:where(html.play-ui-responsive) .ux-quick-actions .play-connection-chip { gap:3px; }
+:where(html.play-ui-responsive) .ux-table-menu { position:static; }
+:where(html.play-ui-responsive) .ux-table-menu-content { position:static;max-width:100%;min-width:0;width:100%;max-height:none;box-shadow:none;padding:8px;margin-top:6px; }
+:where(html.play-ui-responsive) .ux-table-menu[open] { flex-basis:100%; }
+:where(html.play-ui-responsive) .ux-table-menu[open] > summary { width:100%; }
+:where(html.play-ui-responsive) .game-content-row,:where(html.play-ui-responsive) .game-body { gap:6px; }
+:where(html.play-ui-responsive) .hands-panel,:where(html.play-ui-responsive) .auction-panel { padding:6px; }
+:where(html.play-ui-responsive) #myHandsContainer .hand-card { padding:8px 10px; }
+:where(html.play-ui-responsive) #myHandsContainer .hand-card-title { margin-bottom:2px; }
+:where(html.play-ui-responsive) #myHandsContainer:not(.my-hands-multi):not(.hand-strip-mode) .hand-cards { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 8px;font-size:clamp(.88rem,3vw,1.12rem); }
+:where(html.play-ui-responsive) #myHandsContainer:not(.my-hands-multi):not(.hand-strip-mode) .card-line { grid-template-columns:18px minmax(0,1fr);gap:3px;margin:0; }
+:where(html.play-ui-responsive) #myHandsContainer .suit-symbol .suit-icon { font-size:1.06rem; }
+:where(html.play-ui-responsive) .ux-auction-history { max-height:clamp(76px,20vh,146px); }
+:where(html.play-ui-responsive) .auction-ledger th,:where(html.play-ui-responsive) .auction-ledger td { padding:4px 2px;font-size:.82rem; }
+:where(html.play-ui-responsive) .auction-view-stack { margin-top:5px; }
+:where(html.play-ui-responsive) .bidding-box,:where(html.play-ui-responsive) .bidding-box.my-turn { padding:5px;margin-bottom:4px; }
+:where(html.play-ui-responsive) .two-step-bidding-controls { gap:4px; }
+:where(html.play-ui-responsive) .bid-level-row,:where(html.play-ui-responsive) .bid-strain-row,:where(html.play-ui-responsive) .two-step-special-row { gap:4px; }
+:where(html.play-ui-responsive) .two-step-special-row { margin-top:0; }
+:where(html.play-ui-responsive) .game-content-row .chat-panel.chat-panel-docked { height:auto;max-height:min(480px,70vh); }
+:where(html.play-ui-responsive) #turnIndicator { margin-top:3px;padding:4px;font-size:.78rem; }
+}
+@media (max-width:400px) {
+:where(html.play-ui-responsive) .bid-level-row { grid-template-columns:repeat(4,minmax(0,1fr)); }
+:where(html.play-ui-responsive) .bidding-box .bid-level-btn { font-size:1.02rem; }
+}
+@media (min-width:401px) and (max-width:739px) {
+:where(html.play-ui-responsive) .bid-level-row { grid-template-columns:repeat(7,minmax(0,1fr)); }
+}
+@media (max-width:350px) {
+:where(html.play-ui-responsive) .ux-quick-actions .btn,:where(html.play-ui-responsive) .ux-table-menu summary { padding:5px 6px; }
+:where(html.play-ui-responsive) .ux-quick-actions .play-connection-label { max-width:5rem;overflow:hidden;text-overflow:ellipsis; }
+:where(html.play-ui-responsive) .hands-panel,:where(html.play-ui-responsive) .auction-panel { padding:4px; }
+:where(html.play-ui-responsive) #myHandsContainer .hand-card { padding:6px 8px; }
+:where(html.play-ui-responsive) #myHandsContainer .hand-card-title-name { font-size:.81rem; }
+:where(html.play-ui-responsive) #myHandsContainer .hand-hcp-badge { font-size:.65rem; }
+}
+@media (prefers-reduced-motion:reduce) { .bidding-box.my-turn,.local-turn-attention { animation:none!important; } }
+:where(html.play-ui-responsive) .ux-dealer-short { display:none; }
+:where(html.play-ui-responsive) .ux-lobby-launch { grid-column:1/-1;margin:0;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card); }
+:where(html.play-ui-responsive) .ux-lobby-launch[hidden] { display:none!important; }
+:where(html.play-ui-responsive) #screen-lobby #startGameBtn { background:var(--brass-bright);color:var(--ink);box-shadow:none;border:1px solid var(--brass);font-weight:700; }
+:where(html.play-ui-responsive) #screen-lobby #startGameBtn:disabled { background:var(--surface-2);color:var(--text-muted);border-color:var(--line);box-shadow:none; }
+:where(html.play-ui-responsive) #screen-lobby #copyShareLinkBtn { background:var(--surface-2);color:var(--text);border:1px solid var(--line);box-shadow:none; }
+:where(html.play-ui-responsive) .landing-card h2,:where(html.play-ui-responsive) #screen-lobby h2,:where(html.play-ui-responsive) .host-setup-panel h3 { font-family:var(--font-body);font-weight:600; }
+:where(html.play-ui-responsive) .landing-card h2 { color:var(--text); }
+:where(html.play-ui-responsive) .btn-primary { box-shadow:none; }
+:where(html.play-ui-responsive) .ux-quick-actions .btn { font-weight:550; }
+:where(html.play-ui-responsive) .bidding-box .bid-level-btn { font-family:var(--font-body);box-shadow:none;border:1px solid var(--line);background:#eee7d2; }
+:where(html.play-ui-responsive) .bidding-box .bid-level-btn.selected { background:var(--brass-bright);box-shadow:none; }
+:where(html.play-ui-responsive) .bidding-box .bid-strain-btn,:where(html.play-ui-responsive) .bidding-box .two-step-special-row .call-btn-special { box-shadow:none; }
+@media(max-width:739px) {
+:where(html.play-ui-responsive) .ux-dealer-full { position:absolute;width:1px;height:1px;clip:rect(0,0,0,0);overflow:hidden;white-space:nowrap; }
+:where(html.play-ui-responsive) .ux-dealer-short { display:inline; }
+:where(html.play-ui-responsive) body.on-lobby-screen:has(#uxLobbyLaunch:not([hidden])) { padding-bottom:calc(78px + env(safe-area-inset-bottom,0px)); }
+:where(html.play-ui-responsive) #screen-lobby .ux-lobby-launch { position:fixed;left:8px;right:8px;bottom:env(safe-area-inset-bottom,0px);z-index:60;padding:6px;box-shadow:0 -4px 18px rgba(0,0,0,.32); }
+:where(html.play-ui-responsive) #screen-lobby .ux-lobby-launch #startGameBtn { max-width:none; }
+:where(html.play-ui-responsive) .felt-hero { padding:8px 8px 12px; }
+:where(html.play-ui-responsive) .felt-hero h1 { line-height:1.04;font-size:clamp(1.45rem,6.1vw,1.9rem); }
+:where(html.play-ui-responsive) .felt-hero .tagline { font-size:.8rem;line-height:1.25; }
+:where(html.play-ui-responsive) .landing-card p { font-size:.8rem;line-height:1.3; }
+:where(html.play-ui-responsive) .landing-card h2 { font-size:1.05rem; }
+:where(html.play-ui-responsive) .landing-card { gap:6px;padding:10px; }
+:where(html.play-ui-responsive) .landing-card .code-input { padding:8px;min-height:44px; }
+:where(html.play-ui-responsive) #myHandsContainer:not(.my-hands-multi):not(.hand-strip-mode) .hand-hcp-badge[style*="visibility:hidden"],:where(html.play-ui-responsive) #myHandsContainer:not(.my-hands-multi):not(.hand-strip-mode) .hand-hcp-badge[style*="visibility: hidden"] { display:none; }
+:where(html.play-ui-responsive) .ux-auction-history .auction-ledger th { padding-top:3px;padding-bottom:7px; }
+:where(html.play-ui-responsive) .ux-auction-history .auction-ledger td { padding-top:3px;padding-bottom:3px; }
+:where(html.play-ui-responsive) .play-save-row { line-height:1.05; }
+}
+@media(max-width:350px) {
+:where(html.play-ui-responsive) .felt-hero .hero-suits { margin-bottom:4px; }
+:where(html.play-ui-responsive) .felt-hero .tagline + .tagline { margin-top:3px; }
+:where(html.play-ui-responsive) .game-header { gap:3px;margin-bottom:4px;padding-bottom:4px; }
+:where(html.play-ui-responsive) #myHandsContainer .hand-card { padding:5px 8px; }
+:where(html.play-ui-responsive) .ux-auction-history .auction-ledger th,:where(html.play-ui-responsive) .ux-auction-history .auction-ledger td { height:26px; }
+:where(html.play-ui-responsive) .bidding-box,:where(html.play-ui-responsive) .bidding-box.my-turn { padding:3px; }
+}
+@media(min-width:740px) {
+:where(html.play-ui-responsive) #screen-lobby .host-controls-column { flex-direction:row;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px; }
+:where(html.play-ui-responsive) #screen-lobby .host-robot-options-row { width:auto; }
+:where(html.play-ui-responsive) #screen-lobby .seat-box { padding:5px 8px;gap:4px; }
+:where(html.play-ui-responsive) #screen-lobby .seat-assignment-grid { gap:6px; }
+:where(html.play-ui-responsive) #screen-lobby .participants-list { min-height:48px; }
+}
+@media(min-width:384px) and (max-width:400px) {
+:where(html.play-ui-responsive) .bid-level-row { grid-template-columns:repeat(7,minmax(0,1fr)); }
+}
+:where(html.play-ui-responsive) .dd-chance-sidecar.is-visible { min-width:90px;max-width:none;width:clamp(120px,24vw,178px); }
+:where(html.play-ui-responsive) .dd-chance-row { width:100%;flex-wrap:wrap;white-space:normal;gap:3px; }
+:where(html.play-ui-responsive) .dd-chance-item { white-space:nowrap; }
+@media(max-width:1000px) {
+:where(html.play-ui-responsive) .dd-table-with-stats:has(.dd-chance-sidecar.is-visible) { flex-direction:column;align-items:stretch;gap:8px; }
+:where(html.play-ui-responsive) .dd-table-with-stats:has(.dd-chance-sidecar.is-visible) > table.dd-table { flex:auto;min-width:0;width:100%; }
+:where(html.play-ui-responsive) .dd-chance-sidecar.is-visible { width:100%;min-width:0;height:auto!important;display:grid;grid-template-rows:none;gap:3px;border-top:1px solid var(--line);padding-top:6px; }
+:where(html.play-ui-responsive) .dd-chance-sidecar.is-visible::before { content:'Chances statistiques';font-family:var(--font-body);font-size:.77rem;color:var(--text-muted); }
+:where(html.play-ui-responsive) .dd-chance-sidecar .dd-chance-spacer { display:none; }
+:where(html.play-ui-responsive) .dd-chance-sidecar .dd-chance-row { position:static;transform:none;top:auto!important;display:flex;align-items:center;width:100%;min-height:22px;gap:4px; }
+:where(html.play-ui-responsive) .dd-chance-sidecar .dd-chance-row:empty { display:none; }
+:where(html.play-ui-responsive) .dd-chance-sidecar .dd-chance-row::before { content:attr(data-dd-chance-strain);display:inline-flex;flex:0 0 2.2rem;align-items:center;justify-content:center;min-height:20px;border:1px solid var(--line);border-radius:4px;font-weight:650;font-family:var(--font-mono); }
+:where(html.play-ui-responsive) .dd-chance-sidecar .dd-chance-row[data-dd-chance-strain="N"]::before { content:'SA'; }
+:where(html.play-ui-responsive) .dd-chance-sidecar .dd-chance-row[data-dd-chance-strain="S"]::before { content:'♠'; }
+:where(html.play-ui-responsive) .dd-chance-sidecar .dd-chance-row[data-dd-chance-strain="H"]::before { content:'♥';color:var(--suit-red); }
+:where(html.play-ui-responsive) .dd-chance-sidecar .dd-chance-row[data-dd-chance-strain="D"]::before { content:'♦';color:var(--suit-orange); }
+:where(html.play-ui-responsive) .dd-chance-sidecar .dd-chance-row[data-dd-chance-strain="C"]::before { content:'♣';color:var(--suit-blue); }
+}
+@media(max-width:739px) {
+:where(html.play-ui-responsive) #myHandsContainer.my-hands-multi .hand-card { padding:6px; }
+:where(html.play-ui-responsive) #myHandsContainer.my-hands-multi .hand-card-title { margin-bottom:2px;gap:2px; }
+:where(html.play-ui-responsive) #myHandsContainer.my-hands-multi .card-line { margin-bottom:0;gap:3px; }
+:where(html.play-ui-responsive) .all-hands-diagram .hand-card { padding:8px; }
+:where(html.play-ui-responsive) .all-hands-diagram .hand-hcp-badge[style*="visibility:hidden"],:where(html.play-ui-responsive) .all-hands-diagram .hand-hcp-badge[style*="visibility: hidden"] { display:none; }
+}
+/* The one layout switch follows the visible screen; no layout mode re-renders it. */
+.ux-ui-toggle { font-family:var(--font-body);font-size:.77rem;min-height:44px;padding:5px 9px;border-radius:8px;white-space:nowrap; }
+.ux-ui-toggle:focus-visible { outline:2px solid var(--brass-bright);outline-offset:3px; }
+.ux-ui-toggle[aria-pressed="true"] { border-color:var(--brass);color:var(--brass-bright); }
+.ux-ui-toggle .ux-ui-toggle-prefix { display:inline; }
+#screen-landing .felt-hero .ux-ui-toggle { margin-top:8px; }
+#screen-lobby .lobby-header-actions:has(.ux-ui-toggle) { flex-wrap:wrap;gap:5px; }
+#screen-game .play-save-row:has(.ux-ui-toggle) { display:flex;align-items:center;justify-content:space-between;gap:5px; }
+#screen-game .play-save-row .play-save-indicator { min-width:0;white-space:normal;text-align:left; }
+#screen-game .play-save-row .ux-ui-toggle { flex-shrink:0; }
+.ux-dealer-short { display:none; }
+:where(html.play-ui-responsive) .ux-dealer-full { display:inline; }
+@media(max-width:739px) {
+  :where(html.play-ui-responsive) .ux-dealer-full { position:absolute;width:1px;height:1px;clip:rect(0,0,0,0);overflow:hidden;white-space:nowrap; }
+  :where(html.play-ui-responsive) .ux-dealer-short { display:inline; }
+}
+@media(max-width:520px) {
+  .ux-ui-toggle .ux-ui-toggle-prefix { display:none; }
+  .ux-ui-toggle { padding:4px 7px;font-size:.74rem; }
+  #screen-lobby .lobby-header-actions:has(.ux-ui-toggle) { justify-content:flex-end; }
+  #screen-game .play-save-row:has(.ux-ui-toggle) { flex-wrap:nowrap; }
+  #screen-game .play-save-row .play-save-indicator { font-size:.72rem; }
+}
+@media(max-width:350px) { .ux-ui-toggle { font-size:.72rem;padding:4px 6px; } }
+
+/* V12 responsive table: use document-flow docks, never overlap cards/auction.
+   Classic keeps its historical DOM geometry and chat behaviour. */
+.ux-chat-close { display:none; }
+:where(html.play-ui-responsive) body.on-game-screen .ux-chat-close { display:inline-flex;min-height:44px;align-items:center; }
+:where(html.play-ui-responsive) body.on-game-screen .chat-panel-header { display:flex;padding:5px 10px; }
+:where(html.play-ui-responsive) body.on-game-screen .chat-panel.ux-chat-collapsed { display:none!important; }
+:where(html.play-ui-responsive) body.on-game-screen .game-body > .ux-table-menu:not([open]) { display:none; }
+:where(html.play-ui-responsive) body.on-game-screen .game-body > .ux-table-menu { grid-column:1/-1;position:static;min-width:0;width:100%;margin:0;align-self:start; }
+:where(html.play-ui-responsive) body.on-game-screen .ux-table-menu > summary { min-height:44px;display:flex;align-items:center;justify-content:center; }
+:where(html.play-ui-responsive) body.on-game-screen .ux-table-menu-content { position:static;min-width:0;max-width:none;width:100%;max-height:none;box-shadow:none;padding:10px;margin-top:6px;overflow:visible; }
+:where(html.play-ui-responsive) body.on-game-screen .ux-table-menu[open] > summary { width:100%; }
+:where(html.play-ui-responsive) body.on-game-screen #chatToggleBtn { position:static;min-height:44px;min-width:44px;flex-shrink:0;margin:0; }
+:where(html.play-ui-responsive) body.on-game-screen .ux-menu-toggle[aria-expanded=true],:where(html.play-ui-responsive) body.on-game-screen #chatToggleBtn[aria-expanded=true] { border-color:var(--brass); }
+:where(html.play-ui-responsive) body.on-game-screen .game-content-row .chat-panel.chat-panel-docked { z-index:auto;min-width:0;margin-top:0;width:100%;max-width:100%;height:clamp(280px,48vh,480px);max-height:none; }
+:where(html.play-ui-responsive) body.on-game-screen .room-board { min-width:0; }
+:where(html.play-ui-responsive) body.on-game-screen .chat-input-row { min-width:0; }
+:where(html.play-ui-responsive) body.on-game-screen .chat-input { min-width:0; }
+@media (min-width:740px) {
+  :where(html.play-ui-responsive) body.on-game-screen .game-body { grid-template-columns:minmax(0,.72fr) minmax(0,1.28fr);grid-template-rows:auto 1fr; }
+  :where(html.play-ui-responsive) body.on-game-screen .game-body:has(.ux-table-menu[open]) > .auction-panel { grid-column:2;grid-row:1/span 2; }
+  :where(html.play-ui-responsive) body.on-game-screen .game-body > .ux-table-menu { grid-column:1;grid-row:2; }
+  :where(html.play-ui-responsive) body.on-game-screen #myHandsContainer .hand-card { max-width:440px;margin:0; }
+}
+@media (min-width:1400px) {
+  :where(html.play-ui-responsive) body.on-game-screen .game-content-row { flex-direction:row;align-items:flex-start; }
+  :where(html.play-ui-responsive) body.on-game-screen .game-content-row .chat-panel.chat-panel-docked { width:clamp(260px,19vw,340px);max-width:340px;flex:0 0 clamp(260px,19vw,340px); }
+  :where(html.play-ui-responsive) body.on-game-screen .game-body { grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr); }
+}
+@media (max-width:739px) {
+  :where(html.play-ui-responsive) body.on-game-screen .game-body > .ux-table-menu { grid-row:3; }
+  :where(html.play-ui-responsive) body.on-game-screen .ux-quick-actions { gap:3px; }
+  :where(html.play-ui-responsive) body.on-game-screen #chatToggleBtn { min-width:40px;padding:4px 6px; }
+}
+@media (max-height:500px) and (orientation:landscape) {
+  :where(html.play-ui-responsive) body.on-game-screen { padding-top:calc(6px + var(--safe-top)); }
+  :where(html.play-ui-responsive) body.on-game-screen .game-header { margin-bottom:5px;padding-bottom:5px; }
+  :where(html.play-ui-responsive) body.on-game-screen .ux-auction-history { max-height:90px; }
+}
+:where(html.play-ui-responsive) body.on-game-screen .hands-panel { container-type:inline-size; }
+@container (max-width:520px) {
+  :where(html.play-ui-responsive) body.on-game-screen .all-hands-diagram { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  :where(html.play-ui-responsive) body.on-game-screen .all-hands-diagram .hand-N { grid-column:1/span 2;grid-row:1; }
+  :where(html.play-ui-responsive) body.on-game-screen .all-hands-diagram .hand-W { grid-column:1;grid-row:2; }
+  :where(html.play-ui-responsive) body.on-game-screen .all-hands-diagram .hand-E { grid-column:2;grid-row:2; }
+  :where(html.play-ui-responsive) body.on-game-screen .all-hands-diagram .hand-S { grid-column:1/span 2;grid-row:3; }
+}
+:where(html.play-ui-responsive) body.on-game-screen .ux-menu-close { width:100%;margin-top:4px; }
+/* No empty fixed connection band after the chat shortcut moves into the table.
+   Reserve the original height while a reconnect action is actually showing. */
+@media (min-width:740px) {
+  :where(html.play-ui-responsive) body.on-game-screen:has(#reconnectBtn:is([style*="display:none"],[style*="display: none"])) { padding-top:calc(16px + var(--safe-top)); }
+  :where(html.play-ui-responsive) body.on-game-screen:has(#reconnectBtn:is([style*="display:none"],[style*="display: none"])) .connection-bar { display:none!important; }
+  :where(html.play-ui-responsive) body.on-game-screen .play-save-row:has(.ux-ui-toggle) { justify-content:flex-start;gap:12px; }
+}
+@media (max-width:739px) {
+  :where(html.play-ui-responsive) body.on-game-screen .connection-bar { display:none!important; }
+}
+/* Public, optional Creole convention marker; no permanent panel. */
+.creole-alert-mark{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:24px;min-height:24px;margin-inline-start:2px;padding:0 3px;border:1px solid #8a5700;border-radius:4px;background:#fff2b5;color:#422900;font:700 12px/1 system-ui,sans-serif;vertical-align:middle;cursor:pointer;touch-action:manipulation;}
+.creole-alert-mark:focus-visible,.creole-convention-close:focus-visible{outline:2px solid #1672b9;outline-offset:2px;}
+.creole-convention-dialog{box-sizing:border-box;width:min(420px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;margin:auto;padding:20px;border:1px solid #aeb9c4;border-radius:12px;background:#fafafa;color:#20242a;box-shadow:0 12px 40px #0005;}
+.creole-convention-dialog::backdrop{background:#0007;}
+.creole-convention-dialog h2{margin:0 0 12px;font-size:1.15rem;line-height:1.3;}
+.creole-convention-dialog p{margin:0 0 20px;line-height:1.55;white-space:normal;}
+.creole-convention-close{display:block;margin-left:auto;min-height:44px;padding:8px 18px;border:0;border-radius:7px;background:#16466b;color:#fff;font:inherit;font-weight:600;cursor:pointer;}

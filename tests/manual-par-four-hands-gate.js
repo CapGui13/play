@@ -128,6 +128,7 @@ c.showParDuringAuction = false;
 // Parcourir aussi les vrais blocs de réception P2P, avec les rendus/réseau simulés.
 // Le simple test de helper ne détecterait pas un appel oublié dans le switch.
 const networkContext = {
+    localRoomPinningEnabled:()=>true,localRoomEngineValue:v=>['pons','brl-sl'].includes(v)?v:null,roomLocalRobotEngine:null,creoleServerRoom:false,
     showParDuringAuction: true,
     boardIndex: 0,
     deals: [{ board: 1, auctionHistory: [] }, { board: 2, auctionHistory: [] }],

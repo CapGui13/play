@@ -20,17 +20,18 @@ const {chromium}=require('playwright');
    window.WebSocket=LocalSocket;window.messages=[];
    window.events=[];
    window.recordPlayPerfMilestone=(name,detail)=>events.push({name,t:performance.now(),detail});
-   window.reserveFreshRoomCode=async()=>{await new Promise(r=>setTimeout(r,25));throw Object.assign(Error('mock 503'),{status:503,directFallbackEligible:true})};
+   window.reserveCalls=0;window.reserveFreshRoomCode=async()=>{window.reserveCalls++;await new Promise(r=>setTimeout(r,25));throw Object.assign(Error('mock 503'),{status:503,directFallbackEligible:true})};
   });
   await p.addScriptTag({path:process.env.PEERJS_BUNDLE});
   await p.addScriptTag({path:path.resolve(__dirname,'../peer-connection.js')});
-  const result=await p.evaluate(async()=>{
+  const explicit=process.env.PLAY_TEST_FORCE_DIRECT==='1';
+  const result=await p.evaluate(async(explicit)=>{
     // Real pinned PeerJS and actual RTCPeerConnection; local signaling only. Simulated
     // broker uses no ICE servers (same host); never contacts the cloud.
     ensureFreshIceConfig=async()=>{await new Promise(r=>setTimeout(r,280));return {iceServers:[]}};
     let received=[];const t=performance.now();
     const host=new BridgePeerConnection({onOpen:()=>received.push('host-open'),onGuestConnected:()=>received.push('guest-connected'),onData:(m,i)=>{received.push(m);host.send({pong:m.ping},i)},onError:e=>received.push('error:'+e.type)});
-    host.createRoom();
+    host.createRoom(6,undefined,{directTest:explicit});
     await new Promise(r=>setTimeout(r,180));const hiddenBeforeIce=!host.signalingOpen&&received.length===0;
     for(let i=0;i<80&&!host.signalingOpen;i++)await new Promise(r=>setTimeout(r,25));
     if(!host.signalingOpen)throw new Error('host did not become ready '+JSON.stringify(received));
@@ -47,9 +48,9 @@ const {chromium}=require('playwright');
     const hostPc=host.conns[0]?.peerConnection;
     const hostRtcIce=hostPc?.getConfiguration().iceServers;
     guest.destroy();host.destroy();
-    return {hiddenBeforeIce,readyDelay:ready.t-transport.t,iceServers:actualConfig.iceServers,hostRtcIce,offer,answer,received,total:performance.now()-t};
-  });
-  assert.equal(result.hiddenBeforeIce,true);assert(result.readyDelay>100);assert.deepEqual(result.iceServers,[]);assert.deepEqual(result.hostRtcIce,[]);assert.match(result.offer.dst,/^bridge-bid-direct-v1-normal-\d{8}$/);assert.equal(result.answer.dst,'local-test-guest');assert.equal(external,0);assert.deepEqual(errors,[]);
+    return {hiddenBeforeIce,readyDelay:ready.t-transport.t,iceServers:actualConfig.iceServers,hostRtcIce,offer,answer,received,reserveCalls:window.reserveCalls,total:performance.now()-t};
+  },explicit);
+  assert.equal(result.reserveCalls,explicit?0:1);assert.equal(result.hiddenBeforeIce,true);assert(result.readyDelay>100);assert.deepEqual(result.iceServers,[]);assert.deepEqual(result.hostRtcIce,[]);assert.match(result.offer.dst,/^bridge-bid-direct-v1-normal-\d{8}$/);assert.equal(result.answer.dst,'local-test-guest');assert.equal(external,0);assert.deepEqual(errors,[]);
   console.log('Direct fallback with real PeerJS 1.5.4 / local SDP offer-answer (not DataChannel delivery) : '+JSON.stringify(result));
  }finally{await browser.close()}
 })().catch(err=>{console.error(err);process.exitCode=1});

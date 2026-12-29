@@ -46,6 +46,7 @@ const CORE_ASSETS = [
     './ui-events.js',
     './bidding-rules.js',
     './brl/brl-engine.js',
+    './brl/brl-public-alerts.js',
     './dealer-par.js',
     './statistical-par.js',
     // PONS (~15,2 Mo brut) est volontairement absent du pré-cache d'installation.

@@ -103,6 +103,15 @@ jobs:
       - name: Gate — pool / pré-calcul statistique
         run: node tests/deal-pool-gate.js
 
+      - name: Gate — recette des correctifs stables PLAY2
+        run: |
+          node tests/test-brl-sl-public-alerts.cjs
+          node tests/test-short-nt-hidden.cjs
+          node tests/test-auction-next-row.cjs
+          node tests/test-mobile-wake-policy.cjs
+          node tests/test-mobile-board-framing.cjs
+          node tests/test-local-kibbitz-start.mjs
+
       - name: Gate — isolation des caches et versions du shell PLAY normal
         run: node tests/cache-isolation-gate.js
 
@@ -133,6 +142,15 @@ jobs:
               out.write('\n')
           print(files)
           "
+
+      - name: Préparer le poids BRL-SL immuable (aucun RL/Creole actif)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha="96cc4c3c993d168657e216b8b3bf3ebb681493b965dd6c908ecdee14d45b375f"
+          model="brl/sl-${sha}.bin"
+          curl --fail --location --retry 2 --max-time 120 'https://raw.githubusercontent.com/brannondorsey/nickel-bridge/27c8e0ff8947c1635dfea4c1b1a9e80a791b2840/packages/ai/models/sl.bin' -o "$model"
+          printf '%s  %s\n' "$sha" "$model" | sha256sum -c -
 
       - name: Construire l'artefact Pages propre
         shell: bash
@@ -169,6 +187,7 @@ jobs:
         run: |
           node tests/deploy-artifact-gate.js _site
           node tests/solo-artifact-gate.cjs _site normal
+          node tests/test-normal-convergence-gate.cjs _site
 
       - name: Préparer les fichiers pour Pages
         uses: actions/upload-pages-artifact@v3

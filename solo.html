@@ -148,7 +148,7 @@
             <p class="recent-rooms-note">Historique de cet appareil. La reprise dépend de la disponibilité de la salle.</p>
         </details>
 
-        <p class="pwa-inline-note" style="display:block">PLAY solo normal : moteur PONS local par défaut. BRL local si disponible. Créole serveur, multijoueur, historique partagé et pool distant indisponibles ici. Le premier chargement des fichiers moteurs peut nécessiter Internet.</p><div style="text-align:center"><button type="button" class="btn btn-secondary" id="soloResumeBtn" hidden style="display:none">Reprendre ma partie solo</button><p id="soloResumeNote" role="status"></p><a href="index.html">Retour à PLAY en ligne</a></div><div class="landing-choices">
+        <p class="pwa-inline-note" style="display:block">PLAY solo : moteur BRL-SL local par défaut. Pons local disponible. Multijoueur, historique partagé et pool distant indisponibles ici. Le premier chargement des fichiers moteurs peut nécessiter Internet.</p><div style="text-align:center"><button type="button" class="btn btn-secondary" id="soloResumeBtn" hidden style="display:none">Reprendre ma partie solo</button><p id="soloResumeNote" role="status"></p><a href="index.html">Retour à PLAY en ligne</a></div><div class="landing-choices">
             <div class="landing-card">
                 <h2>Jouer en solo</h2>
                 <p>Partie locale indépendante : vous contre les robots. Aucun code de salle, ni partage, ni sauvegarde cloud.</p>
@@ -277,9 +277,8 @@
                     <div id="hostRobotEngineGroup" class="robot-engine-group" style="display:none;">
                         <label for="robotEngineSelect">Moteur d'enchères</label>
                         <select id="robotEngineSelect" data-ui-change="robot-engine" aria-label="Moteur d'enchères des robots">
-                            <option value="pons">PONS v2.61</option>
-                            <option value="brl-sl">BRL-SL — recommandé (style WBridge5)</option>
-                            <option value="brl-rl-fsp" disabled>BRL-RL-FSP — désactivé (expérimental self-play)</option>
+                            <option value="pons">Pons</option>
+                            <option value="brl-sl" selected>BRL-SL (WBridge5)</option>
                         </select>
                     </div>
                 </div>
@@ -307,8 +306,9 @@
             </div>
         </div>
 
-        <div id="ponsBuildBadge" style="max-width:980px;margin:6px auto;font:700 12px Segoe UI;color:#d9b84c;">MOTEURS ROBOTS : PONS BIG v2.61 + BRL-SL (RL-FSP désactivé)</div>
+        <div id="ponsBuildBadge" style="max-width:980px;margin:6px auto;font:700 12px Segoe UI;color:#d9b84c;">MOTEURS ROBOTS : Pons, BRL-SL (WBridge5)</div>
         <div id="ponsEngineStatus" class="wbridge-status is-offline">🧠 PONS : prêt à charger au besoin</div>
+        <button type="button" class="btn btn-secondary btn-small" id="creoleEngineDiagnostic" data-ui-click="report-entry-bug" hidden>Copier le diagnostic Creole</button>
 
         <div id="hostSetupPanel" class="host-setup-panel" style="display:none;">
             <h3>Charger les donnes</h3>
@@ -561,7 +561,7 @@
                 <button id="handStripToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-hand-strip" aria-pressed="false" title="Afficher votre main sur une seule ligne"><span class="btn-label-full">Affichage bandeau</span><span class="btn-label-short">Bandeau</span></button>
                 <button id="ledgerNamesToggleBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-ledger-names" aria-pressed="false"><span class="btn-label-full">Noms des joueurs</span><span class="btn-label-short">Noms</span></button>
                 <button id="playTurnClockBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-turn-clock" aria-pressed="false" title="Afficher le temps de réflexion depuis l’apparition du tour sur cet appareil"><span class="btn-label-full">Temps de réflexion</span><span class="btn-label-short">Chrono</span></button>
-                <button id="playWakeLockBtn" type="button" class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-wake-lock" aria-pressed="false" aria-describedby="playWakeLockStatus" title="Maintenir l’écran allumé pendant la partie"><span class="btn-label-full">Maintenir l’écran allumé</span><span class="btn-label-short">Écran allumé</span><span class="wake-lock-dot" aria-hidden="true"></span></button>
+                <button id="playWakeLockBtn" type="button" hidden class="btn btn-secondary btn-small hand-option-btn" data-ui-click="toggle-wake-lock" aria-pressed="false" aria-describedby="playWakeLockStatus" title="Maintenir l’écran allumé pendant la partie"><span class="btn-label-full">Maintenir l’écran allumé</span><span class="btn-label-short">Écran allumé</span><span class="wake-lock-dot" aria-hidden="true"></span></button>
             </div>
         </div>
 
@@ -593,6 +593,7 @@
                             <div id="auctionBiddingView" class="auction-bidding-view">
                                 <div id="biddingBox" class="bidding-box"></div>
                                 <div id="turnIndicator" class="turn-indicator" role="status" aria-live="polite" aria-atomic="true"></div>
+                                <div id="remoteCreoleStatus" class="wbridge-status is-offline" role="status" aria-live="polite" hidden><span id="remoteCreoleStatusText"></span> <button type="button" class="btn btn-secondary btn-small" id="remoteCreoleRetry" data-ui-click="retry-creole-server" hidden>Réessayer</button></div>
                             </div>
                         </div>
 
@@ -704,6 +705,7 @@
      désormais minuscule dans app.js, et PONS utilise son fallback canonique v1. -->
 <script defer src="bidding-rules.js"></script>
 <script defer src="brl/brl-engine.js"></script>
+<script defer src="brl/brl-public-alerts.js"></script>
 <!-- PONS v2.61(9) reste chargé strictement à la demande, dans le même ordre interne. -->
 <script defer src="deal-parser.js"></script>
 <script defer src="peer-connection.js"></script>
