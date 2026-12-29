@@ -183,13 +183,13 @@ function sessionSaveFailed(ctx) {
     catch (_) { /* diagnostic uniquement */ }
 }
 
-async function pullDeferredSessionStateByCode(roomCode) {
+async function pullDeferredSessionStateByCode(roomCode, isCurrent = () => true) {
     if (isLocalFileSessionMode() || isDirectSessionRoomCode(roomCode)) return null;
-    sessionTrace('cloud.cold-pull.begin', { roomCode: normalizeSessionRoomCode(roomCode) });
     const code = normalizeSessionRoomCode(roomCode);
     const accessKey = deferredCodeOnlyAccessKey(code);
+    if (!code || !accessKey || !isCurrent()) return null;
     const saveCtx = sessionSaveContext(code);
-    if (!code || !accessKey) return null;
+    sessionTrace('cloud.cold-pull.begin', { roomCode: code });
     try {
         const resp = await sessionNetworkFetch('cloud.cold-pull', sessionApiUrl(code), {
             method: 'GET',
@@ -198,8 +198,11 @@ async function pullDeferredSessionStateByCode(roomCode) {
         });
         if (resp.status === 401 || resp.status === 403 || resp.status === 404) return null;
         if (!resp.ok) throw new Error(`pullDeferredSessionStateByCode: HTTP ${resp.status}`);
-        rememberSessionAccessKey(code, accessKey);
+        // Une réponse interrompue ou un ancien essai ne doit pas écraser la clé
+        // négociée depuis (notamment après ouverture P2P ou reconnexion au même code).
         const body = await resp.json();
+        if (!isCurrent()) return null;
+        rememberSessionAccessKey(code, accessKey);
         sessionTrace('cloud.cold-pull.success', { roomCode: code, version: body && body.version });
         sessionSaveProof(saveCtx, body);
         return body;
@@ -347,7 +350,13 @@ async function fetchWithSessionCapability(roomCode, url, options = {}) {
 // Réserve un code 4 chiffres. Le backend courant renvoie deux capacités distinctes :
 // lecture/relais et écriture complète host. Ce client exige les deux pour activer une
 // nouvelle salle ; déployer donc l'API avant le client pour ce lot coordonné.
-async function reserveFreshRoomCode() {
+function makeReservationRequestId() {
+    // Crypto aléatoire : la clé de rejeu est une preuve temporaire liée au client.
+    if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') return null;
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function reserveFreshRoomCode(shouldRetry = () => true) {
     // Ouverture directe depuis le disque : pas d'appel Vercel/CORS. Une éventuelle
     // collision PeerJS est déjà gérée par _attemptCreateRoom(), qui redemande alors un
     // nouveau code à cette même fonction.
@@ -386,11 +395,41 @@ async function reserveFreshRoomCode() {
     let resp;
     perf('reserve-start');
     sessionTrace('room.reserve.begin');
-    resp = await requestLight(`${SESSION_API_BASE}/api/reserve-code`);
+    const requestId = makeReservationRequestId();
+    if (requestId) {
+        // V2 est une nouvelle route. Un ancien serveur ne peut pas allouer une
+        // salle sur celle-ci et répond 404/405 ; seul le V2 permet une répétition
+        // sans nouvelle réservation si la réponse du premier POST est perdue.
+        const url = `${SESSION_API_BASE}/api/reserve-code-v2?requestId=${encodeURIComponent(requestId)}`;
+        let retried = false;
+        try {
+            resp = await requestLight(url);
+        } catch (err) {
+            if (!shouldRetry() || !['TimeoutError','TypeError','NetworkError'].includes(err?.name)) throw err;
+            perf('reserve-idempotent-retry');
+            retried = true;
+            resp = await requestLight(url);
+        }
+        // Pas de retry de quota, d'erreur d'autorisation ni d'entrée invalide.
+        // Le même jeton côté V2 protège également contre une panne Redis après SET.
+        // Une seule reprise maximum ; ne pas relancer après le second POST.
+        if (!retried && shouldRetry() && [502,503,504].includes(resp.status)) {
+            perf('reserve-idempotent-retry');
+            resp = await requestLight(url);
+        }
+        if (resp.status === 404 || resp.status === 405) {
+            if (!shouldRetry()) throw new Error('Création annulée.');
+            perf('reserve-v2-unavailable');
+            resp = await requestLight(`${SESSION_API_BASE}/api/reserve-code`);
+        }
+    } else {
+        resp = await requestLight(`${SESSION_API_BASE}/api/reserve-code`);
+    }
     if (resp.status === 404 || resp.status === 405) {
         // Compat uniquement avec un backend réellement ancien. Une erreur RÉSEAU du petit
         // endpoint n'est plus doublée par un second appel lourd au même Vercel : cela
         // fabriquait précisément de très longues valeurs aberrantes lors des incidents.
+        if (!shouldRetry()) throw new Error('Création annulée.');
         perf('reserve-legacy-fallback');
         resp = await requestLegacy(`${SESSION_API_BASE}/api/session`, { action: 'reserve-code' });
     }
@@ -410,7 +449,7 @@ async function reserveFreshRoomCode() {
         throw error;
     }
     const body = await resp.json();
-    const code = body && String(body.code || '').trim();
+    const code = String(body?.code || '').trim();
     if (!/^\d{4}$/.test(code)) {
         sessionTrace('room.reserve.invalid-code', { receivedLength: code.length });
         throw new Error('reserveFreshRoomCode: réponse serveur invalide');

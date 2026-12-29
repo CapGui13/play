@@ -31,6 +31,7 @@ const response=(status,body)=>new Response(JSON.stringify(body),{status,headers:
  assert.equal(vm.runInContext('playRoomPeerId("1234")',ctx),'bridge-bid-v1-1234');
  assert.equal(vm.runInContext('playRoomPeerId("12345678")',ctx),'bridge-bid-direct-v1-normal-12345678');
  ctx.location.pathname='/PLAY-beta/';assert.equal(vm.runInContext('playRoomPeerId("12345678")',ctx),'bridge-bid-direct-v1-beta-12345678');
+ for(const prefix of ['/play2/','/play2/solo.html','/PLAY-beta/solo.html']){ctx.location.pathname=prefix;assert.equal(vm.runInContext('playRoomPeerId("12345678")',ctx),'bridge-bid-direct-v1-beta-12345678'); assert.equal(vm.runInContext('playRoomPeerId("1234")',ctx),'bridge-bid-v1-1234');}
  // Evaluate actual cloud-facing functions with fail-fast mocks: eight-digit room must exit before any I/O.
  const directCtx={isLocalFileSessionMode:()=>false,sessionSaveContext:()=>({}),SESSION_PUSH_RETRIES:0,console,
  fetch(){throw Error('direct must not fetch')},sessionNetworkFetch(){throw Error('direct must not access API')},fetchWithSessionCapability(){throw Error('direct must not access session')}};
