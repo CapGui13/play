@@ -102,3 +102,10 @@ Port du correctif normal 8046d2d pour PLAY2 sans écraser Creole/SEF ni le préc
 - L'autorisation publiée par GC le 29/12 à 19h32 couvre PLAY2 vérifiée uniquement ;
   le normal et les services restent soumis à sa validation. Aucun changement de
   moteur ni de règles de jeu, aucune publication normal.
+- La première CI V28 a correctement bloqué la publication : le test unitaire
+  Short NT extrait seulement le préambule de uiCreateRoom, il faut lui fournir
+  le nouveau helper de diagnostic ; deux autres gates vérifiaient l'ancien nom
+  de cache en dur. Mise à jour des trois fixtures, avec contrôle du paramètre
+  normal/β/room/0. Toute la suite de vérification du workflow a été rejouée
+  localement, jusqu'au contrôle de l'artefact packagé, et passe. Aucun runtime
+  n'a été changé pour corriger cette CI.
