@@ -48,6 +48,9 @@ async function run(){
     if(!f.startsWith(root+'/')||!fs.existsSync(f)||!fs.statSync(f).isFile())return r.fulfill({status:404,body:''});
     return r.fulfill({status:200,contentType:mime[path.extname(f)]||'application/octet-stream',body:fs.readFileSync(f)});
   }
+  if(process.env.PLAY_TEST_SL_MODEL && u.origin==='https://raw.githubusercontent.com' && u.pathname==='/brannondorsey/nickel-bridge/27c8e0ff8947c1635dfea4c1b1a9e80a791b2840/packages/ai/models/sl.bin'){
+    return r.fulfill({status:200,headers:{'access-control-allow-origin':'*'},contentType:'application/octet-stream',body:fs.readFileSync(process.env.PLAY_TEST_SL_MODEL)});
+  }
   if(u.hostname.includes('api-gen-beta.vercel.app')){
     api.push({path:u.pathname,method:r.request().method()});
     const reserve=u.pathname.includes('reserve-code');
@@ -62,6 +65,14 @@ async function run(){
  const h=await tab(hc,'https://play.fixture'+mount);
  await h.locator('#createRoomBtn').click();
  await h.waitForFunction(()=>typeof currentRoomCode!=='undefined'&&/^\d{8}$/.test(currentRoomCode)&&document.querySelector('#screen-lobby').style.display!=='none',null,{timeout:15000}).catch(async e=>{console.log('host debug',errors,logs,external,api,await h.evaluate(()=>({code:typeof currentRoomCode==='undefined'?null:currentRoomCode,peer:typeof peerConn==='undefined'?null:peerConn?.peer?.id,screen:[...document.querySelectorAll('.screen')].map(e=>[e.id,e.className,e.style.display]),err:document.querySelector('#landingError')?.textContent})));throw e});
+ if(process.env.PLAY_TEST_SL_MODEL){
+  assert.deepEqual(await h.locator('#robotEngineSelect option').evaluateAll(o=>o.map(x=>[x.value,x.textContent])),[['pons','Pons'],['brl-sl','BRL-SL (WBridge5)']]);
+  assert.equal(await h.locator('#robotEngineSelect').inputValue(),'brl-sl');
+  await h.evaluate(()=>uiSetRobotEngine('brl-rl'));assert.equal(await h.evaluate(()=>robotEngine),'brl-sl');
+  await h.evaluate(()=>uiSetRobotEngine('creole-auto'));assert.equal(await h.evaluate(()=>robotEngine),'brl-sl');
+  await h.locator('#robotEngineSelect').selectOption('pons');assert.equal(await h.evaluate(()=>robotEngine),'pons');
+  await h.locator('#robotEngineSelect').selectOption('brl-sl');
+ }
  const room=await h.evaluate(()=>currentRoomCode);
  assert.match(room,/^\d{8}$/);
  const link=await h.locator('#shareLinkInput').inputValue();assert(link.includes('room='+room));
@@ -86,7 +97,7 @@ async function run(){
  console.log('game host',await h.evaluate(()=>({ro:myRole,board:boardIndex,seatAssignment,auctionHistory,robotEngine,save:document.querySelector('#playSaveIndicator')?.textContent})));
  // Both client views share the same history; send guest/host bid if their turn.
  if(process.env.PLAY_TEST_ROBOTS==='1'){
-   assert.equal(await h.evaluate(()=>robotEngine),edition==='beta'?'brl-rl':'pons');
+   assert.equal(await h.evaluate(()=>robotEngine),edition==='beta'?(process.env.PLAY_TEST_SL_MODEL?'brl-sl':'brl-rl'):'pons');
    // Robot may have bid before either human. Continue until completed, never
    // force robot decisions; this exercises the actual selected local engine.
    for(let i=0;i<30;i++){
@@ -104,6 +115,8 @@ async function run(){
    await g.waitForFunction(n=>auctionHistory.length===n,await h.evaluate(()=>auctionHistory.length));
    assert.deepEqual(await h.evaluate(()=>auctionHistory),await g.evaluate(()=>auctionHistory));
    assert(await h.evaluate(()=>auctionHistory.some(x=>x.seat==='E'||x.seat==='W')));
+   if(process.env.PLAY_TEST_SL_MODEL){assert.equal(await h.evaluate(()=>window.BrlEngine.isReady('sl')),true);assert.equal(await h.evaluate(()=>window.BrlEngine.isReady('rl')),false);assert.equal(await h.evaluate(()=>creoleEngine===null&&creoleServerRoom===false),true);}
+
  }else {
  let disconnectedChecked=false;
  for(let i=0;i<4;i++){

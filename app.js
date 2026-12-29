@@ -1,6 +1,8 @@
 // SEF candidate: disabled in all source builds until explicitly released to PLAY-beta.
 const CREOLE_SEF_BETA_BUILD = false;
 const BRL_RL_BETA_BUILD = false;
+// V24: keep experimental engines for exact historical room replays, not new selections.
+const PLAY_BETA_SL_ONLY_MENU = false;
 // app.js — État de l'application et rendu de l'interface.
 // S'appuie sur bidding-rules.js (logique pure), deal-parser.js (lecture PBN/LIN)
 // et peer-connection.js (connexion WebRTC) chargés avant ce fichier.
@@ -1101,8 +1103,10 @@ function normalizeRobotEngine(value) {
     if (value === 'creole' || value === 'creole-server') return 'creole-auto';
     return (['pons', 'brl-sl', 'creole-auto'].includes(value) || (BRL_RL_BETA_BUILD && value === 'brl-rl')) ? value : 'pons';
 }
-const DEFAULT_ROBOT_ENGINE = BRL_RL_BETA_BUILD ? 'brl-rl' : 'creole-auto';
-function preferredRobotEngine(){return normalizeRobotEngine(loadStringPref('bridgeBidRobotEngine', DEFAULT_ROBOT_ENGINE));}
+function stableBetaEnginesOnly(){return typeof PLAY_BETA_SL_ONLY_MENU !== 'undefined' && PLAY_BETA_SL_ONLY_MENU;}
+function selectableRobotEngine(value){return !stableBetaEnginesOnly() || ['pons','brl-sl'].includes(value);}
+const DEFAULT_ROBOT_ENGINE = stableBetaEnginesOnly() ? 'brl-sl' : BRL_RL_BETA_BUILD ? 'brl-rl' : 'creole-auto';
+function preferredRobotEngine(){return stableBetaEnginesOnly() ? DEFAULT_ROBOT_ENGINE : normalizeRobotEngine(loadStringPref('bridgeBidRobotEngine', DEFAULT_ROBOT_ENGINE));}
 let robotEngine = preferredRobotEngine();
 // Only the beta remembers the selection that preceded BRL-RL; legacy V15
 // snapshots did not record local engines. Never apply a later RL preference
@@ -1165,7 +1169,7 @@ function creoleSefDisplayEligible(engine = robotEngine) {
 function robotEngineLabel(engine = robotEngine) {
     if (['creole-auto', 'creole', 'creole-server'].includes(engine)) return CREOLE_SEF_BETA_BUILD ? 'Creole SEF' : 'Creole';
     if (engine === 'brl-rl' && BRL_RL_BETA_BUILD) return 'BRL-RL';
-    if (engine === 'brl-sl' || engine === 'brl-rl-fsp') return 'BRL';
+    if (engine === 'brl-sl' || engine === 'brl-rl-fsp') return stableBetaEnginesOnly() ? 'BRL-SL (WBridge5)' : 'BRL';
     return 'Pons';
 }
 
@@ -1197,8 +1201,12 @@ function updateRobotEngineOptionUi() {
     const select = document.getElementById('robotEngineSelect');
     if (select) {
         const rlOption = select.querySelector?.('option[value=brl-rl]');
-        if (rlOption) { rlOption.hidden = !BRL_RL_BETA_BUILD; rlOption.disabled = !BRL_RL_BETA_BUILD; }
-        select.value = normalizeRobotEngine(robotEngine);
+        if (rlOption) { rlOption.hidden = !BRL_RL_BETA_BUILD || stableBetaEnginesOnly(); rlOption.disabled = rlOption.hidden; }
+        if (stableBetaEnginesOnly()) {
+            const retired = select.querySelector?.('option[value=creole-auto]');
+            if (retired) { retired.hidden = true; retired.disabled = true; }
+        }
+        select.value = selectableRobotEngine(robotEngine) ? normalizeRobotEngine(robotEngine) : '';
         select.disabled = robotBiddingMode === 'passOnly';
     }
     updateRobotEngineLabels();
@@ -2544,7 +2552,7 @@ function applyPregameTransferSetup(setup) {
     if (!setup) return;
 
     robotBiddingMode = setup.robotBiddingMode;
-    robotEngine = normalizeRobotEngine(setup.robotEngine);
+    robotEngine = selectableRobotEngine(setup.robotEngine) ? normalizeRobotEngine(setup.robotEngine) : DEFAULT_ROBOT_ENGINE;
     robotShortNtMode = !!setup.robotShortNtMode;
 
     const randomize = document.getElementById('randomizeDealsToggle');
@@ -10386,7 +10394,7 @@ function uiSetRobotBiddingMode(robotsActive) {
 }
 
 function uiSetRobotEngine(engine) {
-    if (myRole !== 'host') return;
+    if (myRole !== 'host' || !selectableRobotEngine(engine)) return;
     robotEngine = normalizeRobotEngine(engine);
     if (robotEngine !== 'creole'&&robotEngine!=='creole-auto') cancelCreoleBoot();
     if(robotEngine!=='creole-auto'){cancelAutoCache();if(robotEngine!=='creole') {creoleEngine?.destroy();creoleEngine=null;}}

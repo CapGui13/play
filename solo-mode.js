@@ -5,6 +5,9 @@ const variant=document.documentElement.dataset.playSoloBuild;
 if(!['normal','beta'].includes(variant))throw Error('Version solo inconnue');
 const key='bridgeBidSoloV1:'+variant;
 const enabledEngines=variant==='beta'?['pons','brl-sl',...(typeof BRL_RL_BETA_BUILD!=='undefined'&&BRL_RL_BETA_BUILD?['brl-rl']:[])]:['pons','brl-sl'];
+const stableMenu=variant==='beta'&&typeof PLAY_BETA_SL_ONLY_MENU!=='undefined'&&PLAY_BETA_SL_ONLY_MENU;
+const offeredEngines=stableMenu?['pons','brl-sl']:enabledEngines;
+const defaultEngine=stableMenu?'brl-sl':'pons';
 let revision=null,sessionId=null,savedProof=null,saveFailed=false,saveConflict=false;
 const el=id=>document.getElementById(id);
 const uuid=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
@@ -41,10 +44,10 @@ fetchRandomDealsFromPool=async()=>null;startRandomDealPriorityPrecompute=()=>{};
 if(typeof prepareAutoCache==='function')prepareAutoCache=()=>{};if(typeof scheduleAutoLandingPreload==='function')scheduleAutoLandingPreload=()=>{};
 if(typeof updateAutoCacheUi==='function')updateAutoCacheUi=()=>{};
 // Independent engine selection, never rewrite the normal/beta room preferences.
-uiSetRobotEngine=engine=>{if(myRole!=='host'||!enabledEngines.includes(engine))return;selectEngine(engine);};
+uiSetRobotEngine=engine=>{if(myRole!=='host'||!offeredEngines.includes(engine))return;selectEngine(engine);};
 uiSetRobotBiddingMode=active=>{if(myRole!=='host')return;robotBiddingMode=active?'smart':'passOnly';updateRobotEngineOptionUi();};
 uiSetRobotShortNtMode=enabled=>{if(myRole==='host')robotShortNtMode=!!enabled;};
-robotEngine='pons';robotBiddingMode='smart';robotShortNtMode=false;
+robotEngine=defaultEngine;robotBiddingMode='smart';robotShortNtMode=false;
 const origAssign=uiAssignSeat,origStage=uiStageSeatAssignment;
 uiAssignSeat=(seat,participant)=>participant==null||participant===''||participant==='host'?origAssign(seat,participant):undefined;
 uiStageSeatAssignment=(seat,participant)=>participant==null||participant===''||participant==='host'?origStage(seat,participant):undefined;
@@ -63,7 +66,7 @@ updateOfflineUI=()=>{if(el('createRoomBtn'))el('createRoomBtn').disabled=playEnt
 // overwritten until the new session actually starts and the player has accepted replacement.
 uiCreateRoom=()=>{
  if(raw()&&!confirm('Une partie solo est déjà sauvegardée. La nouvelle partie la remplacera uniquement au lancement. Continuer ?'))return;
- revision=read()?.rev||null;sessionId=uuid();savedProof=null;saveFailed=false;saveConflict=false;localHost(savedNickname||'Vous');deals=null;boardIndex=0;auctionHistory=[];mySeats=['S'];seatAssignment={N:null,E:null,S:'host',W:null};autoPassSeats=['N','E','W'];resetPregameDealPreparationState();selectEngine('pons');enterLobbyScreen();
+ revision=read()?.rev||null;sessionId=uuid();savedProof=null;saveFailed=false;saveConflict=false;localHost(savedNickname||'Vous');deals=null;boardIndex=0;auctionHistory=[];mySeats=['S'];seatAssignment={N:null,E:null,S:'host',W:null};autoPassSeats=['N','E','W'];resetPregameDealPreparationState();selectEngine(defaultEngine);enterLobbyScreen();
 };
 async function resume(){
  const button=el('soloResumeBtn');if(button?.disabled)return;const existing=read();let x;try{x=validated(existing);}catch(_){x=null;}if(!x){if(el('soloResumeNote'))el('soloResumeNote').textContent='Sauvegarde solo invalide. Elle est conservée.';return;}
@@ -73,7 +76,7 @@ async function resume(){
  catch(e){if(el('soloResumeNote'))el('soloResumeNote').textContent='Moteur local non disponible : '+String(e.message||e)+'. La partie reste sauvegardée.';deals=null;auctionHistory=[];}finally{if(button)button.disabled=false;}
 }
 window.addEventListener('DOMContentLoaded',()=>{
- const select=el('robotEngineSelect');if(select){for(const opt of [...select.options])if(!enabledEngines.includes(opt.value))opt.remove();select.value='pons';}
+ const select=el('robotEngineSelect');if(select){for(const opt of [...select.options])if(!offeredEngines.includes(opt.value))opt.remove();select.value=defaultEngine;}
  el('soloResumeBtn')?.addEventListener('click',resume);refreshResume();
  for(const a of document.querySelectorAll('.app-home-btn'))a.href='solo.html';
  for(const b of document.querySelectorAll('[data-ui-click="report-bug"], [data-ui-click="report-entry-bug"], [data-ui-click="chat-toggle"], #chatToggleBtn,#chatPanel,#guestWaitingNote,.play-connection-chip,[data-ui-click="export-github"]'))b.style.display='none';
