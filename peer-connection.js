@@ -673,7 +673,7 @@ class BridgePeerConnection {
     //
     // `forcedRoomCode`, optionnel, impose un code précis au lieu d'en tirer un nouveau :
     // il sert à la reconnexion/reprise volontaire du vrai hôte sous le même code de salle.
-    createRoom(cap = 6, forcedRoomCode) {
+    createRoom(cap = 6, forcedRoomCode, options = {}) {
         this.role = 'host';
         this.maxGuests = cap;
         this._everOpened = false;
@@ -681,7 +681,7 @@ class BridgePeerConnection {
         this._settled = false;
         this.signalingOpen = false;
         this._forcedRoomCode = forcedRoomCode || null;
-        this._directCreate = isDirectPeerRoomCode(forcedRoomCode);
+        this._directCreate = isDirectPeerRoomCode(forcedRoomCode) || (!forcedRoomCode && options.directTest === true);
         this._pendingRoomCode = null;
         this._pendingIceConfig = null;
         const generation = ++this._roomCreateGeneration;

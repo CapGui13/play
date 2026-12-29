@@ -8289,6 +8289,7 @@ function buildRoomShareUrl(roomCode) {
     if (!isPlayableRoomCode(code)) throw new Error('Code de salle invalide : 4 ou 8 chiffres requis.');
     const url = new URL(window.location.href);
     url.searchParams.set('room', code);
+    url.searchParams.delete('direct-test');
     url.searchParams.delete('access');
     url.searchParams.delete('pid');
     url.searchParams.delete('secret');
@@ -8331,8 +8332,24 @@ function rememberRoomAccessFromUrl(params) {
     window.history.replaceState(null, '', cleanUrl.toString());
 }
 
+// Opt-in diagnostic in PLAY2 only: exercise the exact live direct-room path
+// without creating a reservation or provoking an outage on the shared service.
+function isDirectPlayTestEntry() {
+    if (!stableBetaEnginesOnly()) return false;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('direct-test') === '1' && !params.has('room');
+}
+function renderDirectPlayTestEntry() {
+    const button = document.getElementById('createRoomBtn');
+    const note = document.getElementById('directPlayTestNote');
+    const active = isDirectPlayTestEntry();
+    if (button) button.textContent = active ? 'Créer une partie directe (test)' : 'Créer une partie';
+    if (note) note.hidden = !active;
+}
+
 function uiCreateRoom() {
     if (playEntryBusy() || navigator.onLine === false) return;
+    const directTest = isDirectPlayTestEntry();
     robotEngine=preferredRobotEngine();
     if (!ROBOT_SHORT_NT_UI_ENABLED) robotShortNtMode = false;
     deferredRoomMode = false;
@@ -8341,7 +8358,7 @@ function uiCreateRoom() {
     recordPlayPerfMilestone('create-click');
     document.getElementById('landingError').style.display = 'none';
     let attemptPeer = null, failed = false, succeeded = false;
-    const op = showConnectingOverlay('Création de la partie…', { kind: 'connection', stage: 'Réservation du code de salle', entry: true,
+    const op = showConnectingOverlay('Création de la partie…', { kind: 'connection', stage: directTest ? 'Connexion directe de test' : 'Réservation du code de salle', entry: true,
         onTimeout: () => fail('overlay-timeout', 'Délai de création dépassé.') });
     function fail(reason, message) {
         if (failed || succeeded || (attemptPeer && peerConn !== attemptPeer)) return;
@@ -8428,7 +8445,7 @@ function uiCreateRoom() {
     };
     attemptPeer = new BridgePeerConnection(handlers);
     peerConn = attemptPeer;
-    peerConn.createRoom();
+    peerConn.createRoom(6, undefined, { directTest });
     } catch (_) { fail('create-initialization-error', 'Erreur JavaScript pendant l’initialisation.'); }
 }
 
@@ -8455,6 +8472,7 @@ function buildHostHandlers(onOpenExtra) {
             }
             const url = new URL(window.location.href);
             url.searchParams.set('room', roomCode);
+            url.searchParams.delete('direct-test');
             updateShareLinkForRoom(roomCode);
             const codeInline = document.getElementById('lobbyRoomCodeInline');
             codeInline.textContent = isDirectPlayRoomCode(roomCode) ? `Code ${roomCode} · direct, sans cloud` : `(code ${roomCode})`;
@@ -8479,6 +8497,7 @@ function buildHostHandlers(onOpenExtra) {
             // réinitialisation complète pour rien.
             clearTimeout(hostReconnectWatchdogTimer);
             window.history.replaceState(null, '', url.toString());
+            renderDirectPlayTestEntry();
             if (onOpenExtra) {
                 onOpenExtra(roomCode);
             } else if (deals) {
@@ -20218,6 +20237,7 @@ function uiResumeFromCloud() {
 
 window.addEventListener('DOMContentLoaded', () => {
     recordPlayPerfMilestone('dom-content-loaded');
+    renderDirectPlayTestEntry();
     scheduleServiceWorkerInit();
     initIosInstallHint();
     initIosLockScreenWarning();

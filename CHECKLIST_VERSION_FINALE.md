@@ -77,3 +77,28 @@ Port du correctif normal 8046d2d pour PLAY2 sans écraser Creole/SEF ni le préc
   4 robots Creole cadence et pré-calcul historique conservés.
 - Reste : Blackwood aux clés séparé, test secours physique sans serveur et recette
   de promotion sur PLAY normal. Aucune publication automatique.
+
+### V28 — Recette physique du secours direct, sans provoquer de panne
+
+- Lien de test opt-in PLAY2 : `?direct-test=1`, hors tout lien de salle.
+  Le bouton indique explicitement « Créer une partie directe (test) » et la
+  sauvegarde locale sans cloud. Le même chemin à huit chiffres, le même namespace
+  et la même configuration ICE que le secours automatique sont utilisés, sans
+  appeler la réservation ni le stockage. Le paramètre est retiré du lien invité
+  et de l'adresse après création. Une URL normale ne change rien au comportement.
+- Aucun contournement d'un refus cloud : le chemin automatique continue de refuser
+  403, 429 et saturation de capacité ; le diagnostic choisit dès le départ une
+  salle locale sans ressources cloud. Connexion Internet et signalisation requises.
+- Trois parcours Chromium 2 contextes vérifiés : test explicitement demandé en
+  bêta (0 appels API), secours automatique en bêta (deux 503 simulés, aucun autre
+  appel API), et paramètre ignoré en version normale (deux 503 simulés, interface
+  normale). Enchères avec deux vrais robots SL dans les deux parcours bêta,
+  synchronisation, génération et relecture/reprise hôte. Zéro erreur JS.
+- Deux échanges SDP offer/answer avec PeerJS 1.5.4 et RTC natif sur signalisation
+  locale ; réserve 0 en test, 1 en fallback simulé. La livraison sur DataChannel
+  n'est pas prouvée dans le conteneur. Tests historiques, alertes SL/RL, garde
+  robot et régression passés. La validation finale PC/iPhone sur réseau réel
+  demeure à faire ; aucune panne réelle/ressource Redis déclenchée.
+- L'autorisation publiée par GC le 29/12 à 19h32 couvre PLAY2 vérifiée uniquement ;
+  le normal et les services restent soumis à sa validation. Aucun changement de
+  moteur ni de règles de jeu, aucune publication normal.

@@ -65,7 +65,11 @@ async function run(){
  return c;}
  const hc=await context(),gc=await context(process.env.PLAY_TEST_MOBILE==='1');
  async function tab(c,url){const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));p.on('console',m=>{if(process.env.TRACE)console.log('[browser]',m.text());if(m.type()==='error')logs.push(m.text())});await p.goto(url);return p}
- const h=await tab(hc,'https://play.fixture'+mount);
+ const forceDirect=process.env.PLAY_TEST_FORCE_DIRECT==='1';
+ const h=await tab(hc,'https://play.fixture'+mount+(forceDirect?'?direct-test=1':''));
+ const expectedDirectTest=forceDirect&&edition==='beta';
+ assert.equal(await h.locator('#directPlayTestNote').isVisible(),expectedDirectTest);
+ assert.equal(await h.locator('#createRoomBtn').innerText(),expectedDirectTest?'Créer une partie directe (test)':'Créer une partie');
  await h.locator('#createRoomBtn').click();
  await h.waitForFunction(()=>typeof currentRoomCode!=='undefined'&&/^\d{8}$/.test(currentRoomCode)&&document.querySelector('#screen-lobby').style.display!=='none',null,{timeout:15000}).catch(async e=>{console.log('host debug',errors,logs,external,api,await h.evaluate(()=>({code:typeof currentRoomCode==='undefined'?null:currentRoomCode,peer:typeof peerConn==='undefined'?null:peerConn?.peer?.id,screen:[...document.querySelectorAll('.screen')].map(e=>[e.id,e.className,e.style.display]),err:document.querySelector('#landingError')?.textContent})));throw e});
  if(process.env.PLAY_TEST_SL_MODEL){
@@ -79,7 +83,7 @@ async function run(){
  const boardCount=process.env.PLAY_TEST_BOARD_FRAMING==='1'?2:1;
  const room=await h.evaluate(()=>currentRoomCode);
  assert.match(room,/^\d{8}$/);
- const link=await h.locator('#shareLinkInput').inputValue();assert(link.includes('room='+room));
+ const link=await h.locator('#shareLinkInput').inputValue();assert(link.includes('room='+room));assert(!new URL(link).searchParams.has('direct-test'));assert(!new URL(h.url()).searchParams.has('direct-test'));
  assert.equal(await h.evaluate(()=>peerConn.peer.id),'bridge-bid-direct-v1-'+edition+'-'+room);
  assert.equal(await h.evaluate(()=>getSessionAccessKey(currentRoomCode)),null);
  const g=await tab(gc,'https://play.fixture'+mount);
@@ -193,7 +197,7 @@ async function run(){
  assert.equal(await h.evaluate(()=>currentRoomCode),room);
  assert.equal(await h.evaluate(()=>deals.length),await g.evaluate(()=>deals.length));
  const reservationV2=fs.readFileSync(path.join(root,'session-storage.js'),'utf8').includes('function makeReservationRequestId()');
- assert.equal(api.filter(x=>x.path.includes('reserve-code')).length,reservationV2?2:1);
+ assert.equal(api.filter(x=>x.path.includes('reserve-code')).length,expectedDirectTest?0:reservationV2?2:1);
  assert.deepEqual(api.filter(x=>!x.path.includes('reserve-code')),[]);
  assert.deepEqual(errors,[]);
  console.log('PASS DIRECT browser host/guest/generation/game',room,JSON.stringify(api),JSON.stringify(logs.slice(0,5)));
