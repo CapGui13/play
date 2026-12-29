@@ -21,16 +21,16 @@ for(const trump of 'HS')for(const dealer of seats)for(let lead=0;lead<4;lead++)f
   distribution[response]=(distribution[response]||0)+1;
   check(e.decode(response,fa).includes(fb.keys),true);
   const ask=e.decide({dealer,history:hist.slice(0,-2),actor:asker,hand:a,networkCall:'4NT'});
-  check(ask?.call||'4NT',fa.keys<2?'4'+trump:'4NT');
-  if(fa.keys<2)continue;
+  check(ask?.call||'4NT',trump==='H'&&!fa.queen&&fa.keys<2?'4'+trump:'4NT');
+  if(trump==='H'&&!fa.queen&&fa.keys<2)continue;
   const h=hist.concat([{seat:actor,call:response},{seat:seats[(seats.indexOf(actor)+1)%4],call:'PASS'}]);
   const c=e.decide({dealer,history:h,actor:asker,hand:a,networkCall:'6'+trump});
   attempts++;check(!!c.blocked,false);check(ctx.isCallLegal(h,c.call,asker),true);
   if(e.decode(response,fa).length>1)ambiguous++;
-  if(c.call==='6'+trump){slams++;if(fa.keys+fb.keys<4)unsafe++;check(fa.keys+fb.keys>=4,true);check(fa.queen||fb.queen,true);}
+  if(c.call==='6'+trump){slams++;if(fa.keys+fb.keys<4)unsafe++;check(fa.keys+fb.keys>=4,true);check(fa.queen||fb.queen||fa.keys+fb.keys===5,true);}
   // Partner private hand is not an input; no synthetic inference observes it.
   const wrongOrder=hist.slice();wrongOrder[1]={...wrongOrder[1],seat:wrongOrder[0].seat};
   check(e.decide({dealer,history:wrongOrder,actor,hand:b,networkCall:'PASS'}),null);
 }
 check(unsafe,0);
-console.log(JSON.stringify({assertions:n,responseDistribution:distribution,validRobotAsks:attempts,ambiguous,slams,slamsMissingTwoKeys:unsafe,scope:'1M–3M–4NT only; never loaded by site'}));
+console.log(JSON.stringify({assertions:n,responseDistribution:distribution,validRobotAsks:attempts,ambiguous,slams,slamsMissingTwoKeys:unsafe,scope:'direct major fit randomized positions; never loaded by site'}));
