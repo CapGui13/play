@@ -10,8 +10,11 @@ async function run(){
  let external=[],api=[],errors=[],logs=[];
  try{
  const sockets=new Set();
- async function context(mobile=false){const c=await browser.newContext({serviceWorkers:'block',viewport:mobile?{width:Number(process.env.PLAY_TEST_WIDTH||390),height:844}:{width:1280,height:800},...(mobile?{hasTouch:true,isMobile:true}:{} )});
+ async function context(mobile=false){const c=await browser.newContext({serviceWorkers:'block',viewport:mobile?{width:Number(process.env.PLAY_TEST_WIDTH||390),height:844}:{width:1280,height:800},...(mobile?{hasTouch:true,isMobile:true,...(process.env.PLAY_TEST_MOBILE_WAKE==='1'?{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile Safari/604.1'}:{})}:{} )});
  await c.routeWebSocket('wss://0.peerjs.com/direct-fixture',ws=>{sockets.add(ws);ws.onMessage(m=>{for(const t of sockets)if(t!==ws)try{t.send(m)}catch{}});ws.onClose(()=>sockets.delete(ws))});
+ if(process.env.PLAY_TEST_MOBILE_WAKE==='1')await c.addInitScript(()=>{
+  window.testWakeRequests=0;Object.defineProperty(navigator,'wakeLock',{configurable:true,value:{request:async()=>{window.testWakeRequests++;return{released:false,addEventListener(){},release(){this.released=true;return Promise.resolve()}}}}});
+ });
  await c.addInitScript(()=>{
   const channel=new WebSocket('wss://0.peerjs.com/direct-fixture');
   const queued=[];channel.onopen=()=>{for(const m of queued)channel.send(JSON.stringify(m));queued.length=0;};
@@ -94,6 +97,12 @@ async function run(){
  await h.waitForFunction(()=>!!pendingParsedDeals?.length||!!pendingOrderedDeals?.length,null,{timeout:20000}).catch(async e=>{console.log('dealsdebug',await h.evaluate(()=>({pendingParsedDeals:pendingParsedDeals?.length,pendingOrderedDeals:pendingOrderedDeals?.length,err:document.querySelector('#dealStatus')?.textContent})));throw e});
  console.log('start disabled',await h.locator('#startGameBtn').isDisabled());
  await h.locator('#startGameBtn').click();await h.waitForFunction(()=>deals?.length===1,null,{timeout:20000});await g.waitForFunction(()=>deals?.length===1,null,{timeout:20000});
+ if(process.env.PLAY_TEST_MOBILE_WAKE==='1'){
+   assert.equal(await h.locator('#playWakeLockBtn').evaluate(b=>b.hidden),true);
+   assert.equal(await h.evaluate(()=>window.testWakeRequests),0);
+   await g.waitForFunction(()=>window.testWakeRequests>0&&document.querySelector('#playWakeLockBtn').dataset.wakeState==='active');
+   assert.equal(await g.locator('#playWakeLockBtn').evaluate(b=>b.hidden),false);
+ }
  console.log('game host',await h.evaluate(()=>({ro:myRole,board:boardIndex,seatAssignment,auctionHistory,robotEngine,save:document.querySelector('#playSaveIndicator')?.textContent})));
  // Both client views share the same history; send guest/host bid if their turn.
  if(process.env.PLAY_TEST_ROBOTS==='1'){
@@ -110,8 +119,12 @@ async function run(){
        await target.evaluate(()=>uiMakeCall('PASS'));
      }
      await h.waitForFunction(n=>auctionHistory.length>n,st.hist,{timeout:40000});
+     assert(await h.evaluate(()=>{const over=isAuctionOver(auctionHistory),slots='NESW'.indexOf(currentDeal().dealer)+auctionHistory.length;return document.querySelector('#auctionLedgerBody').rows.length===(over?Math.max(1,Math.ceil(slots/4)):Math.floor(slots/4)+1);}));
+
    }
    assert(await h.evaluate(()=>isAuctionOver(auctionHistory)));
+   assert(await h.evaluate(()=>document.querySelector('#auctionLedgerBody').rows.length===Math.max(1,Math.ceil(('NESW'.indexOf(currentDeal().dealer)+auctionHistory.length)/4))));
+
    await g.waitForFunction(n=>auctionHistory.length===n,await h.evaluate(()=>auctionHistory.length));
    assert.deepEqual(await h.evaluate(()=>auctionHistory),await g.evaluate(()=>auctionHistory));
    assert(await h.evaluate(()=>auctionHistory.some(x=>x.seat==='E'||x.seat==='W')));

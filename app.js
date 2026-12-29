@@ -2243,7 +2243,15 @@ function createPlayWakeLockController(requestLock, onChange) {
     return {sync,getState:()=>state};
 }
 const PLAY_WAKE_LOCK_PREF='bridgeBidKeepScreenAwake';
-let playWakeLockPreferred=loadBoolPref(PLAY_WAKE_LOCK_PREF,false);
+// Do not infer a phone from a narrow desktop window, or from touchscreen laptops.
+// iPadOS desktop mode reports MacIntel/Macintosh, but has multiple touch points.
+function playWakeLockMobileDevice() {
+    if(typeof navigator==='undefined')return false;
+    const ua=String(navigator.userAgent||''), platform=String(navigator.platform||'');
+    return navigator.userAgentData?.mobile===true || /Android|iPhone|iPad|iPod|Windows Phone|Mobile|Tablet/i.test(ua)
+        || ((/MacIntel/i.test(platform)||/Macintosh/i.test(ua)) && Number(navigator.maxTouchPoints)>1);
+}
+let playWakeLockPreferred=loadBoolPref(PLAY_WAKE_LOCK_PREF,playWakeLockMobileDevice());
 let playWakeLockController=null;
 let playWakeLockPageHidden=false;
 function playWakeLockSupported() {
@@ -2252,6 +2260,14 @@ function playWakeLockSupported() {
 function renderPlayWakeLockOption() {
     const button=document.getElementById('playWakeLockBtn');
     if(!button)return;
+    const mobile=playWakeLockMobileDevice();
+    button.hidden=!mobile;
+    if(!mobile){
+        button.disabled=true;
+        const status=document.getElementById('playWakeLockStatus');
+        if(status)status.textContent='';
+        return;
+    }
     const supported=playWakeLockSupported();
     const state=!supported?'unsupported':!playWakeLockPreferred?'off':(playWakeLockController && playWakeLockController.getState()!=='off'?playWakeLockController.getState():'paused');
     const messages={
@@ -2270,16 +2286,16 @@ function renderPlayWakeLockOption() {
     if(status && status.textContent!==messages[state])status.textContent=messages[state];
 }
 function syncPlayWakeLock(retry=false) {
-    if(!playWakeLockController && playWakeLockSupported()) {
+    if(!playWakeLockController && playWakeLockMobileDevice() && playWakeLockSupported()) {
         playWakeLockController=createPlayWakeLockController(()=>navigator.wakeLock.request('screen'),renderPlayWakeLockOption);
     }
-    const wanted=playWakeLockPreferred && !playWakeLockPageHidden && document.visibilityState==='visible' &&
+    const wanted=playWakeLockMobileDevice() && playWakeLockPreferred && !playWakeLockPageHidden && document.visibilityState==='visible' &&
         document.body.classList.contains('on-game-screen') && !!deals;
     if(playWakeLockController)playWakeLockController.sync(wanted,retry);
     renderPlayWakeLockOption();
 }
 function uiTogglePlayWakeLock() {
-    if(!playWakeLockSupported())return;
+    if(!playWakeLockMobileDevice() || !playWakeLockSupported())return;
     playWakeLockPreferred=!playWakeLockPreferred;
     saveBoolPref(PLAY_WAKE_LOCK_PREF,playWakeLockPreferred);
     syncPlayWakeLock(true);
@@ -15008,6 +15024,9 @@ function renderAuctionLedger() {
         if (i + 4 >= slots.length) break;
     }
 
+    // When the next live call is in Nord's column, reserve its whole row now.
+    // Keep the last actual call index intact for the one-shot flash.
+    if (turnSeat && slots.length > 0 && slots.length % 4 === 0) rows.push([]);
     const turnSeatIndex = turnSeat ? SEATS.indexOf(turnSeat) : -1;
     const bodyMarkup = rows.map(row => {
         const cells = [0, 1, 2, 3].map(i => {
