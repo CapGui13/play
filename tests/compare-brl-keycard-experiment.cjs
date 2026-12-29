@@ -15,6 +15,11 @@ function shadowBids(r,h,a,c,f){
  return [...new Set(aceAnswers)].map(call=>{const alt=h.map((x,i)=>i===h.length-2?{...x,call}:x);return neural(r,alt,a)});
 }
 function adapter(r,h,actor,network,variant){
+ if(variant==='extended-strict'||variant==='extended-plus'){
+   const ext=e.extended({dealer:r.dealer,history:h,actor,hand:r.hands[actor],networkCall:network,shadowNetwork:projected=>neural(r,projected,actor)});
+   if(ext)return ext;
+   variant=variant==='extended-plus'?'public-neural-plus':'strict';
+ }
  let out=e.decide({dealer:r.dealer,history:h,actor,hand:r.hands[actor],networkCall:network});
  if(variant==='strict'||!out||out.blocked)return out;
  const c=e.context(r.dealer,h,actor);if(c.stage!=='continue')return out;

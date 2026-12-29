@@ -7,6 +7,8 @@
   'use strict';
   const seats='NESW', suits='CDHS';
   const responseCalls=['5C','5D','5H','5S'];
+  const kingAnswers=['6C','6D','6H','6S'];
+  const kingCount=(hand,trump)=>[...suits].filter(s=>s!==trump&&String(hand[s]||'').includes('K')).length;
   function facts(hand,trump){
     const cards=[...suits].map(s=>String(hand?.[s]||'').toUpperCase());
     if(!suits.includes(trump)||trump.length!==1||cards.join('').length!==13||
@@ -31,7 +33,7 @@
   function agreedTrump(our){
     if(our.length<2)return null;
     const opening=our[0].call,last=our.at(-1).call;
-    if(!/^1[CDHS]$/.test(opening)&&!['2C','1NT','2NT'].includes(opening))return null;
+    if(!/^1[CDHS]$/.test(opening)&&!['1NT','2NT'].includes(opening))return null;
     if(/NT$/.test(last))return null;
     const seen={},claims=new Set();let lastFit=null;
     for(let i=0;i<our.length;i++){
@@ -41,6 +43,8 @@
         continue;
       }
       const [,lev,suit]=m,level=Number(lev);
+      // A jump response to a minor can be artificial; do not infer a major fit.
+      if(i===1&&/^1[CDHS]$/.test(opening)&&suit!==opening[1]&&level>Number(opening[0])+Number(suits.indexOf(suit)<=suits.indexOf(opening[1]))&&'HS'.includes(suit))return null;
       // Strong 2C and the 2D wait are not natural. Natural 2H/2S
       // responses can be raised explicitly. Stayman/transfer/artificial
       // responses below 3 after NT are likewise not fit promises.
@@ -126,5 +130,74 @@
     if(!root.isCallLegal(history,call,actor))return {blocked:true,reason:'illegal-adapter-call'};
     return {call,reason,trump:c.trump};
   }
-  root.BrlKeycardExperiment=Object.freeze({facts,encode,decode,context,decide});
+  // Research continuation, only after the same certified public fit as the base.
+  // Artificial queen request is restricted to a free step below five of trumps,
+  // so a negative reply never forces the six level.
+  function queenAsk(trump,response){
+    const index=responseCalls.indexOf(response),n=responseCalls[index+1];
+    return index>=0&&n&&suits.indexOf(n[1])<suits.indexOf(trump)?n:null;
+  }
+  function extendedContext(dealer,history,actor){
+    const i=history.findIndex(x=>x.call==='4NT'),asker=history[i]?.seat;
+    if(i<0||history.length<i+6||actor!==seats[(seats.indexOf(dealer)+history.length)%4])return null;
+    const c=context(dealer,history.slice(0,i+4),asker);
+    if(!c||c.stage!=='continue'||!('HS'.includes(c.trump)))return null;
+    const tail=history.slice(i+4),request=tail[0]?.call;
+    if(tail.length!==2&&tail.length!==4)return null;
+    if(tail.some((e,j)=>e.seat!==seats[(seats.indexOf(dealer)+i+4+j)%4]||
+      !root.isCallLegal(history.slice(0,i+4+j),e.call,e.seat)||j%2===1&&e.call!=='PASS'))return null;
+    const mode=request==='5NT'?'kings':request===queenAsk(c.trump,c.response)?'queen':null;
+    if(!mode)return null;
+    if(tail.length===4){
+      const reply=tail[2].call;
+      if(mode==='kings'&&!kingAnswers.includes(reply)||mode==='queen'&&!['5'+c.trump,'6'+c.trump].includes(reply))return null;
+      return {...c,stage:mode+'-continue',askIndex:i,reply};
+    }
+    return {...c,stage:mode+'-answer',askIndex:i};
+  }
+  function extended({dealer,history,actor,hand,networkCall,shadowNetwork}){
+    const c=extendedContext(dealer,history,actor);
+    if(c){
+      const f=facts(hand,c.trump);if(!f)return null;
+      let call,reason;
+      if(c.stage==='queen-answer'){call=(f.queen?'6':'5')+c.trump;reason='queen-answer';}
+      else if(c.stage==='queen-continue'){
+        call='PASS';reason='queen-reply-final';
+      }else if(c.stage==='kings-answer'){
+        call=kingAnswers[kingCount(hand,c.trump)];reason='outside-kings-count';
+      }else{
+        const count=kingAnswers.indexOf(c.reply);
+        const possible=decode(c.response,f),min=Math.min(...possible)+f.keys;
+        const queen=f.queen||c.response==='5S';
+        if(min!==5||!queen||count<0||count+kingCount(hand,c.trump)>3)return {blocked:true,reason:'invalid-grand-sequence'};
+        const partnerHasTrumpKing=!hand[c.trump].includes('K');
+        const aces=possible[0]-Number(partnerHasTrumpKing);
+        const aceAnswer=['5C','5D','5H'][aces%3],classicKings=['6C','6D','6H','6S','6NT'][count+Number(partnerHasTrumpKing)];
+        const projected=history.map((e,j)=>j===c.askIndex+2?{...e,call:aceAnswer}:j===c.askIndex+6?{...e,call:classicKings}:e);
+        const legalProjection=projected.every((e,j)=>root.isCallLegal(projected.slice(0,j),e.call,e.seat));
+        const judgement=typeof shadowNetwork==='function'&&legalProjection?shadowNetwork(projected):null;
+        call=/^7/.test(judgement||'')?'7'+c.trump:c.reply==='6'+c.trump?'PASS':'6'+c.trump;
+        reason=call[0]==='7'?'all-keys-queen-outside-kings-neural-grand':'kings-small-slam';
+      }
+      if(!root.isCallLegal(history,call,actor))return {blocked:true,reason:'illegal-extended-call'};
+      return {call,reason,trump:c.trump};
+    }
+    const base=context(dealer,history,actor);
+    if(!base||base.stage!=='continue'||!('HS'.includes(base.trump)))return null;
+    const f=facts(hand,base.trump);if(!f)return null;
+    const possible=decode(base.response,f),min=Math.min(...possible)+f.keys;
+    if(!possible.length||min<4)return null;
+    const queen=f.queen||base.response==='5S';
+    const ask=queenAsk(base.trump,base.response);
+    if(!queen&&ask&&root.isCallLegal(history,ask,actor))return {call:ask,reason:'safe-queen-question'};
+    if(min!==5||!queen||base.trump==='H'&&kingCount(hand,base.trump)===0)return null;
+    const aces=possible[0]-Number(!hand[base.trump].includes('K')),aceAnswer=['5C','5D','5H'][aces%3];
+    const projected=history.map((e,j)=>j===history.length-2?{...e,call:aceAnswer}:e);
+    const judgement=typeof shadowNetwork==='function'?shadowNetwork(projected):networkCall;
+    if(judgement==='5NT'||/^7/.test(judgement||'')){
+      if(root.isCallLegal(history,'5NT',actor))return {call:'5NT',reason:'all-five-queen-king-question'};
+    }
+    return null;
+  }
+  root.BrlKeycardExperiment=Object.freeze({facts,encode,decode,context,decide,extendedContext,extended,queenAsk,kingCount});
 })(typeof window!=='undefined'?window:globalThis);

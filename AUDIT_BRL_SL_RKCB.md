@@ -49,3 +49,52 @@ accès aux cartes cachées ; ne modifier que les enchères empiriquement certifi
 Épingler une version du système dans la salle (y compris reprise et Solo), et
 ne déclarer la convention qu'en fonction de la version et du contexte exact.
 Le paquet d'alertes V26 peut être livré séparément sans ce changement de moteur.
+
+## Deuxième passe — suites à la Dame et aux Rois (29/12, 20h)
+
+Toujours hors runtime. Nouveau classificateur refuse les ouvertures fortes 2♣
+et les réponses à saut dans une nouvelle majeure ; trois faux fits à sept cartes
+ont été trouvés sur le premier contrôle neuf (1♥–2♠–3♠ et suites 2♣ fort).
+La règle ne change jamais les séquences rejetées. Elle réduit le domaine ;
+aucune garantie universelle de fit n'est déduite des seules enchères du réseau.
+
+- Pour les fits majeurs admissibles, question à la Dame par le premier échelon
+  libre **seulement** si la réponse négative permet de s'arrêter à cinq atouts.
+  5M = pas de D, 6M = D. Pas de question ambiguë ou de dépassement forcé de palier.
+- 5SA uniquement si les cinq clés et la D d'atout sont établies, et si le réseau
+  transposé sur la réponse classique soutient un essai de grand chelem. Décompte
+  expérimental 6♣/6♦/6♥/6♠ = 0/1/2/3 Rois hors atout ; en fit ♥, le demandeur
+  doit détenir au moins un Roi latéral pour garantir un arrêt légal à 6♥.
+  Le demandeur peut choisir le grand chelem uniquement après projection des
+  réponses classiques déduites de ses propres cartes et des réponses publiques.
+  Cette convention 5SA reste une proposition expérimentale à valider.
+- Tests : 47 415 assertions existantes, 22 322 nouvelles assertions (285
+  questions D, 43 questions Rois, 43 décisions de grand chelem dans le test
+  synthétique où le jugement réseau est forcé à 7, 21 gardes à Cœur).
+  Ni le candidat, ni les projections n'observent la main effectivement cachée.
+
+Même protocole réel et DDS :
+
+| Lot | Donnes | 4SA | Admissibles | Strict | Public-neural-plus | Extended-strict | Extended-plus |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Découverte, 181225 | 1000 | 189 | 25 | −1 | +23 | +7 | +31 |
+| Premier contrôle, 281229 (utilisé aussi pour corriger le filtre) | 1200 | 220 | 24 | −86 | −36 | −73 | −36 |
+| Contrôle indépendant après gel du filtre, 291231 | 1500 | 320 | 32 | −31 | −18 | −5 | +6 |
+| Total descriptif | 3700 | 729 | 81 | −118 | −31 | −71 | +1 |
+
+Chiffres en IMP par différence au BRL-SL réel d'origine **sur les séquences
+admissibles seulement**, pas une évaluation de la fréquence des chelems en jeu
+standard. Aucun fit <8 ni chelem avec deux clés manquantes ni blocage dans ces
+81 séquences. Extended-plus reprend 2 des 5 grands chelems natifs et les deux
+réussissent. Dans le contrôle indépendant : 30 chelems dont 26 réussis contre
+31 dont 25 réussis au natif ; +6 IMP, échantillon trop petit pour conclure.
+Sur 81 cas, IC bootstrap descriptif (10 000 réplications) du gain moyen extended-plus
+[-1,10 ; +1,09] IMP/cas : aucun avantage robuste. Le premier contrôle reste
+négatif malgré les suites. **Ne pas publier**. La suite doit s'attaquer au sens
+probable de 0/3 et 1/4 en tenant compte des enchères publiques, aux fits ambigus
+et à la conservation des contrats naturels pertinents ; ne pas supposer que la
+reconstruction de cinq clés améliore automatiquement les enchères.
+
+Reproduction : même script probe, poids SL immuables, seeds et nombres du tableau ;
+comparaison `strict,public-neural-plus,extended-strict,extended-plus`, et
+`node tests/test-brl-keycard-continuations.cjs`.
