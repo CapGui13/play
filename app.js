@@ -14778,6 +14778,7 @@ function creolePublicAlert(dealer, history, index) {
 function publicRobotAlert(dealer, history, index) {
     return (CREOLE_SEF_BETA_BUILD?creolePublicAlert(dealer,history,index):null)
         || (BRL_RL_BETA_BUILD?window.BrlRlPublicAlerts?.publicAlert(dealer,history,index):null)
+        || (BRL_RL_BETA_BUILD?window.BrlSlPublicAlerts?.publicAlert(dealer,history,index):null)
         || null;
 }
 let creoleAlertDialogContext=null;
