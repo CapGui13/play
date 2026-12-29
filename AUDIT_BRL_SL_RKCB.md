@@ -98,3 +98,73 @@ reconstruction de cinq clés améliore automatiquement les enchères.
 Reproduction : même script probe, poids SL immuables, seeds et nombres du tableau ;
 comparaison `strict,public-neural-plus,extended-strict,extended-plus`, et
 `node tests/test-brl-keycard-continuations.cjs`.
+
+## Troisième passe — ambiguïtés publiques et stress indépendant (29/12, 21h)
+
+Recherche isolée. Calcul combinatoire des possibilités de la main partenaire,
+conditionnel à sa réponse 30–41, aux cartes du demandeur et au fit public annoncé.
+Échantillonnage stratifié des cartes inconnues (aucune carte réelle de l'autre
+main utilisée), pondération par la vraisemblance des enchères **publiques du
+partenaire** selon la politique BRL-SL. L'estimation n'est pas une preuve : le
+réseau déterministe n'est pas un modèle probabiliste calibré. Les projections
+reconstituent toutes les réponses classiques aux As compatibles, sans inventer
+une carte cachée. 16 365 assertions de comptage exact/échantillonnage/fit/absence
+de carte du demandeur, 416 contrôles de conclusion réellement terminale : un
+arrêt à 5/6/7 atouts ne doit pas être interprété comme une invitation par le
+réseau natif. 47 415 +22 322 assertions de base encore réussies.
+
+La variante conservatrice 24 échantillons par groupe ne réussit pas : 21 cas
+ambigus sur quatre lots naturels, tous réellement ≥4 clés (sélection biaisée
+par la demande de 4SA du réseau) ; Brier sur ces seuls positifs 0,722 prior
+uniforme contre 0,004 vraisemblance des enchères, mais effectifs utiles souvent
+très faibles et aucune preuve de gestion des négatifs. Le veto à 64 échantillons
+puis l'adaptation à 192 ont été gelés avant seed neuf 410028. Le mot « adaptive »
+dans le script correspond à une variante 192 échantillons par strate, pas à une
+preuve de sécurité ; elle conserve le jugement réseau hors décision statistique
+suffisamment assurée. La version « final » respecte les arrêts à l'atout.
+
+| Lot naturel | Donnes | 4SA | Admissibles | Extended-plus-final | Posterior-veto-final | Posterior-adaptive-final |
+|---|---:|---:|---:|---:|---:|---:|
+| 181225 | 1000 | 189 | 25 | +18 | +18 | +18 |
+| 281229 | 1200 | 220 | 24 | −36 | −36 | −36 |
+| 291231 | 1500 | 320 | 32 | +6 | +6 | +6 |
+| 310027 | 2000 | 386 | 51 | −55 | −33 | −20 |
+| 410028, inédit après gel | 2200 | 435 | 57 | −37 | −15 | +7 |
+| Total descriptif | 7900 | 1550 | 189 | −104 | −60 | −25 |
+
+Le candidat 192 réduit nettement la perte par rapport au protocole précédent et
+sur le lot inédit +7 IMP avec 47 chelems réussis sur 50, mais l'IC bootstrap du
+gain moyen [-1,16 ; +1,39] chevauche zéro. Sur 189 cas : -25 IMP, 152 chelems
+réussis sur 169 et IC [-0,83 ; +0,55]. Aucun chelem avec deux clés manquantes
+sur les lots naturels ; un fit insuffisant à sept cartes reste identifié sur
+le lot inédit (`1♠–2♦ ; 3♣–3♥ ; 4♣–4♠ ; 4SA`), motif de non-validation. Un
+retour différé à une couleur ne doit pas être assimilé automatiquement à un fit.
+
+### Stress contradictoire : il ne suffit pas d'imiter les 4SA naturels du réseau
+
+Construction volontaire de 34 donnes 1M–3M–4SA, 17 avec moins de quatre clés et
+17 avec au moins quatre, fit ≥9, ouvreur 16–21 H, répondant 8–12 H, camp ≥27 H.
+Répartition des clés conditionnée dès le tirage (seed 410030, cible 17 par
+cohorte, 2 487 184 tirages). L'ouverture de 4SA est imposée à l'identique au
+comparateur dans ces positions synthétiques ; le baseline est la suite native
+conditionnelle, **pas** une enchère autonome naturelle. Une première simulation
+sans imposer le départ a été écartée, car elle ne comparait pas la même question.
+En stress faible : les trois variantes terminales laissent encore 4 chelems avec
+2 clés manquantes (les mêmes que le natif, 4 sur 17). Sur l'ensemble du stress :
+−44 IMP, 7 chelems dont 2 réussis ; la variante stricte (sans décision ambiguë
+optimiste) : 0 chelem deux clés manquantes, mais −49 IMP et seulement 1 chelem
+réussi sur 2. Le réseau évalue très différemment la force visible d'une demande
+4SA naturelle et d'une demande forcée : ne pas extrapoler ses probabilités à un
+humain qui demande 4SA dans une position inhabituelle. **NE PAS PUBLIER**.
+
+Conclusion : l'exactitude du décompte des cinq clés et des réponses est validée,
+la qualité du jugement global et des réponses ambiguës ne l'est pas. Le gain
+sur les lots indépendants n'établit pas l'absence de régression. Prochaine piste :
+restreindre les accords au fit explicitement établi, et développer une stratégie
+publique distincte pour l'initiateur humain ou robot, tester les compétitions et
+arrêts sans ambiguïté. Ne jamais prétendre qu'un posterior est une garantie.
+
+Rejouer les tests `test-keycard-public-posterior.cjs`, `test-brl-keycard-continuations.cjs` ;
+probe naturel avec les cinq seeds, puis `compare-brl-keycard-experiment.cjs SL.bin natural.jsonl extended-plus-final,posterior-veto-final,posterior-adaptive-final`.
+Stress : `node tests/probe-brl-sl-keycard-ambiguity.cjs SL.bin 410030 17` puis le
+même comparateur, et variantes `extended-strict,posterior-strict,posterior-balanced`.

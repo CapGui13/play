@@ -199,5 +199,21 @@
     }
     return null;
   }
-  root.BrlKeycardExperiment=Object.freeze({facts,encode,decode,context,decide,extendedContext,extended,queenAsk,kingCount});
+  // The chosen signoff is terminal in this experimental convention. The native
+  // model must not reinterpret a five-of-trump conclusion as another question.
+  function finalSignoff(dealer,history,actor){
+    const i=history.findIndex(x=>x.call==='4NT'),asker=history[i]?.seat;
+    if(i<0||actor!==seats[(seats.indexOf(dealer)+history.length)%4])return null;
+    const c=context(dealer,history.slice(0,i+4),asker);if(!c||c.stage!=='continue')return null;
+    const tail=history.slice(i+4);
+    if(tail.length!==2&&tail.length!==6)return null;
+    if(tail.some((e,j)=>e.seat!==seats[(seats.indexOf(dealer)+i+4+j)%4]||
+      !root.isCallLegal(history.slice(0,i+4+j),e.call,e.seat)||j%2===1&&e.call!=='PASS'))return null;
+    const call=tail.at(-2).call;
+    if(tail.length===6&&(tail[0].call!=='5NT'||!kingAnswers.includes(tail[2].call)))return null;
+    if(tail.length===2&&!['5','6','7'].some(level=>call===level+c.trump))return null;
+    if(tail.length===6&&!['6','7'].some(level=>call===level+c.trump))return null;
+    return root.isCallLegal(history,'PASS',actor)?{call:'PASS',reason:'honor-terminal-signoff',trump:c.trump}:null;
+  }
+  root.BrlKeycardExperiment=Object.freeze({facts,encode,decode,context,decide,extendedContext,extended,queenAsk,kingCount,finalSignoff});
 })(typeof window!=='undefined'?window:globalThis);

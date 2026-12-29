@@ -31,3 +31,20 @@ for(const calls of [['1H','PASS','2S','PASS','3S','PASS','4C','PASS'],['2C','PAS
  const h=actual('S','N',0,calls);ck(e.context('N',h,next('N',h))===null);
 }
 console.log(JSON.stringify({assertions:audits,queenQuestions:queen,kingQuestions:kings,grand,heartGuard}));
+let terminal=0;
+for(const trump of 'CDHS')for(const dealer of seats)for(const lead of [0,1,2,3]){
+ let h=actual(trump,dealer,lead,['1'+trump,'PASS','3'+trump,'PASS','4NT','PASS','5C','PASS']);
+ for(const level of ['5','6','7']){
+  const call=level+trump;if(!ctx.isCallLegal(h,call,next(dealer,h)))continue;
+  const tail=h.concat([{seat:next(dealer,h),call},{seat:seats[(seats.indexOf(dealer)+h.length+1)%4],call:'PASS'}]);
+  assert.equal(e.finalSignoff(dealer,tail,next(dealer,tail))?.call,'PASS');terminal++;
+  const damaged=tail.slice();damaged[damaged.length-1]={...damaged.at(-1),call:'X'};
+  assert.equal(e.finalSignoff(dealer,damaged,next(dealer,damaged)),null);terminal++;
+ }
+ if('HS'.includes(trump)){
+  const tail=h.slice();play(dealer,tail,'5NT');assert.equal(e.finalSignoff(dealer,tail,next(dealer,tail)),null);
+  play(dealer,tail,'6C');play(dealer,tail,'6'+trump);
+  assert.equal(e.finalSignoff(dealer,tail,next(dealer,tail))?.call,'PASS');terminal+=2;
+ }
+}
+console.log(JSON.stringify({terminalSignoffAssertions:terminal}));

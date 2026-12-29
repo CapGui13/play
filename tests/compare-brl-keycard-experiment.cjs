@@ -14,11 +14,53 @@ function shadowBids(r,h,a,c,f){
  const aceAnswers=[...acs].filter(k=>k>=0&&k<=4).map(n=>n%3===0?'5C':n%3===1?'5D':'5H');
  return [...new Set(aceAnswers)].map(call=>{const alt=h.map((x,i)=>i===h.length-2?{...x,call}:x);return neural(r,alt,a)});
 }
+const posteriorTools=require('./keycard-public-posterior.cjs'),posteriorCache=new Map();
+function posteriorInterpretation(r,h,actor,c,f,variant){
+ const poss=e.decode(c.response,f),signoff=c.response==='5'+c.trump?'PASS':'5'+c.trump;
+ if(poss.length!==2||!ctx.isCallLegal(h,signoff,actor))return null;
+ const ownHand=r.hands[actor],partner=seats[(seats.indexOf(actor)+2)%4],ask=h.findIndex(b=>b.call==='4NT');
+ // Never pass the actual partner hand or the record into the likelihood callback.
+ const priorCalls=h.slice(0,ask).map((b,j)=>({b,prefix:h.slice(0,j)})).filter(({b})=>b.seat===partner);
+ const key=JSON.stringify([r.dealer,r.v,actor,ownHand,h]);
+ const priorOnly=variant==='posterior-prior',adaptive=variant==='posterior-adaptive-final',veto=variant==='posterior-veto-final'||adaptive,cacheKey=key+(priorOnly?'|prior':adaptive?'|model192':veto?'|model64':'|model');
+ let p=posteriorCache.get(cacheKey);
+ if(!p){
+   const likelihood=candidate=>{
+      let weight=1;
+      for(const {b,prefix} of priorCalls){
+        const legal=x.buildLegalMask(prefix,partner),prob=model.policy(x.encodeObservation(candidate,r.dealer,r.v,prefix,partner),legal),mask=x.buildPlausibilityMask(candidate,prefix,partner,legal);
+        const idx=x.callToAction(b.call);
+        if(idx<0||!legal[idx])return 0;
+        // A deterministic bidding neural policy is not a calibrated posterior.
+        // Temper the scored public calls, never claim a logical guarantee.
+        weight*=Math.pow(Math.max(0.005,prob[idx]),0.65)*(mask[idx]?1:0.1);
+      }
+      return weight;
+   };
+   p=posteriorTools.posterior({ownHand,trump:c.trump,response:c.response,history:h,dealer:r.dealer,actor,vulnerable:r.v,samplesPerGroup:adaptive?192:veto?64:24,likelihood:priorOnly?undefined:likelihood});
+   posteriorCache.set(cacheKey,p);
+ }
+ const votes={};
+ for(const g of p.groups){
+   const classic=['5C','5D','5H'][g.aces%3];
+   if(votes[classic]===undefined){
+     const projected=h.map((z,j)=>j===h.length-2?{...z,call:classic}:z);
+     votes[classic]=neural(r,projected,actor);
+   }
+ }
+ const support=p.groups.reduce((sum,g)=>sum+(g.totalKeys>=4&&(/^[67]/.test(votes[['5C','5D','5H'][g.aces%3]])||votes[['5C','5D','5H'][g.aces%3]]==='5NT')?g.mass:0),0);
+ const threshold=adaptive?0.90:veto?0.98:variant==='posterior-balanced'?0.85:0.95, enough=p.safe>=threshold&&support>=(adaptive?0.75:veto?0.80:0.65)&&p.ess>=12;
+ if(veto&&!enough&&!(p.safe<=0.10&&p.ess>=12))return null;
+ const call=enough?'6'+c.trump:signoff;
+ return {call,reason:enough?'posterior-ambiguous-slam':'posterior-ambiguous-signoff',belief:{safe:p.safe,support,ess:p.ess,samples:p.samples}};
+}
 function adapter(r,h,actor,network,variant){
- if(variant==='extended-strict'||variant==='extended-plus'){
+ if(variant.endsWith('-final')){const end=e.finalSignoff(r.dealer,h,actor);if(end)return end;if(variant==='extended-plus-final')variant='extended-plus';}
+ if(variant==='extended-strict'||variant==='extended-plus'||variant.startsWith('posterior-')){
    const ext=e.extended({dealer:r.dealer,history:h,actor,hand:r.hands[actor],networkCall:network,shadowNetwork:projected=>neural(r,projected,actor)});
    if(ext)return ext;
-   variant=variant==='extended-plus'?'public-neural-plus':'strict';
+   if(variant.startsWith('posterior-')){const c=e.context(r.dealer,h,actor);if(c?.stage==='continue'){const z=posteriorInterpretation(r,h,actor,c,e.facts(r.hands[actor],c.trump),variant);if(z)return z;}}
+   variant=variant==='extended-strict'?'strict':'public-neural-plus';
  }
  let out=e.decide({dealer:r.dealer,history:h,actor,hand:r.hands[actor],networkCall:network});
  if(variant==='strict'||!out||out.blocked)return out;
@@ -59,9 +101,9 @@ function adapter(r,h,actor,network,variant){
  for(const r of lines){const i=r.history.findIndex(z=>z.call==='4NT'),asker=r.history[i]?.seat,c=e.context(r.dealer,r.history.slice(0,i),asker);if(!c)continue;const partner=seats[(seats.indexOf(asker)+2)%4],fit=r.hands[asker][c.trump].length+r.hands[partner][c.trump].length;covered++;if(fit<8)underfit++;let t=table(r),orig=outcome(r.history,t,r.v,camp(asker));if(/^[67]/.test(orig.call)){oldSlams++;if(orig.tricks>=Number(orig.call[0])+6)oldMake++;}
   const rec={id:r.k,fit,trump:c.trump,orig,history:r.history.map(x=>x.call),variants:{}};
   for(const variant of variants){let h=r.history.slice(0,i),changes=[],stopped=false;
-    while(!ctx.isAuctionOver(h)&&h.length<47){const a=seats[(seats.indexOf(r.dealer)+h.length)%4],network=neural(r,h,a),can=camp(a)===camp(asker)?adapter(r,h,a,network,variant):null;
+    while(!ctx.isAuctionOver(h)&&h.length<47){const a=seats[(seats.indexOf(r.dealer)+h.length)%4],network=r.challenge&&h.length===i?'4NT':neural(r,h,a),can=camp(a)===camp(asker)?adapter(r,h,a,network,variant):null;
       if(can?.blocked){totals[variant].blocked++;stopped=true;break;}
-      const call=can?.call||network;assert(ctx.isCallLegal(h,call,a));if(can&&call!==network)changes.push({a,network,call,reason:can.reason});h.push({seat:a,call});
+      const call=can?.call||network;assert(ctx.isCallLegal(h,call,a));if(can&&(call!==network||can.belief))changes.push({a,network,call,reason:can.reason,...(can.belief?{belief:can.belief}:{})});h.push({seat:a,call});
     }
     if(stopped){rec.variants[variant]={stopped,changes};continue;}const o=outcome(h,t,r.v,camp(asker)),delta=imp(o.score-orig.score),z=totals[variant];z.imp+=delta;z[delta>0?'win':delta<0?'loss':'draw']++;if(/^[67]/.test(o.call)){z.slams++;if(o.tricks>=Number(o.call[0])+6)z.make++;else z.failed++;if(e.facts(r.hands[asker],c.trump).keys+e.facts(r.hands[partner],c.trump).keys<4)z.missing2++;}rec.variants[variant]={...o,delta,changes};
   }
