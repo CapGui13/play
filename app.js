@@ -14749,12 +14749,19 @@ function creolePublicAlert(dealer, history, index) {
     return null;
 }
 
+// Preserve the two meanings: Creole agreements are explicit; BRL-RL hints are
+// public-only empirical readings, not a symbolic system card.
+function publicRobotAlert(dealer, history, index) {
+    return (CREOLE_SEF_BETA_BUILD?creolePublicAlert(dealer,history,index):null)
+        || (BRL_RL_BETA_BUILD?window.BrlRlPublicAlerts?.publicAlert(dealer,history,index):null)
+        || null;
+}
 let creoleAlertDialogContext=null;
 function creoleAlertContext(index) {
-    if(!CREOLE_SEF_BETA_BUILD||!deals?.[boardIndex])return null;
-    const deal=currentDeal(),alert=creolePublicAlert(deal.dealer,auctionHistory,index);
+    if(!(CREOLE_SEF_BETA_BUILD||BRL_RL_BETA_BUILD)||!deals?.[boardIndex])return null;
+    const deal=currentDeal(),alert=publicRobotAlert(deal.dealer,auctionHistory,index);
     if(!alert)return null;
-    return {deal,index,alert,signature:JSON.stringify(auctionHistory.slice(0,index+1).map(x=>[x.seat,x.call,isCreoleSefExplanation(x.explanation)]))};
+    return {deal,index,alert,signature:JSON.stringify([alert.title,alert.text,auctionHistory.slice(0,index+1).map(x=>[x.seat,x.call,typeof x.explanation==='string'?x.explanation:null])])};
 }
 function creoleAlertContextCurrent(old) {
     if(!old)return null;
@@ -14975,7 +14982,7 @@ function renderAuctionLedger() {
 
     const dealerIdx = SEATS.indexOf(deal.dealer);
     const slots = new Array(dealerIdx).fill('');
-    auctionHistory.forEach((entry,index) => slots.push(formatCallCellHtml(entry,CREOLE_SEF_BETA_BUILD?creolePublicAlert(deal.dealer,auctionHistory,index):null,index)));
+    auctionHistory.forEach((entry,index) => slots.push(formatCallCellHtml(entry,publicRobotAlert(deal.dealer,auctionHistory,index),index)));
     // Index de la toute dernière enchère jouée (pas juste la dernière case du tableau,
     // qui peut être vide en fin de ligne) : sert à lui appliquer un bref flash visuel à
     // chaque NOUVELLE annonce.

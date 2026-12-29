@@ -39,6 +39,7 @@ const required = [
 
     // BRL : adaptateur navigateur + attribution/licence des poids Apache-2.0.
     'brl/brl-engine.js',
+    'brl/brl-public-alerts.js',
     'brl/NOTICE.txt',
     'brl/LICENSE-BRL-APACHE-2.0.txt',
 
