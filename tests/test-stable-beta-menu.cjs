@@ -29,6 +29,6 @@ assert.match(src,/robotEngine = selectableRobotEngine\(setup.robotEngine\) \? no
 assert.match(solo,/const offeredEngines=stableMenu\?\['pons','brl-sl'\]:enabledEngines;/);
 assert.match(solo,/!offeredEngines.includes\(engine\)\)return;selectEngine\(engine\)/);
 assert.match(solo,/selectEngine\(x.engine\)/);
-const sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');assert.match(sw,/play-beta-v24-brl-sl-menu/);
+const sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');assert.match(sw,/play-beta-v25-mobile-framing/);
 for(const f of ['creole/v1/creole-bids-half-storage.onnx','brl/rl-2c470d9332c0a3949ff3dab5f5c658abc2caf3458e8a25129a124fbabfc55451.bin','brl/brl-engine.js'])assert(fs.statSync(path.join(root,f)).size>0);
 console.log('PASS stable beta menu, exact label + BRL-SL startup for 9 previous preferences, no deleted engines, pinned old rooms/solo retained, versioned cache');

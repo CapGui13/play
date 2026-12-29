@@ -10,7 +10,7 @@ async function run(){
  let external=[],api=[],errors=[],logs=[];
  try{
  const sockets=new Set();
- async function context(mobile=false){const c=await browser.newContext({serviceWorkers:'block',viewport:mobile?{width:Number(process.env.PLAY_TEST_WIDTH||390),height:844}:{width:1280,height:800},...(mobile?{hasTouch:true,isMobile:true,...(process.env.PLAY_TEST_MOBILE_WAKE==='1'?{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile Safari/604.1'}:{})}:{} )});
+ async function context(mobile=false){const c=await browser.newContext({serviceWorkers:'block',viewport:mobile?{width:Number(process.env.PLAY_TEST_WIDTH||390),height:Number(process.env.PLAY_TEST_HEIGHT||844)}:{width:1280,height:800},...(mobile?{hasTouch:true,isMobile:true,...(process.env.PLAY_TEST_MOBILE_WAKE==='1'?{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile Safari/604.1'}:{})}:{} )});
  await c.routeWebSocket('wss://0.peerjs.com/direct-fixture',ws=>{sockets.add(ws);ws.onMessage(m=>{for(const t of sockets)if(t!==ws)try{t.send(m)}catch{}});ws.onClose(()=>sockets.delete(ws))});
  if(process.env.PLAY_TEST_MOBILE_WAKE==='1')await c.addInitScript(()=>{
   window.testWakeRequests=0;Object.defineProperty(navigator,'wakeLock',{configurable:true,value:{request:async()=>{window.testWakeRequests++;return{released:false,addEventListener(){},release(){this.released=true;return Promise.resolve()}}}}});
@@ -76,6 +76,7 @@ async function run(){
   await h.locator('#robotEngineSelect').selectOption('pons');assert.equal(await h.evaluate(()=>robotEngine),'pons');
   await h.locator('#robotEngineSelect').selectOption('brl-sl');
  }
+ const boardCount=process.env.PLAY_TEST_BOARD_FRAMING==='1'?2:1;
  const room=await h.evaluate(()=>currentRoomCode);
  assert.match(room,/^\d{8}$/);
  const link=await h.locator('#shareLinkInput').inputValue();assert(link.includes('room='+room));
@@ -93,10 +94,10 @@ async function run(){
  await h.evaluate(async robots=>{const guest=participants.find(p=>p.id!=='host').id;await uiAssignSeat('N','host');await uiAssignSeat('S',guest);await uiAssignSeat('E',robots?null:'host');await uiAssignSeat('W',robots?null:guest);if(robots)uiSetRobotBiddingMode(true)},process.env.PLAY_TEST_ROBOTS==='1');
  console.log('after assignment',await h.evaluate(()=>({seatAssignment,participants:participants.map(p=>({id:p.id,name:p.name}))})));
  // Generate through the production app with local generator, then start.
- await h.locator('#randomDealCount').fill('1');await h.locator('#generateRandomDealsBtn').click();
+ await h.locator('#randomDealCount').fill(String(boardCount));await h.locator('#generateRandomDealsBtn').click();
  await h.waitForFunction(()=>!!pendingParsedDeals?.length||!!pendingOrderedDeals?.length,null,{timeout:20000}).catch(async e=>{console.log('dealsdebug',await h.evaluate(()=>({pendingParsedDeals:pendingParsedDeals?.length,pendingOrderedDeals:pendingOrderedDeals?.length,err:document.querySelector('#dealStatus')?.textContent})));throw e});
  console.log('start disabled',await h.locator('#startGameBtn').isDisabled());
- await h.locator('#startGameBtn').click();await h.waitForFunction(()=>deals?.length===1,null,{timeout:20000});await g.waitForFunction(()=>deals?.length===1,null,{timeout:20000});
+ await h.locator('#startGameBtn').click();await h.waitForFunction(n=>deals?.length===n,boardCount,{timeout:20000});await g.waitForFunction(n=>deals?.length===n,boardCount,{timeout:20000});
  if(process.env.PLAY_TEST_MOBILE_WAKE==='1'){
    assert.equal(await h.locator('#playWakeLockBtn').evaluate(b=>b.hidden),true);
    assert.equal(await h.evaluate(()=>window.testWakeRequests),0);
@@ -143,7 +144,7 @@ async function run(){
     await g.evaluate(()=>uiMakeCall('PASS'));
     assert.equal(await g.evaluate(()=>auctionHistory.length),i);
     await g.reload();
-    await g.waitForFunction(({id,i})=>myParticipantId===id&&deals?.length===1&&auctionHistory.length===i,{id,i},{timeout:20000});
+    await g.waitForFunction(({id,i,n})=>myParticipantId===id&&deals?.length===n&&auctionHistory.length===i,{id,i,n:boardCount},{timeout:20000});
     assert(await g.evaluate(()=>peerConn.isConnected()));
   }
   await target.evaluate(call=>uiMakeCall(call),i===0?'1C':'PASS');
@@ -154,11 +155,23 @@ async function run(){
  assert(await g.evaluate(()=>isAuctionOver(auctionHistory)));
  assert(disconnectedChecked);
  }
+ if(process.env.PLAY_TEST_BOARD_FRAMING==='1'){
+   // Real host navigation + remote goto-board, with the mobile guest at an arbitrary scroll.
+   await g.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+   const hostBefore=await h.evaluate(()=>scrollY);
+   await h.evaluate(()=>gotoBoard(1));
+   await g.waitForFunction(()=>boardIndex===1&&document.querySelector('#turnIndicator').textContent.trim().length>0,null,{timeout:10000});
+   await g.waitForFunction(()=>{const p=document.querySelector('#screen-game .hands-panel');const goal=(Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-top'))||0)+4;return Math.abs(p.getBoundingClientRect().top-goal)<=2},null,{timeout:3000}).catch(async e=>{console.log('Frame diagnostic',await g.evaluate(()=>({hand:document.querySelector('.hands-panel').getBoundingClientRect().toJSON(),options:document.querySelector('.hand-display-options').getBoundingClientRect().toJSON(),bar:document.querySelector('#connectionBar')?.getBoundingClientRect().toJSON(),view:visualViewport?.height,scrollY,docHeight:document.documentElement.scrollHeight,bodyClass:document.body.className,innerWidth,innerHeight,boardIndex,turn:document.querySelector('#turnIndicator').textContent})));throw e});
+   const frame=await g.evaluate(()=>({hand:document.querySelector('#screen-game .hands-panel').getBoundingClientRect().top,options:document.querySelector('#screen-game .hand-display-options').getBoundingClientRect().bottom,indicator:document.querySelector('#turnIndicator').getBoundingClientRect().bottom,viewport:visualViewport?.height||innerHeight,bar:document.querySelector('#connectionBar')&&getComputedStyle(document.querySelector('#connectionBar')).display!=='none'?document.querySelector('#connectionBar').getBoundingClientRect().bottom:0,scrollY}));
+   console.log('Mobile framing',JSON.stringify(frame));
+   assert(frame.options<=1,'options remain visible');assert(frame.indicator<=frame.viewport+1,'waiting line outside viewport');
+   assert.equal(await h.evaluate(()=>scrollY),hostBefore,'desktop auto-scroll unexpected');
+ }
  // A reload of the host uses its own device's isolated local snapshot.
  const history=await h.evaluate(()=>auctionHistory);
  await h.evaluate(()=>peerConn.destroy());
  await h.reload();
- await h.waitForFunction(()=>myRole==='host'&&deals?.length===1&&peerConn?.signalingOpen,null,{timeout:20000});
+ await h.waitForFunction(n=>myRole==='host'&&deals?.length===n&&peerConn?.signalingOpen,boardCount,{timeout:20000});
  assert.deepEqual(await h.evaluate(()=>auctionHistory),history);
  assert.equal(await h.evaluate(()=>currentRoomCode),room);
  assert.equal(await h.evaluate(()=>deals.length),await g.evaluate(()=>deals.length));

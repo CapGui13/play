@@ -17536,28 +17536,29 @@ function gotoBoard(newIndex) {
 // page — ce qui peut faire atterrir directement sur le chat.
 //
 // Les flèches ◀▶ du haut n'ont pas ce problème et restent volontairement inchangées.
-// Ici seulement, après le rendu COMPLET de la nouvelle donne, on replace la zone utile
-// (options des mains + mains + relevé) juste sous la barre de connexion fixe.
+// Après le rendu COMPLET de la nouvelle donne, on cadre le liseré des mains juste
+// sous la barre fixe. Les options restent au-dessus, accessibles en remontant.
 // Double requestAnimationFrame : le premier laisse renderBoard poser la nouvelle
 // géométrie, le second intervient après le recalage de scroll natif du navigateur.
 function positionNextBoardAfterParNavigation() {
-    if (window.innerWidth > 760) return;
+    if (window.innerWidth > 760 || !deals) return;
+    const targetIndex = boardIndex;
+    const targetDeal = deals[targetIndex];
 
     requestAnimationFrame(() => {
         requestAnimationFrame(() => {
-            if (!deals) return;
+            if (!deals || deals[boardIndex] !== targetDeal || boardIndex !== targetIndex ||
+                !document.body.classList.contains('on-game-screen') || window.innerWidth > 760) return;
 
-            const options = document.querySelector('#screen-game .hand-display-options');
-            const target = options?.getClientRects().length ? options : document.querySelector('#screen-game .game-content-row');
+            const hands = document.querySelector('#screen-game .hands-panel');
+            const target = hands?.getClientRects().length ? hands : document.querySelector('#screen-game .game-content-row');
             if (!target || !target.isConnected) return;
 
-            const connectionBar = document.getElementById('connectionBar');
-            let desiredTop = 8;
-            if (connectionBar && getComputedStyle(connectionBar).display !== 'none') {
-                const barRect = connectionBar.getBoundingClientRect();
-                desiredTop = Math.max(desiredTop, barRect.bottom + 8);
-            }
-
+            // Mobile's fixed connection bar is transparent and contains only the
+            // floating Chat shortcut. Its height must not consume the play viewport.
+            // Respect a standalone iPhone's safe-area inset, not the floating button.
+            const safeTop = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-top')) || 0;
+            const desiredTop = Math.max(0, safeTop) + 4;
             const delta = target.getBoundingClientRect().top - desiredTop;
             if (Math.abs(delta) > 0.5) {
                 window.scrollBy({ top: delta, left: 0, behavior: 'auto' });
