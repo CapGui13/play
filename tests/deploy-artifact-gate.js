@@ -46,6 +46,8 @@ const required = [
     'dds/local-dds-worker.js',
     'dds/dds_web_wasm.js',
     'dds/dds_web_wasm.wasm',
+    'dds/dds_web_contract_v1.js',
+    'dds/dds_web_contract_v1.wasm',
     'dds/DDS_LICENSE.txt',
     'icons/icon-192.png',
     'icons/icon-512.png',
@@ -77,6 +79,18 @@ assert(fs.statSync(path.join(SITE, 'dds/dds_web_wasm.wasm')).size > 100_000,
     'R133: DDS WASM local anormalement petit');
 assert(fs.statSync(path.join(SITE, 'dds/dds_web_wasm.js')).size > 50_000,
     'R133: loader DDS WASM local anormalement petit');
+// The versioned DDS optimized pair is immutable; its older pair remains
+// available for older clients and interrupted/corrupt new module downloads.
+const ddsPair = {
+    'dds/dds_web_contract_v1.js': '84923c077f546720eaebc804f07d6655954dfc0ac62f53d5e22b78daa321ee18',
+    'dds/dds_web_contract_v1.wasm': '3527d4a63c1b69d9f14750a9b07b51681cc936f52415cb91eaf07a4e4bda010b'
+};
+for (const [file, hash] of Object.entries(ddsPair)) {
+    assert(require('crypto').createHash('sha256').update(fs.readFileSync(path.join(SITE, file))).digest('hex') === hash,
+        'Paire DDS optimisée tronquée ou mélangée: ' + file);
+}
+assert(WebAssembly.validate(fs.readFileSync(path.join(SITE, 'dds/dds_web_contract_v1.wasm'))),
+    'Module DDS optimisé invalide');
 const appJs = fs.readFileSync(path.join(SITE, 'app.js'), 'utf8');
 assert(/LOCAL_DDS_WORKER_URL\s*=\s*['"]dds\/local-dds-worker\.js['"]/.test(appJs),
     'R133: app.js ne référence pas le Worker DDS local');

@@ -1,30 +1,40 @@
 'use strict';
 
 // PLAY R133 — DDS officiel compilé en WebAssembly, exécuté hors du thread UI.
-// Ce Worker ne fait aucun appel à un service de calcul : il charge uniquement les deux
-// fichiers statiques voisins dds_web_wasm.js / dds_web_wasm.wasm depuis GitHub Pages.
+// Ce Worker ne fait aucun appel à un service de calcul : il charge uniquement une paire
+// statique DDS JS/WASM depuis GitHub Pages, versionnée pour éviter les mélanges de cache.
 
 const DDS_STRAINS = ['S', 'H', 'D', 'C', 'N'];
 const DDS_SEATS = ['N', 'E', 'S', 'W'];
 let ddsModulePromise = null;
 let tableOutPtr = 0;
 let leadsOutPtr = 0;
+let contractOutPtr = 0;
 
 async function loadDdsModule() {
     if (ddsModulePromise) return ddsModulePromise;
     ddsModulePromise = (async () => {
-        importScripts('./dds_web_wasm.js');
-        if (typeof createDdsModule !== 'function') {
-            throw new Error('Factory DDS WASM introuvable');
+        // A versioned pair prevents old JS and new WASM being mixed by an old
+        // service worker / HTTP cache during a rolling Pages deployment.
+        // Keep the previous pair for interrupted downloads or older browsers.
+        async function loadVersion(stem) {
+            importScripts('./' + stem + '.js');
+            if (typeof createDdsModule !== 'function') {
+                throw new Error('Factory DDS WASM introuvable');
+            }
+            const response = await fetch('./' + stem + '.wasm', { cache: 'default' });
+            if (!response.ok) throw new Error(`DDS WASM HTTP ${response.status}`);
+            return createDdsModule({ wasmBinary: await response.arrayBuffer() });
         }
-
-        // Le loader Emscripten officiel recherche un nom de .wasm interne différent du
-        // nom de l'artefact publié. On fournit donc explicitement les octets compilés :
-        // aucun chemin implicite, aucun CDN et aucun serveur de calcul.
-        const response = await fetch('./dds_web_wasm.wasm', { cache: 'default' });
-        if (!response.ok) throw new Error(`DDS WASM HTTP ${response.status}`);
-        const wasmBinary = await response.arrayBuffer();
-        return createDdsModule({ wasmBinary });
+        try {
+            const module = await loadVersion('dds_web_contract_v1');
+            if (typeof module._dds_web_solve_contract !== 'function') {
+                throw new Error('Version DDS incompatible');
+            }
+            return module;
+        } catch (_) {
+            return loadVersion('dds_web_wasm');
+        }
     })().catch(err => {
         ddsModulePromise = null;
         throw err;
@@ -74,6 +84,27 @@ function solveContractTricks(module, pbn, strain, declarer) {
     const declarerIndex = DDS_SEATS.indexOf(String(declarer || '').toUpperCase());
     if (strainIndex < 0 || declarerIndex < 0) throw new Error('Contrat DDS rapide invalide');
     const first = (declarerIndex + 1) % 4;
+    // DDS officially defines target=-1/solutions=1/mode=1 as the maximum
+    // number of tricks obtainable by the side on lead, exactly the value
+    // needed for PLAY statistics. Do not solve all thirteen opening leads.
+    if (typeof module._dds_web_solve_contract === 'function') {
+        if (!contractOutPtr) contractOutPtr = module._malloc(4);
+        if (!contractOutPtr) throw new Error('Allocation DDS contrat impossible');
+        const rc = module.ccall(
+            'dds_web_solve_contract',
+            'number', ['string', 'number', 'number', 'number'],
+            [normalized, strainIndex, first, contractOutPtr]
+        );
+        if (rc !== 1) throw new Error(`dds_web_solve_contract=${rc}`);
+        const defender = Number(module.getValue(contractOutPtr, 'i32'));
+        if (!Number.isInteger(defender) || defender < 0 || defender > 13) {
+            throw new Error(`Score DDS contrat invalide: ${defender}`);
+        }
+        return 13 - defender;
+    }
+
+    // Compatibility fallback for the original DDS module only.
+
     if (!leadsOutPtr) leadsOutPtr = module._malloc((1 + 13 * 3) * 4);
     if (!leadsOutPtr) throw new Error('Allocation DDS entames impossible');
 
