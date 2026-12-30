@@ -5,6 +5,10 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
 const root=process.env.PLAY_TEST_ROOT||path.resolve(__dirname,'..');
 const legacyRoot=process.env.PLAY_TEST_OLD_ROOT||null,legacyEngine=process.env.PLAY_TEST_LEGACY_ENGINE||null;
 let servingRoot=legacyRoot||root;
+const ddsProof=process.env.PLAY_TEST_DDS_PROOF==='1';
+const ddsLegacyWorker=process.env.PLAY_TEST_DDS_LEGACY_WORKER;
+const ddsFallback=process.env.PLAY_TEST_DDS_FALLBACK==='1';
+const ddsAssets=new Set();
 if(legacyRoot)assert(['pons','brl-sl'].includes(legacyEngine));
 const edition=process.env.PLAY_TEST_EDITION||'normal',mount=edition==='beta'?(process.env.PLAY_TEST_PLAY2==='1'?'/play2/':'/PLAY-beta/'):'/play/';
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.svg':'image/svg+xml','.wasm':'application/wasm','.pbn':'text/plain'};
@@ -50,6 +54,13 @@ async function run(){
  await c.route('**/*',async r=>{
   const u=new URL(r.request().url());
   if(u.origin==='https://play.fixture'){
+    if(ddsProof&&u.pathname.includes('/dds/'))ddsAssets.add(u.pathname);
+    if(ddsProof&&ddsLegacyWorker&&u.pathname.endsWith('/dds/local-dds-worker.js')){
+      return r.fulfill({status:200,contentType:'text/javascript',body:fs.readFileSync(ddsLegacyWorker)});
+    }
+    if(ddsProof&&ddsFallback&&u.pathname.endsWith('/dds/dds_web_contract_v1.wasm')){
+      return r.fulfill({status:404,body:''});
+    }
     let f=path.join(servingRoot,decodeURIComponent(u.pathname).slice(mount.length));if(f===servingRoot||f===servingRoot+'/')f=path.join(servingRoot,'index.html');
     if(!f.startsWith(servingRoot+'/')||!fs.existsSync(f)||!fs.statSync(f).isFile())return r.fulfill({status:404,body:''});
     return r.fulfill({status:200,contentType:mime[path.extname(f)]||'application/octet-stream',body:fs.readFileSync(f)});
@@ -101,6 +112,22 @@ async function run(){
  console.log('seats',JSON.stringify(seats));
  await h.evaluate(async robots=>{const guest=participants.find(p=>p.id!=='host').id;await uiAssignSeat('N','host');await uiAssignSeat('S',guest);await uiAssignSeat('E',robots?null:'host');await uiAssignSeat('W',robots?null:guest);if(robots)uiSetRobotBiddingMode(true)},process.env.PLAY_TEST_ROBOTS==='1');
  console.log('after assignment',await h.evaluate(()=>({seatAssignment,participants:participants.map(p=>({id:p.id,name:p.name}))})));
+ // Deterministic corpus for this A/B measurement only. Same local generator,
+ // conditions, UI, scheduler, and public auction; the fixture stabilizes the
+ // random source and sample ID, not any result.
+ if(ddsProof&&process.env.PLAY_TEST_DDS_PONS==='1'){
+   await h.evaluate(()=>ensurePonsClientReady());
+   assert(await h.evaluate(()=>!!window.PonsEngine?.loaded),'PONS conditioning was not ready');
+ }
+ if(ddsProof)await h.evaluate(seed=>{
+   const original=generateRandomDeal;
+   generateRandomDeal=(...args)=>{
+     const previous=Math.random;let state=seed;
+     Math.random=()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state/4294967296};
+     try{const d=original(...args);d.statisticalSeedId='live_00000000000000000000babe'+seed;return d}
+     finally{Math.random=previous;}
+   };
+ },Number(process.env.PLAY_TEST_DDS_SEED||20261230));
  // Generate through the production app with local generator, then start.
  await h.locator('#randomDealCount').fill(String(boardCount));await h.locator('#generateRandomDealsBtn').click();
  await h.waitForFunction(()=>!!pendingParsedDeals?.length||!!pendingOrderedDeals?.length,null,{timeout:20000}).catch(async e=>{console.log('dealsdebug',await h.evaluate(()=>({pendingParsedDeals:pendingParsedDeals?.length,pendingOrderedDeals:pendingOrderedDeals?.length,err:document.querySelector('#dealStatus')?.textContent})));throw e});
@@ -158,12 +185,13 @@ async function run(){
 
  }else {
  let disconnectedChecked=false;
+ let finalStart=0;
  for(let i=0;i<4;i++){
   const who=await h.evaluate(()=>({next:currentTurnSeat(currentDeal().dealer,auctionHistory),hist:auctionHistory.length,seatAssignment}));
   assert.equal(who.hist,i);
   const target=who.seatAssignment[who.next]==='host'?h:g;
   assert(await target.evaluate(()=>mySeats.includes(currentTurnSeat(currentDeal().dealer,auctionHistory))));
-  if(target===g&&!disconnectedChecked){
+  if(target===g&&!disconnectedChecked&&!ddsProof){
     disconnectedChecked=true; const id=await g.evaluate(()=>myParticipantId);
     await g.evaluate(()=>peerConn.destroy());
     await g.evaluate(()=>uiMakeCall('PASS'));
@@ -172,12 +200,34 @@ async function run(){
     await g.waitForFunction(({id,i,n})=>myParticipantId===id&&deals?.length===n&&auctionHistory.length===i,{id,i,n:boardCount},{timeout:20000});
     assert(await g.evaluate(()=>peerConn.isConnected()));
   }
-  await target.evaluate(call=>uiMakeCall(call),i===0?'1C':'PASS');
+  if(ddsProof&&i===3)finalStart=Date.now();
+  await target.evaluate(call=>uiMakeCall(call),i===0?(ddsProof?(process.env.PLAY_TEST_DDS_CONTRACT||'1C'):'1C'):'PASS');
   await Promise.all([h,g].map(p=>p.waitForFunction(n=>auctionHistory.length===n,i+1,{timeout:5000})));
   assert.deepEqual(await h.evaluate(()=>auctionHistory),await g.evaluate(()=>auctionHistory));
  }
  assert(await h.evaluate(()=>isAuctionOver(auctionHistory)));
  assert(await g.evaluate(()=>isAuctionOver(auctionHistory)));
+ if(ddsProof){
+   const evidence = await h.evaluate(()=>({deal:dealToPbnStringForDD(currentDeal()),seed:currentDeal().statisticalSeedId,history:auctionHistory.map(x=>x.call)}));
+   await h.waitForFunction(()=>{
+     const s=currentDeal()?.statisticalChanceSnapshot, values=Object.values(s?.values||{});
+     return values.length>0&&values.every(v=>v.done)&&!!document.querySelector('.contract-final-chance.is-done');
+   },null,{timeout:120000}).catch(async e=>{console.log('DDS diagnostic',JSON.stringify(await h.evaluate(()=>getStatParDiagnostic())));throw e;});
+   const settledMs=Date.now()-finalStart;
+   const host=await h.evaluate(()=>({table:currentDeal().ddTable,par:window.PlayDealerPar.dealerPar(currentDeal().ddTable,currentDeal().dealer,currentDeal().vulnerable),stats:currentDeal().statisticalChanceSnapshot,visible:document.querySelector('#contractResult')?.innerText,diag:getStatParDiagnostic()}));
+   await g.waitForFunction(s=>JSON.stringify(currentDeal()?.statisticalChanceSnapshot)===s,JSON.stringify(host.stats),{timeout:10000});
+   const guest=await g.evaluate(()=>({table:currentDeal().ddTable,par:window.PlayDealerPar.dealerPar(currentDeal().ddTable,currentDeal().dealer,currentDeal().vulnerable),stats:currentDeal().statisticalChanceSnapshot}));
+   assert.deepEqual(guest.stats,host.stats);assert.deepEqual(guest.table,host.table);assert.deepEqual(guest.par,host.par);
+   assert.deepEqual(errors,[]);
+   if(!ddsLegacyWorker){
+     assert([...ddsAssets].some(u=>u.endsWith('/dds_web_contract_v1.js')),'new DDS was not requested');
+     assert([...ddsAssets].some(u=>u.endsWith('/dds_web_contract_v1.wasm')),'new WASM was not requested');
+     if(ddsFallback)assert([...ddsAssets].some(u=>u.endsWith('/dds_web_wasm.wasm')),'old pair did not recover');
+     else assert(![...ddsAssets].some(u=>u.endsWith('/dds_web_wasm.wasm')),'candidate silently fell back');
+   }
+   console.log('DDS_PROOF '+JSON.stringify({evidence,settledMs,host,guest,assets:[...ddsAssets],errors}));
+   return;
+ }
  assert(disconnectedChecked);
  }
  if(process.env.PLAY_TEST_BOARD_FRAMING==='1'){
