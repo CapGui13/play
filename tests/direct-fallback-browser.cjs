@@ -8,6 +8,7 @@ let servingRoot=legacyRoot||root;
 const ddsProof=process.env.PLAY_TEST_DDS_PROOF==='1';
 const ddsLegacyWorker=process.env.PLAY_TEST_DDS_LEGACY_WORKER;
 const ddsFallback=process.env.PLAY_TEST_DDS_FALLBACK==='1';
+const ddsProfile=ddsProof&&process.env.PLAY_TEST_DDS_PROFILE==='1';
 const ddsAssets=new Set();
 const entryDiagProof=process.env.PLAY_TEST_ENTRY_DIAG==='1';
 async function verifyEntryDiag(p, selector, name, mobile=false){
@@ -70,7 +71,7 @@ async function run(){
  let external=[],api=[],errors=[],logs=[];
  try{
  const sockets=new Set();
- async function context(mobile=false){const c=await browser.newContext({serviceWorkers:'block',viewport:mobile?{width:Number(process.env.PLAY_TEST_WIDTH||390),height:Number(process.env.PLAY_TEST_HEIGHT||844)}:{width:1280,height:800},...(mobile?{hasTouch:true,isMobile:true,...(process.env.PLAY_TEST_MOBILE_WAKE==='1'||entryDiagProof?{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile Safari/604.1'}:{})}:{} )});
+ async function context(mobile=false){const c=await browser.newContext({serviceWorkers:'block',viewport:mobile?{width:Number(process.env.PLAY_TEST_WIDTH||390),height:Number(process.env.PLAY_TEST_HEIGHT||844)}:{width:1280,height:800},...(mobile?{hasTouch:true,isMobile:true,...(process.env.PLAY_TEST_MOBILE_WAKE==='1'||entryDiagProof||process.env.PLAY_TEST_IPHONE_UA==='1'?{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile Safari/604.1'}:{})}:{} )});
  await c.routeWebSocket('wss://0.peerjs.com/direct-fixture',ws=>{sockets.add(ws);ws.onMessage(m=>{for(const t of sockets)if(t!==ws)try{t.send(m)}catch{}});ws.onClose(()=>sockets.delete(ws))});
  if(process.env.PLAY_TEST_MOBILE_WAKE==='1')await c.addInitScript(()=>{
   window.testWakeRequests=0;Object.defineProperty(navigator,'wakeLock',{configurable:true,value:{request:async()=>{window.testWakeRequests++;return{released:false,addEventListener(){},release(){this.released=true;return Promise.resolve()}}}}});
@@ -130,7 +131,7 @@ async function run(){
   external.push(u.origin);return r.abort();
  });
  return c;}
- const hc=await context(),gc=await context(process.env.PLAY_TEST_MOBILE==='1');
+ const hc=await context(process.env.PLAY_TEST_MOBILE_HOST==='1'),gc=await context(process.env.PLAY_TEST_MOBILE==='1');
  async function tab(c,url){const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));p.on('console',m=>{if(process.env.TRACE)console.log('[browser]',m.text());if(m.type()==='error')logs.push(m.text())});await p.goto(url);return p}
  const forceDirect=process.env.PLAY_TEST_FORCE_DIRECT==='1';
  const h=await tab(hc,'https://play.fixture'+mount+(forceDirect?'?direct-test=1':''));
@@ -182,6 +183,13 @@ async function run(){
      finally{Math.random=previous;}
    };
  },Number(process.env.PLAY_TEST_DDS_SEED||20261230));
+ if(ddsProfile)await h.evaluate(()=>{
+ window.__calcProfile={};
+ const wrap=(name,get,set)=>{let f=get();if(typeof f!=='function')return;let rows=window.__calcProfile; rows[name]={calls:0,ms:0};set(function(...args){const t=performance.now();try{return f.apply(this,args)}finally{rows[name].calls++;rows[name].ms+=performance.now()-t}})};
+ for(const name of ['actualDealParFromKnownDeal','statisticalParPublicConditioning','contractChanceBuildCandidates','contractChancePrimaryParTarget','contractChanceTargetsForDeal','contractChancePopulationPlan','contractChanceQueueForDeal']) wrap(name,()=>eval(name),f=>eval(name+'=f'));
+ for(const name of ['sampleHandsDeterministic','profilesForSeats','publicConstraintsFromPonsInference'])wrap(name,()=>window.PlayStatisticalPar[name],f=>window.PlayStatisticalPar[name]=f);
+ if(window.PonsEngine)wrap('Pons.infer',()=>window.PonsEngine.infer,f=>window.PonsEngine.infer=f);
+ });
  // Generate through the production app with local generator, then start.
  await h.locator('#randomDealCount').fill(String(boardCount));await h.locator('#generateRandomDealsBtn').click();
  await h.waitForFunction(()=>!!pendingParsedDeals?.length||!!pendingOrderedDeals?.length,null,{timeout:20000}).catch(async e=>{console.log('dealsdebug',await h.evaluate(()=>({pendingParsedDeals:pendingParsedDeals?.length,pendingOrderedDeals:pendingOrderedDeals?.length,err:document.querySelector('#dealStatus')?.textContent})));throw e});
@@ -292,6 +300,7 @@ async function run(){
      if(ddsFallback)assert([...ddsAssets].some(u=>u.endsWith('/dds_web_wasm.wasm')),'old pair did not recover');
      else assert(![...ddsAssets].some(u=>u.endsWith('/dds_web_wasm.wasm')),'candidate silently fell back');
    }
+   if(ddsProfile)console.log('PROFILE '+JSON.stringify(await h.evaluate(()=>window.__calcProfile)));
    console.log('DDS_PROOF '+JSON.stringify({evidence,settledMs,host,guest,assets:[...ddsAssets],errors}));
    return;
  }
