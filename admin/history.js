@@ -4,7 +4,7 @@ const byId=id=>document.getElementById(id);
 const fmt=new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',dateStyle:'short',timeStyle:'short'});
 const dayFmt=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit'});
 const number=new Intl.NumberFormat('fr-FR');
-let rows=[],loading=false,loaded=false,refreshAfterImport=false;
+let rows=[],loading=false,loaded=false,lastLoadedAt=null,loadState="loading";
 // Remove any locally remembered credential from the previous private version.
 try { localStorage.removeItem('play.history.adminKey.v1'); } catch { /* storage unavailable */ }
 function node(tag,text,cls) {
@@ -73,52 +73,118 @@ function render() {
         fill.style.width=(100*v/max)+'%';bar.append(fill);
         row.append(node('span',new Intl.DateTimeFormat('fr-FR',{timeZone:'UTC',day:'2-digit',month:'2-digit'}).format(new Date(d*86400000))),bar,node('span',number.format(v)));return row;
     }));
-    byId('loaded-status').textContent=number.format(list.length)+' salle(s) affichée(s) sur '+number.format(rows.length)+' chargée(s).';
+    if(loadState==='ready') setStatus(number.format(list.length)+' salle(s) affichée(s) sur '+number.format(rows.length)+' chargée(s).','ready');
 }
-async function loadHistory() {
-    if(loading)return;
-    loading=true;byId('refresh-history').disabled=true;byId('export').disabled=true;
-    byId('loaded-status').textContent='Chargement de l’historique…';
-    try {
-        const found=new Map();let offset=0;
-        do {
-            const response=await fetch(endpoint+'?offset='+offset,{cache:'no-store',credentials:'omit'});
-            if(response.status===401)throw new Error('La mise à jour sans mot de passe du serveur n’est pas encore active.');
-            if(response.status===503){
-                const body=await response.json().catch(()=>({}));
-                throw new Error(body.error==='history-key-not-configured'?'La mise à jour sans mot de passe du serveur n’est pas encore active.':'Historique temporairement indisponible.');
+const RETRY_DELAY=[1200,3000];
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function setStatus(message,state) {
+    loadState=state;
+    const status=byId('loaded-status');
+    status.textContent=message;
+    status.dataset.state=state;
+}
+async function requestHistory(query,onRetry) {
+    // Réessais bornés pour le seul historique. Pas de polling permanent, pas de
+    // réessai sur 429/401/403 ou autre erreur définitive.
+    for(let attempt=0;;attempt++){
+        const controller=new AbortController();
+        const timer=setTimeout(()=>controller.abort(),12000);
+        let retry=false,error;
+        try {
+            const response=await fetch(endpoint+query,{cache:'no-store',credentials:'omit',signal:controller.signal});
+            if(response.ok) {
+                try { return await response.json(); }
+                catch { retry=true; error=new Error('Réponse de l’historique incomplète.'); }
+            } else {
+                retry=[408,502,503,504].includes(response.status);
+                error=new Error(response.status===429
+                    ?'Limite temporaire du serveur atteinte. Réessaie plus tard.'
+                    :response.status===401||response.status===403
+                        ?'Accès à l’historique indisponible.'
+                        :'Historique temporairement indisponible (HTTP '+response.status+').');
             }
-            if(!response.ok)throw new Error('Impossible de charger l’historique.');
-            const data=await response.json();
-            for(const r of data.rooms||[])found.set(r.id,r);
-            offset=data.nextOffset;
-            if(offset!==null&&(!Number.isSafeInteger(offset)||offset>100000))throw new Error('Historique trop volumineux.');
-        }while(offset!==null);
-        rows=[...found.values()];loaded=true;render();
-    }catch(error){
-        byId('loaded-status').textContent=error.message;
-    }finally{
-        loading=false;byId('refresh-history').disabled=false;byId('export').disabled=!loaded;
-        if(refreshAfterImport){refreshAfterImport=false;loadHistory();}
+        } catch {
+            retry=true;error=new Error('Connexion à l’historique interrompue.');
+        } finally { clearTimeout(timer); }
+        if(!retry||attempt>=RETRY_DELAY.length||!navigator.onLine)throw error;
+        onRetry?.(attempt+1);
+        await sleep(RETRY_DELAY[attempt]);
+    }
+}
+async function readAllPages() {
+    const found=new Map();let offset=0,bootstrapDone=false;
+    do{
+        const data=await requestHistory('?offset='+offset,n=>setStatus('Connexion interrompue. Nouvelle tentative '+n+'/2…','loading'));
+        if(!Array.isArray(data.rooms))throw new Error('Réponse de l’historique incomplète.');
+        for(const r of data.rooms){
+            if(!r||typeof r.id!=='string'||!Array.isArray(r.names)||!Array.isArray(r.humanNames))
+                throw new Error('Réponse de l’historique incomplète.');
+            found.set(r.id,r);
+        }
+        bootstrapDone=data.bootstrapDone===true;
+        const next=data.nextOffset;
+        if(next!==null&&(!Number.isSafeInteger(next)||next<=offset||next>100000))
+            throw new Error('Pagination de l’historique invalide.');
+        offset=next;
+    }while(offset!==null);
+    // Ne jamais remplacer les résultats par un lot partiel.
+    return {rooms:[...found.values()],bootstrapDone};
+}
+function acceptHistory(result) {
+    rows=result.rooms;loaded=true;lastLoadedAt=Date.now();
+    byId('export').disabled=false;
+    loadState='ready';render();
+}
+function showFailure(error) {
+    const suffix=loaded?' Dernières données chargées à '+fmt.format(new Date(lastLoadedAt))+' (non actualisées).':' Clique sur Actualiser pour réessayer.';
+    setStatus(error.message+suffix,loaded?'stale':'error');
+    if(!loaded){
+        const tr=node('tr'),td=cell(tr,'Historique indisponible pour le moment.');td.colSpan=7;
+        byId('history-rows').replaceChildren(tr);
     }
 }
 async function bootstrap() {
-    try {
+    // Uniquement si la lecture a confirmé que la migration n’est pas finie.
+    // Ne jamais faire concurrence à la lecture paginée.
+    try{
         for(let i=0;i<80;i++){
-            const response=await fetch(endpoint+'?bootstrap=1',{cache:'no-store',credentials:'omit'});
-            if(!response.ok)throw new Error('import unavailable');
-            const result=await response.json();
-            if(result.done){
-                byId('migration').textContent='Reprise des anciennes salles encore présentes dans Redis terminée.';
-                if(loading)refreshAfterImport=true;else await loadHistory();
-                return;
+            const result=await requestHistory('?bootstrap=1');
+            if(result.done===true){
+                byId('migration').textContent='Reprise des anciennes salles terminée.';
+                return true;
             }
             byId('migration').textContent='Reprise des anciennes salles en cours…';
-            await new Promise(resolve=>setTimeout(resolve,result.busy?3000:250));
+            await sleep(result.busy?3000:250);
         }
-        byId('migration').textContent='Import partiel : rouvre cette page pour reprendre le parcours.';
+        byId('migration').textContent='Import partiel. Actualise pour reprendre.';
     }catch{
-        byId('migration').textContent='Import non vérifié (serveur indisponible ou mise à jour en cours). Rouvre cette page pour réessayer.';
+        byId('migration').textContent='Reprise des anciennes salles non vérifiée. Actualise pour réessayer.';
+    }
+    return false;
+}
+async function loadHistory() {
+    if(loading)return;
+    loading=true;byId('refresh-history').disabled=true;
+    byId('dashboard').setAttribute('aria-busy','true');
+    setStatus('Chargement de l’historique…','loading');
+    try{
+        const result=await readAllPages();
+        acceptHistory(result);
+        if(result.bootstrapDone){
+            byId('migration').textContent='Reprise des anciennes salles terminée.';
+        }else{
+            byId('migration').textContent='Reprise des anciennes salles en cours…';
+            if(await bootstrap()){
+                setStatus('Actualisation des salles importées…','loading');
+                acceptHistory(await readAllPages());
+            }
+        }
+    }catch(error){
+        if(!loaded)byId('migration').textContent='État de la reprise non vérifié.';
+        showFailure(error);
+    }finally{
+        loading=false;byId('refresh-history').disabled=false;byId('export').disabled=!loaded;
+        byId('dashboard').setAttribute('aria-busy','false');
     }
 }
 byId('refresh-history').addEventListener('click',loadHistory);
@@ -137,4 +203,3 @@ byId('export').addEventListener('click',()=>{
 });
 byId('export').disabled=true;
 loadHistory();
-bootstrap();
