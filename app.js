@@ -3890,6 +3890,7 @@ let contractChanceAdvancedDeals = new WeakSet();
 let contractChanceDeferredDeals = new WeakSet();
 let contractChanceLastBroadcastSnapshot = new WeakMap();
 let contractChanceCandidatePlanCache = new WeakMap();
+let statisticalParPublicHullCache = new WeakMap();
 let contractChanceFastPrimaryStates = new WeakMap();
 // R140 — cache contrat-seul générique : une résolution (couleur + déclarant) peut servir
 // plusieurs niveaux du même contrat, ex. 4♠ et 6♠ par Sud.
@@ -3958,17 +3959,31 @@ function statisticalParPublicConditioning(deal, config) {
         const publicDeal = { dealer: deal && deal.dealer, vulnerable: deal && deal.vulnerable };
         const publicHistory = (deal && Array.isArray(deal.auctionHistory) ? deal.auctionHistory : [])
             .map(entry => ({ call: String(entry && entry.call || '') }));
-        const inferred = window.PonsEngine.infer(publicDeal, publicHistory);
-        const constraints = window.PlayStatisticalPar.publicConstraintsFromPonsInference(
-            inferred,
-            publicDeal.dealer,
-            publicHistory.length
-        );
+        const engine = window.PonsEngine;
+        const par = window.PlayStatisticalPar;
+        // Exact same public inference is requested repeatedly by the rendering and
+        // scheduling paths, for both sides. Cache only successful, ready-engine
+        // hulls (not RAW fallbacks or errors); the informative test stays per side.
+        // Match raw calls, not just the normalized display signature.
+        const inputKey = JSON.stringify([publicDeal.dealer, publicDeal.vulnerable,
+            publicHistory.map(entry => entry.call)]);
+        let hull = engine.loaded === true && statisticalParPublicHullCache.get(deal);
+        if (!hull || hull.inputKey !== inputKey || hull.engine !== engine
+            || hull.infer !== engine.infer || hull.convert !== par.publicConstraintsFromPonsInference) {
+            const inferred = engine.infer(publicDeal, publicHistory);
+            const constraints = par.publicConstraintsFromPonsInference(inferred, publicDeal.dealer, publicHistory.length);
+            hull = {
+                inputKey, engine, infer: engine.infer, convert: par.publicConstraintsFromPonsInference,
+                constraints, semanticKey: `pons-public-semantic:${statisticalParStableJson(constraints)}`
+            };
+            if (engine.loaded === true && constraints) statisticalParPublicHullCache.set(deal, hull);
+        }
+        const { constraints } = hull;
         const informative = typeof window.PlayStatisticalPar.constraintsAreInformative === 'function'
             ? window.PlayStatisticalPar.constraintsAreInformative(config, constraints)
             : !!constraints;
         return {
-            key: informative ? `pons-public-semantic:${statisticalParStableJson(constraints)}` : 'raw',
+            key: informative ? hull.semanticKey : 'raw',
             informative,
             constraints: informative ? constraints : null,
             signature,
@@ -4075,6 +4090,7 @@ function resetContractChancePrewarmPipeline() {
     contractChanceDeferredDeals = new WeakSet();
     contractChanceLastBroadcastSnapshot = new WeakMap();
     contractChanceCandidatePlanCache = new WeakMap();
+    statisticalParPublicHullCache = new WeakMap();
     contractChanceFastPrimaryStates = new WeakMap();
     contractChanceDirectTargetStates = new WeakMap();
     contractChanceSupervisorStates = new WeakMap();
