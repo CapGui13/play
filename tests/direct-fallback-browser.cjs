@@ -9,6 +9,59 @@ const ddsProof=process.env.PLAY_TEST_DDS_PROOF==='1';
 const ddsLegacyWorker=process.env.PLAY_TEST_DDS_LEGACY_WORKER;
 const ddsFallback=process.env.PLAY_TEST_DDS_FALLBACK==='1';
 const ddsAssets=new Set();
+const entryDiagProof=process.env.PLAY_TEST_ENTRY_DIAG==='1';
+async function verifyEntryDiag(p, selector, name, mobile=false){
+ const opener=p.locator(selector), modal=p.locator('#entryDiagnosticCopy');
+ const area=modal.locator('textarea'), close=modal.getByRole('button',{name:'Fermer',exact:true});
+ const cross=modal.getByRole('button',{name:'Fermer le diagnostic'}), copy=modal.getByRole('button',{name:'Copier le rapport'});
+ await p.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:'https://play.fixture'});
+ if(mobile){
+   // Verify the mobile native-share path remains intact and its error opens
+   // the exact same compact fallback dialog; never actually share a report.
+   await p.evaluate(()=>{window.__testShares=[];Object.defineProperty(navigator,'share',{configurable:true,value:async x=>{window.__testShares.push(x);}})});
+   await opener.click();assert.equal(await modal.count(),0);
+   const report=await p.evaluate(()=>window.__testShares[0]);assert.equal(report.title,'Diagnostic PLAY');assert(report.text.includes('Traces réseau récentes'));
+   await p.evaluate(()=>Object.defineProperty(navigator,'share',{configurable:true,value:async()=>{throw new DOMException('cancel','AbortError')}}));
+   await opener.click();await p.waitForTimeout(100);assert.equal(await modal.count(),0);
+   await p.evaluate(()=>Object.defineProperty(navigator,'share',{configurable:true,value:async()=>{throw Error('share indisponible')}}));
+ }
+ const open=async()=>{await opener.click();await modal.waitFor({state:'visible'});assert.equal(await modal.count(),1);assert.equal(await cross.evaluate(b=>document.activeElement===b),true);};
+ const closed=async()=>{await modal.waitFor({state:'detached'});assert.equal(await opener.evaluate(b=>document.activeElement===b),true);};
+ await open();
+ const box=await modal.evaluate(d=>{const r=d.getBoundingClientRect(),s=getComputedStyle(d),b=getComputedStyle(d,'::backdrop');return {x:r.x,y:r.y,w:r.width,h:r.height,vw:innerWidth,vh:innerHeight,bg:s.backgroundColor,backdrop:b.backgroundColor,overflow:document.documentElement.scrollWidth,modal:d.matches(':modal')}});
+ assert(box.modal);assert(box.x>=10&&box.y>=10&&box.w<=560&&box.w<box.vw&&box.h<=box.vh*(box.vh<=450?.86:.70)+1,JSON.stringify(box));
+ assert(box.overflow<=box.vw+1,JSON.stringify(box));assert.equal(box.bg,'rgb(11, 61, 46)');assert.equal(box.backdrop,'rgba(0, 0, 0, 0.44)');
+ const report=await area.inputValue();for(const section of ['PLAY — diagnostic local de création / chargement','Navigateur :','Version PLAY','--- Tentative en cours ---','--- Dernier incident (7 jours maximum) ---','--- Traces réseau récentes ---'])assert(report.includes(section),section);
+ assert(await area.evaluate(a=>a.readOnly&&a.scrollHeight>a.clientHeight));await area.evaluate(a=>{a.scrollTop=a.scrollHeight});assert(await area.evaluate(a=>a.scrollTop>0));
+ await area.evaluate(a=>{a.scrollTop=0});
+ for(const b of [copy,close,cross]){const r=await b.boundingBox();assert(r.height>=44&&r.x>=box.x&&r.y>=box.y&&r.y+r.height<=box.y+box.h+1);}
+ if(process.env.PLAY_TEST_DIAG_SHOTS)await p.screenshot({path:path.join(process.env.PLAY_TEST_DIAG_SHOTS,name+'.png')});
+ await modal.locator('summary').click();assert.equal(await modal.locator('details').evaluate(d=>d.open),true);assert(await modal.locator('#entryDiagnosticCreoleCache').isVisible());
+ await modal.locator('summary').click();
+ await copy.click();await modal.getByRole('button',{name:'Rapport copié'}).waitFor();
+ assert.equal(await p.evaluate(()=>navigator.clipboard.readText()),report);
+ await p.keyboard.press('Tab');assert.equal(await cross.evaluate(b=>document.activeElement===b),true);
+ await p.keyboard.press('Shift+Tab');assert.equal(await modal.getByRole('button',{name:'Rapport copié'}).evaluate(b=>document.activeElement===b),true);
+ await close.click();await closed();
+ await open();await p.keyboard.press('Escape');await closed();
+ await open();await cross.click();await closed();
+ await open();if(mobile)await p.touchscreen.tap(4,4);else await p.mouse.click(4,4);await closed();
+ // Rejected clipboard: preserve a manual selection rather than claim success.
+ await open();
+ await p.evaluate(()=>{window.__testClipboardWrite=navigator.clipboard.writeText;window.__testExecCommand=document.execCommand;Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async()=>{throw Error('denied')}});document.execCommand=()=>false;});
+ await copy.click();await modal.getByRole('status').getByText('Texte sélectionné. Copiez-le manuellement.').waitFor();
+ assert(await area.evaluate(a=>a.selectionStart===0&&a.selectionEnd===a.value.length));
+ await p.evaluate(()=>{Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:window.__testClipboardWrite});document.execCommand=window.__testExecCommand;});
+ await close.click();await closed();
+ // Older browser fallback: no native top layer, but compact overlay and
+ // keyboard dismissal/restoration remain available.
+ await p.evaluate(()=>{window.__testShowModal=HTMLDialogElement.prototype.showModal;HTMLDialogElement.prototype.showModal=undefined;});
+ await open();assert.equal(await modal.evaluate(d=>d.parentElement.classList.contains('entry-diagnostic-fallback')),true);
+ await p.keyboard.press('Escape');await closed();
+ await p.evaluate(()=>{HTMLDialogElement.prototype.showModal=window.__testShowModal;});
+ console.log('PASS compact entry diagnostic',name,JSON.stringify(box),'full text clipboard; manual selection; internal scroll; cache retained; focus; 4 closures');
+}
+
 if(legacyRoot)assert(['pons','brl-sl'].includes(legacyEngine));
 const edition=process.env.PLAY_TEST_EDITION||'normal',mount=edition==='beta'?(process.env.PLAY_TEST_PLAY2==='1'?'/play2/':'/PLAY-beta/'):'/play/';
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.svg':'image/svg+xml','.wasm':'application/wasm','.pbn':'text/plain'};
@@ -17,7 +70,7 @@ async function run(){
  let external=[],api=[],errors=[],logs=[];
  try{
  const sockets=new Set();
- async function context(mobile=false){const c=await browser.newContext({serviceWorkers:'block',viewport:mobile?{width:Number(process.env.PLAY_TEST_WIDTH||390),height:Number(process.env.PLAY_TEST_HEIGHT||844)}:{width:1280,height:800},...(mobile?{hasTouch:true,isMobile:true,...(process.env.PLAY_TEST_MOBILE_WAKE==='1'?{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile Safari/604.1'}:{})}:{} )});
+ async function context(mobile=false){const c=await browser.newContext({serviceWorkers:'block',viewport:mobile?{width:Number(process.env.PLAY_TEST_WIDTH||390),height:Number(process.env.PLAY_TEST_HEIGHT||844)}:{width:1280,height:800},...(mobile?{hasTouch:true,isMobile:true,...(process.env.PLAY_TEST_MOBILE_WAKE==='1'||entryDiagProof?{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile Safari/604.1'}:{})}:{} )});
  await c.routeWebSocket('wss://0.peerjs.com/direct-fixture',ws=>{sockets.add(ws);ws.onMessage(m=>{for(const t of sockets)if(t!==ws)try{t.send(m)}catch{}});ws.onClose(()=>sockets.delete(ws))});
  if(process.env.PLAY_TEST_MOBILE_WAKE==='1')await c.addInitScript(()=>{
   window.testWakeRequests=0;Object.defineProperty(navigator,'wakeLock',{configurable:true,value:{request:async()=>{window.testWakeRequests++;return{released:false,addEventListener(){},release(){this.released=true;return Promise.resolve()}}}}});
@@ -84,6 +137,7 @@ async function run(){
  const expectedDirectTest=forceDirect&&edition==='beta';
  assert.equal(await h.locator('#directPlayTestNote').isVisible(),expectedDirectTest);
  assert.equal(await h.locator('#createRoomBtn').innerText(),expectedDirectTest?'Créer une partie directe (test)':'Créer une partie');
+ if(entryDiagProof)await verifyEntryDiag(h,'#screen-landing [data-ui-click="report-entry-bug"]','desktop-landing');
  await h.locator('#createRoomBtn').click();
  await h.waitForFunction(()=>typeof currentRoomCode!=='undefined'&&/^\d{8}$/.test(currentRoomCode)&&document.querySelector('#screen-lobby').style.display!=='none',null,{timeout:15000}).catch(async e=>{console.log('host debug',errors,logs,external,api,await h.evaluate(()=>({code:typeof currentRoomCode==='undefined'?null:currentRoomCode,peer:typeof peerConn==='undefined'?null:peerConn?.peer?.id,screen:[...document.querySelectorAll('.screen')].map(e=>[e.id,e.className,e.style.display]),err:document.querySelector('#landingError')?.textContent})));throw e});
  if(legacyRoot){await h.locator('#robotEngineSelect').selectOption(legacyEngine);assert.equal(await h.evaluate(()=>robotEngine),legacyEngine);}
@@ -138,6 +192,19 @@ async function run(){
    assert.equal(await h.evaluate(()=>window.testWakeRequests),0);
    await g.waitForFunction(()=>window.testWakeRequests>0&&document.querySelector('#playWakeLockBtn').dataset.wakeState==='active');
    assert.equal(await g.locator('#playWakeLockBtn').evaluate(b=>b.hidden),false);
+ }
+ if(entryDiagProof){
+  for(const [p,name,mobile] of [[h,'desktop-room',false],[g,'mobile-room',true]]){
+   const snapshot=()=>p.evaluate(()=>JSON.stringify({room:currentRoomCode,role:myRole,board:boardIndex,history:auctionHistory,seats:mySeats,hands:currentDeal().hands,engine:robotEngine,peer:peerConn?.peer?.id}));
+   const before=await snapshot();
+   await p.evaluate(()=>{window.__diagTestLoading=showConnectingOverlay('Connexion en cours…',{kind:'connection',stage:'Liaison à l’hôte encore en attente',timeoutMs:0});});
+   await verifyEntryDiag(p,'#connectingOverlay [data-ui-click="report-entry-bug"]',name,mobile);
+   assert.equal(await snapshot(),before);
+   assert(await p.evaluate(()=>activePlayLoading===window.__diagTestLoading));
+   assert(await p.locator('#connectingOverlay').isVisible());
+   await p.evaluate(()=>hideConnectingOverlay(window.__diagTestLoading));assert.equal(await snapshot(),before);
+  }
+  console.log('PASS diagnostic: active room, hands, auction, loading operation, engine and PeerJS unchanged');
  }
  console.log('game host',await h.evaluate(()=>({ro:myRole,board:boardIndex,seatAssignment,auctionHistory,robotEngine,save:document.querySelector('#playSaveIndicator')?.textContent})));
  // Both client views share the same history; send guest/host bid if their turn.

@@ -8000,7 +8000,7 @@ async function buildBugReportText(maxLogChars) {
     return lines.join('\n');
 }
 
-function uiReportEntryBug() {
+function uiReportEntryBug(trigger = null) {
     const incident = typeof getPlayEntryDiagnostic === 'function' ? getPlayEntryDiagnostic() : null;
     const network = typeof getPlayNetworkTrace === 'function' ? getPlayNetworkTrace().slice(-80) : [];
     const text = [
@@ -8016,45 +8016,97 @@ function uiReportEntryBug() {
         '--- Dernier incident (7 jours maximum) ---', JSON.stringify(incident?.last || null, null, 2),
         '--- Traces réseau récentes ---', JSON.stringify(network, null, 2)
     ].join('\n');
+    const opener = trigger?.isConnected ? trigger : document.activeElement;
     const showCopy = () => {
         const previous = document.getElementById('entryDiagnosticCopy');
-        if (previous) previous.remove();
-        const opener = document.activeElement;
-        const panel = document.createElement('div');
+        if (previous) { previous.querySelector('#entryDiagnosticClose')?.focus({preventScroll:true}); return; }
+
+        const panel = document.createElement('dialog');
         panel.id = 'entryDiagnosticCopy';
-        panel.setAttribute('role','dialog');
-        panel.setAttribute('aria-label','Diagnostic PLAY');
+        panel.className = 'modal-panel entry-diagnostic-dialog';
+        panel.setAttribute('aria-labelledby','entryDiagnosticTitle');
         panel.setAttribute('aria-modal','true');
-        panel.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#f6f7f3;color:#193b31;padding:16px;display:flex;flex-direction:column;gap:12px;box-sizing:border-box';
-        const dismiss = () => { panel.remove(); if (opener?.isConnected && typeof opener.focus === 'function') opener.focus({preventScroll:true}); };
-        const header = document.createElement('div'); header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0';
-        const title = document.createElement('strong'); title.textContent = 'Diagnostic PLAY';
+        panel.setAttribute('role','dialog');
+        let fallbackOverlay = null, dismissed = false;
+        const dismiss = () => {
+            if (dismissed) return;
+            dismissed = true;
+            if (panel.open && typeof panel.close === 'function') panel.close();
+            panel.remove();
+            fallbackOverlay?.remove();
+            if (opener?.isConnected && typeof opener.focus === 'function') opener.focus({preventScroll:true});
+        };
+        const header = document.createElement('div'); header.className = 'modal-header entry-diagnostic-header';
+        const title = document.createElement('h3'); title.id = 'entryDiagnosticTitle'; title.textContent = 'Diagnostic PLAY';
         const cross = document.createElement('button'); cross.type = 'button'; cross.id = 'entryDiagnosticClose';
+        cross.className = 'btn btn-secondary btn-small entry-diagnostic-cross';
         cross.textContent = '×'; cross.setAttribute('aria-label','Fermer le diagnostic'); cross.title = 'Fermer le diagnostic';
-        cross.style.cssText = 'min-width:44px;min-height:44px;border:1px solid #53675c;border-radius:8px;background:transparent;color:#193b31;font:700 28px/1 sans-serif;cursor:pointer;flex-shrink:0';
         cross.addEventListener('click',dismiss); header.append(title,cross);
+        const content = document.createElement('div'); content.className = 'entry-diagnostic-content';
         const area = document.createElement('textarea');
         area.value = text; area.readOnly = true; area.setAttribute('aria-label','Rapport de diagnostic');
-        area.style.cssText = 'flex:1;min-height:0;width:100%;font-size:16px;box-sizing:border-box';
-        const copy = document.createElement('button');copy.className='btn btn-primary';copy.textContent='Copier le rapport';
-        copy.addEventListener('click',()=>{area.focus();area.select();area.setSelectionRange(0,area.value.length);
-            if(navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(()=>{copy.textContent='Rapport copié';}).catch(()=>{copy.textContent='Sélectionné — copie le texte';});
-            else {try {if(document.execCommand('copy'))copy.textContent='Rapport copié';}catch(_){}}
-        });
-        const cacheSettings = document.createElement('details');
+        area.className = 'entry-diagnostic-report';
+        const cacheSettings = document.createElement('details'); cacheSettings.className = 'entry-diagnostic-cache';
         const cacheSummary = document.createElement('summary');cacheSummary.textContent='Cache Creole';
         const cacheLabel = document.createElement('label');
         const cacheCheckbox = document.createElement('input');cacheCheckbox.type='checkbox';cacheCheckbox.id='entryDiagnosticCreoleCache';cacheCheckbox.checked=autoCacheEnabled;
         cacheCheckbox.addEventListener('change',()=>uiSetCreoleCacheEnabled(cacheCheckbox.checked));
         cacheLabel.append(cacheCheckbox,document.createTextNode(' Préparer en arrière-plan (~65 Mio une fois par version)'));
         cacheSettings.append(cacheSummary,cacheLabel);
-        const close = document.createElement('button');close.className='btn btn-secondary';close.textContent='Fermer';close.addEventListener('click',dismiss);
+        content.append(area,cacheSettings);
+
+        const footer = document.createElement('div'); footer.className = 'entry-diagnostic-footer';
+        const status = document.createElement('p'); status.className = 'entry-diagnostic-status';
+        status.setAttribute('role','status');
+        const copy = document.createElement('button');copy.type='button';copy.className='btn btn-primary';copy.textContent='Copier le rapport';
+        const copied = () => { copy.textContent='Rapport copié'; status.textContent=''; };
+        const selectForCopy = () => {
+            if (!panel.isConnected) return;
+            area.focus({preventScroll:true}); area.select(); area.setSelectionRange(0,area.value.length);
+            try { if (document.execCommand('copy')) { copied(); return; } } catch (_) {}
+            status.textContent='Texte sélectionné. Copiez-le manuellement.';
+        };
+        copy.addEventListener('click',()=>{
+            if(navigator.clipboard?.writeText) {
+                try { navigator.clipboard.writeText(text).then(copied,selectForCopy); }
+                catch (_) { selectForCopy(); }
+            } else selectForCopy();
+        });
+        const close = document.createElement('button');close.type='button';close.className='btn btn-secondary';
+        close.textContent='Fermer';close.addEventListener('click',dismiss);
+        const actions = document.createElement('div'); actions.className='entry-diagnostic-actions'; actions.append(close,copy);
+        footer.append(status,actions);
+
+        // Le dialogue natif est dans la top layer, y compris au-dessus du
+        // panneau de chargement, et isole les interactions de la salle derrière.
+        // On conserve un repli pour les anciens navigateurs sans showModal.
+        panel.addEventListener('cancel',e=>{e.preventDefault();dismiss();});
         panel.addEventListener('keydown',e=>{
             if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dismiss();}
-            else if(e.key==='Tab'&&e.shiftKey&&document.activeElement===cross){e.preventDefault();close.focus();}
-            else if(e.key==='Tab'&&!e.shiftKey&&document.activeElement===close){e.preventDefault();cross.focus();}
+            else if(e.key==='Tab'){
+                e.stopPropagation();
+                const focusables = [cross,area,cacheSummary,...(cacheSettings.open?[cacheCheckbox]:[]),close,copy];
+                if(e.shiftKey&&document.activeElement===focusables[0]){e.preventDefault();focusables[focusables.length - 1].focus();}
+                else if(!e.shiftKey&&document.activeElement===focusables[focusables.length - 1]){e.preventDefault();focusables[0].focus();}
+            }
         });
-        panel.append(header,copy,area,cacheSettings,close);document.body.append(panel);cross.focus({preventScroll:true});
+        const outside = e => {
+            const r = panel.getBoundingClientRect();
+            return e.target===panel && (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom);
+        };
+        let startedOutside=false;
+        panel.addEventListener('pointerdown',e=>{startedOutside=outside(e);});
+        panel.addEventListener('click',e=>{if(startedOutside&&outside(e))dismiss();startedOutside=false;});
+        panel.addEventListener('wheel',e=>{if(e.target===panel)e.preventDefault();},{passive:false});
+        panel.append(header,content,footer);
+        document.body.append(panel);
+        if(typeof panel.showModal === 'function') panel.showModal();
+        else {
+            fallbackOverlay=document.createElement('div');fallbackOverlay.className='modal-overlay entry-diagnostic-fallback';
+            fallbackOverlay.addEventListener('click',e=>{if(e.target===fallbackOverlay)dismiss();});
+            document.body.append(fallbackOverlay);fallbackOverlay.append(panel);panel.setAttribute('open','');
+        }
+        cross.focus({preventScroll:true});
     };
     if (typeof navigator.share === 'function' && isMobileOrTabletDevice()) {
         try { navigator.share({title:'Diagnostic PLAY',text}).catch(err=>{if(err?.name!=='AbortError')showCopy();}); }
