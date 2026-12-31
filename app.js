@@ -1120,6 +1120,14 @@ let robotEngine = preferredRobotEngine();
 const LEGACY_LOCAL_ENGINE_PREF = PLAY_NORMAL_CONVERGED_BUILD ? 'bridgeBidRobotEnginePreStableV1' : 'bridgeBidRobotEnginePreBrlRl';
 const localRoomEngineValue = value => ['pons','brl-sl',...(BRL_RL_BETA_BUILD?['brl-rl']:[])].includes(value) ? value : null;
 let roomLocalRobotEngine = null;
+// Version conventionnelle épinglée à la salle. Les anciennes sauvegardes,
+// sans métadonnée, continuent le Blackwood natif aux As.
+const BRL_SL_KEYCARD_VERSION='rkcb30-41-v1';
+let roomBrlSlKeycardSystem=null;
+function pinnedBrlSlKeycardValue(value){return value===BRL_SL_KEYCARD_VERSION?value:null;}
+function setRoomBrlSlKeycard(snapshot){roomBrlSlKeycardSystem=roomLocalRobotEngine==='brl-sl'&&snapshot?.deferredRoomMode!==true
+    ?pinnedBrlSlKeycardValue(snapshot?.brlSlKeycardSystem):null;}
+
 function legacyLocalRoomEngineFallback() {
     // Derive legacy untagged rooms from an actually stored preference, never
     // from the new default BRL-RL. A fresh browser retains the old Pons fallback.
@@ -1130,12 +1138,13 @@ if (localRoomPinningEnabled() && !loadStringPref(LEGACY_LOCAL_ENGINE_PREF, '')) 
     saveStringPref(LEGACY_LOCAL_ENGINE_PREF, legacyLocalRoomEngineFallback());
 }
 function localRoomEngineMetadata() {
-    return localRoomPinningEnabled() && roomLocalRobotEngine ? {localRobotEngine: roomLocalRobotEngine} : {};
+    return localRoomPinningEnabled() && roomLocalRobotEngine ? {localRobotEngine: roomLocalRobotEngine,
+        ...(roomLocalRobotEngine==='brl-sl'&&roomBrlSlKeycardSystem?{brlSlKeycardSystem:roomBrlSlKeycardSystem}:{})} : {};
 }
 function restoreLocalRoomEngine(snapshot, roomCode) {
     if (!localRoomPinningEnabled()) return;
     // Normal historic deferred tables have always used Pons on the server.
-    if (PLAY_NORMAL_CONVERGED_BUILD && snapshot?.deferredRoomMode === true) {roomLocalRobotEngine='pons';robotEngine='pons';return;}
+    if (PLAY_NORMAL_CONVERGED_BUILD && snapshot?.deferredRoomMode === true) {roomLocalRobotEngine='pons';robotEngine='pons';roomBrlSlKeycardSystem=null;return;}
     let recorded = localRoomEngineValue(snapshot?.localRobotEngine);
     if (!recorded && roomCode) {
         try { recorded = localRoomEngineValue(readResumableHostState(String(roomCode))?.localRobotEngine); } catch (_) {}
@@ -1143,6 +1152,7 @@ function restoreLocalRoomEngine(snapshot, roomCode) {
     const legacy = loadStringPref(LEGACY_LOCAL_ENGINE_PREF, legacyLocalRoomEngineFallback());
     roomLocalRobotEngine = recorded || (legacy === 'brl-sl' ? 'brl-sl' : 'pons');
     robotEngine = roomLocalRobotEngine;
+    setRoomBrlSlKeycard(snapshot);
 }
 function isServerCapableEngine(engine=robotEngine){return engine==='creole-server'||engine==='creole-auto';}
 
@@ -1698,7 +1708,7 @@ async function decideConfiguredRobotCall(turnSeat, deal, hist, robotSeats, optio
     }
     const model = window.BrlEngine?.modelNameFromEngine(robotEngine);
     await ensureBrlClientReady(robotEngine);
-    return window.BrlEngine.decideRobotCallForApp(turnSeat, deal, hist, { model });
+    return window.BrlEngine.decideRobotCallForApp(turnSeat, deal, hist, { model, keycardSystem: robotEngine==='brl-sl'&&!deferredRoomMode?roomBrlSlKeycardSystem:null });
 }
 
 // Plus de statut kibbitz suivi séparément (source de bug : oublié pour un joueur qui
@@ -7429,8 +7439,8 @@ function syncPlayUiChatDock(){
 }
 
 function showScreen(id) {
-    if(id==='screen-landing'){cancelServerCreole();creoleServerRoom=false;roomLocalRobotEngine=null;robotEngine=preferredRobotEngine();updateAutoCacheUi();scheduleAutoLandingPreload();}
-    else if(id==='screen-lobby'&&!deals){creoleServerRoom=false;roomLocalRobotEngine=null;remoteRobotFailures.clear();remoteRobotScheduled.clear();}
+    if(id==='screen-landing'){cancelServerCreole();creoleServerRoom=false;roomLocalRobotEngine=null;roomBrlSlKeycardSystem=null;robotEngine=preferredRobotEngine();updateAutoCacheUi();scheduleAutoLandingPreload();}
+    else if(id==='screen-lobby'&&!deals){creoleServerRoom=false;roomLocalRobotEngine=null;roomBrlSlKeycardSystem=null;remoteRobotFailures.clear();remoteRobotScheduled.clear();}
     document.querySelectorAll('.app-home-btn').forEach(btn => {
         btn.href = currentAppHomeUrl();
     });
@@ -11738,6 +11748,7 @@ async function startGameAsHostOnce(actionToken) {
         roomLocalRobotEngine = localRoomPinningEnabled() && !creoleServerRoom ? localRoomEngineValue(robotEngine) : null;
         remoteRobotFailures.clear(); remoteRobotScheduled.clear();
         deferredRoomMode = SEATS.some(seat => seatAssignment[seat] === SEAT_PENDING);
+        roomBrlSlKeycardSystem=roomLocalRobotEngine==='brl-sl'&&!deferredRoomMode?BRL_SL_KEYCARD_VERSION:null;
         if (deferredRoomMode) ensureDeferredInviteCredentialRegistered(currentRoomCode);
         if (currentRoomCode) updateShareLinkForRoom(currentRoomCode);
 
@@ -12412,6 +12423,7 @@ function handlePeerData(msg, guestIndex) {
             autoPassSeats = msg.botSeats || [];
             creoleServerRoom = msg.creoleServerRoom === true;
             roomLocalRobotEngine = localRoomPinningEnabled() && !creoleServerRoom ? localRoomEngineValue(msg.localRobotEngine) : null;
+            setRoomBrlSlKeycard(msg);
             boardIndex = 0;
             if (!deals[0].auctionHistory) deals[0].auctionHistory = [];
             auctionHistory = deals[0].auctionHistory;
@@ -12451,6 +12463,7 @@ function handlePeerData(msg, guestIndex) {
             autoPassSeats = msg.botSeats || [];
             creoleServerRoom = msg.creoleServerRoom === true;
             roomLocalRobotEngine = localRoomPinningEnabled() && !creoleServerRoom ? localRoomEngineValue(msg.localRobotEngine) : null;
+            setRoomBrlSlKeycard(msg);
             if (typeof msg.deferredRoomMode === 'boolean') deferredRoomMode = msg.deferredRoomMode;
             if (deferredRoomMode) {
                 boardIndex = msg.isNewJoiner || !hadLocalGameBeforeResync
@@ -12899,7 +12912,7 @@ function robotAuctionSignature(hist) {
 function captureRobotContext(idx) {
     const deal = deals && deals[idx];
     return { idx, deal, history:deal && deal.auctionHistory, signature:robotAuctionSignature(deal && deal.auctionHistory),
-        room:currentRoomCode, role:myRole, config:JSON.stringify([robotEngine,robotBiddingMode,typeof robotShortNtMode==='undefined'?false:robotShortNtMode,autoPassSeats]), dealSignature:JSON.stringify([deal?.dealer,deal?.vulnerable,deal?.hands]) };
+        room:currentRoomCode, role:myRole, config:JSON.stringify([robotEngine,typeof roomBrlSlKeycardSystem==='undefined'?null:roomBrlSlKeycardSystem,robotBiddingMode,typeof robotShortNtMode==='undefined'?false:robotShortNtMode,autoPassSeats]), dealSignature:JSON.stringify([deal?.dealer,deal?.vulnerable,deal?.hands]) };
 }
 function robotContextCurrent(ctx) {
     if (!ctx || !ctx.deal || !deals || deals[ctx.idx] !== ctx.deal || ctx.deal.auctionHistory !== ctx.history) return false;
@@ -18727,7 +18740,7 @@ async function uiResumeHostSession(roomCode) {
     }
     autoPassSeats = saved.autoPassSeats || [];
     creoleServerRoom = saved.creoleServerRoom === true;
-    if(creoleServerRoom){roomLocalRobotEngine=null;robotEngine=saved.creoleAutoRoom===true?'creole-auto':'creole-server';robotBiddingMode='smart';}else if(localRoomPinningEnabled()){restoreLocalRoomEngine(saved,saved.roomCode);}else if(isServerCapableEngine())robotEngine='pons';
+    if(creoleServerRoom){roomLocalRobotEngine=null;roomBrlSlKeycardSystem=null;robotEngine=saved.creoleAutoRoom===true?'creole-auto':'creole-server';robotBiddingMode='smart';}else if(localRoomPinningEnabled()){restoreLocalRoomEngine(saved,saved.roomCode);}else if(isServerCapableEngine())robotEngine='pons';
     // Voir échange avec Guillaume (session du 23 juillet — "sauve aussi le chat") :
     // restaure la conversation telle qu'elle était juste avant la fermeture de l'onglet.
     chatMessages = saved.chatMessages || [];
@@ -19812,7 +19825,7 @@ function applyCloudUpdate(result, options = {}) {
     deferredRoomMode = st.deferredRoomMode === true || deferredRoomMode || SEATS.some(seat => seatAssignment[seat] === SEAT_PENDING);
     autoPassSeats = SEATS.filter(seat => !seatAssignment[seat]);
     if(st.creoleServerRoom===true)creoleServerRoom=true;
-    if(localRoomPinningEnabled() && myRole==='guest' && !creoleServerRoom && localRoomEngineValue(st.localRobotEngine)) roomLocalRobotEngine=st.localRobotEngine;
+    if(localRoomPinningEnabled() && myRole==='guest' && !creoleServerRoom && localRoomEngineValue(st.localRobotEngine)){roomLocalRobotEngine=st.localRobotEngine;setRoomBrlSlKeycard(st);}
     st.chatMessages = stabilizeDeferredOptimisticChatMessages(st.chatMessages || []);
     chatMessages = st.chatMessages || [];
     // Voir échange avec Guillaume : la sauvegarde qu'on vient de lire reflète le point de
@@ -20118,6 +20131,7 @@ function uiResumeFromCloud() {
     const isCreatorResume = !!creatorToken && hostToken === creatorToken;
     creoleServerRoom = st.creoleServerRoom===true;
     roomLocalRobotEngine = localRoomPinningEnabled() && !creoleServerRoom ? localRoomEngineValue(st.localRobotEngine) : null;
+    setRoomBrlSlKeycard(st);
     if(isCreatorResume&&creoleServerRoom){robotEngine=st.creoleAutoRoom===true?'creole-auto':'creole-server';robotBiddingMode='smart';}else if(isCreatorResume&&localRoomPinningEnabled()){restoreLocalRoomEngine(st,codeToReclaim);}else if(isCreatorResume&&isServerCapableEngine())robotEngine='pons';
 
     const guestCredential = isCreatorResume ? null : getGuestRoomCredential(codeToReclaim, true);

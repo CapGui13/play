@@ -50,6 +50,8 @@
   const hint=(title,text)=>({title,text:text+' '+qualifier});
   function publicAlert(dealer,history,index){
     if(!Array.isArray(history)||!SEATS.includes(dealer)||!Number.isInteger(index)||index<0||index>=history.length||index>=47||typeof root.isCallLegal!=='function')return null;
+    const convention=root.BrlSlKeycard?.publicAlert(dealer,history,index);
+    if(convention)return convention;
     const target=history[index];
     if(!isBrlSlExplanation(target?.explanation)||!/^([1-7])(?:NT|[CDHS])$/.test(target.call||''))return null;
     const a=[];

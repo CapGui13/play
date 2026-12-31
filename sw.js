@@ -45,6 +45,7 @@ const CORE_ASSETS = [
     './statistical-par-runtime-patch.js',
     './ui-events.js',
     './bidding-rules.js',
+    './brl/brl-keycard.js',
     './brl/brl-engine.js',
     './brl/brl-public-alerts.js',
     './dealer-par.js',

@@ -19,14 +19,14 @@ function validated(x){
     for(const d of x.deals){if(!d||!Number.isInteger(Number(d.board))||Number(d.board)<1)return null;validateDealSemantics(d);d.vulnerable=normalizeVulnerable(d.vulnerable,{strict:true});const h=normalizeCloudAuctionHistory(d);if(!h)return null;d.auctionHistory=h;}
     return x;
 }
-function signature(){return deals?JSON.stringify([boardIndex,seatAssignment,robotEngine,robotBiddingMode,robotShortNtMode,playAuctionSaveSignature(deals)]):null;}
+function signature(){return deals?JSON.stringify([boardIndex,seatAssignment,robotEngine,roomBrlSlKeycardSystem,robotBiddingMode,robotShortNtMode,playAuctionSaveSignature(deals)]):null;}
 function updateSave(){const b=el('playSaveIndicator');if(!b||!deals)return;const ok=savedProof===signature()&&!saveConflict&&!saveFailed;b.textContent=saveConflict?'Autre onglet modifié · exportez votre partie':ok?'✓ Enchères sauvegardées sur cet appareil':saveFailed?'Sauvegarde locale impossible · Exporter le PBN ou réessayer':'Sauvegarde locale à confirmer';b.dataset.saveState=ok?'saved':saveFailed||saveConflict?'failed':'local';b.disabled=ok||saveConflict;b.title='Cette partie n’est jamais enregistrée dans le cloud.';}
 function saveSolo(){
  if(myRole!=='host'||!deals||!sessionId||saveConflict)return;
  try{
   const old=read();if((old?.rev||null)!==revision){saveConflict=true;updateSave();return;}
   // Do not store cloud credentials, participant tokens, or the large mutable probability cache.
-  const value={format:1,variant,id:sessionId,rev:uuid(),savedAt:Date.now(),engine:robotEngine,biddingMode:robotBiddingMode,shortNt:!!robotShortNtMode,seats:{...seatAssignment},boardIndex,name:participants[0]?.name||'Vous',deals:deals.map(d=>({board:d.board,dealer:d.dealer,vulnerable:d.vulnerable,hands:d.hands,auctionHistory:d.auctionHistory||[],...(d.ddTable?{ddTable:d.ddTable}:{}),...(d.par?{par:d.par}:{}),...(d.statisticalSeedId?{statisticalSeedId:d.statisticalSeedId}:{})}))};
+  const value={format:1,variant,id:sessionId,rev:uuid(),savedAt:Date.now(),engine:robotEngine,...(roomBrlSlKeycardSystem?{brlSlKeycardSystem:roomBrlSlKeycardSystem}:{}),biddingMode:robotBiddingMode,shortNt:!!robotShortNtMode,seats:{...seatAssignment},boardIndex,name:participants[0]?.name||'Vous',deals:deals.map(d=>({board:d.board,dealer:d.dealer,vulnerable:d.vulnerable,hands:d.hands,auctionHistory:d.auctionHistory||[],...(d.ddTable?{ddTable:d.ddTable}:{}),...(d.par?{par:d.par}:{}),...(d.statisticalSeedId?{statisticalSeedId:d.statisticalSeedId}:{})}))};
   localStorage.setItem(key,JSON.stringify(value));revision=value.rev;savedProof=signature();saveFailed=false;
  }catch(_){saveFailed=true;}
  updateSave();
@@ -66,11 +66,11 @@ updateOfflineUI=()=>{if(el('createRoomBtn'))el('createRoomBtn').disabled=playEnt
 // overwritten until the new session actually starts and the player has accepted replacement.
 uiCreateRoom=()=>{
  if(raw()&&!confirm('Une partie solo est déjà sauvegardée. La nouvelle partie la remplacera uniquement au lancement. Continuer ?'))return;
- revision=read()?.rev||null;sessionId=uuid();savedProof=null;saveFailed=false;saveConflict=false;localHost(savedNickname||'Vous');deals=null;boardIndex=0;auctionHistory=[];mySeats=['S'];seatAssignment={N:null,E:null,S:'host',W:null};autoPassSeats=['N','E','W'];resetPregameDealPreparationState();selectEngine(defaultEngine);enterLobbyScreen();
+ revision=read()?.rev||null;sessionId=uuid();savedProof=null;saveFailed=false;saveConflict=false;localHost(savedNickname||'Vous');deals=null;boardIndex=0;auctionHistory=[];mySeats=['S'];seatAssignment={N:null,E:null,S:'host',W:null};autoPassSeats=['N','E','W'];resetPregameDealPreparationState();selectEngine(defaultEngine);roomBrlSlKeycardSystem=defaultEngine==='brl-sl'?BRL_SL_KEYCARD_VERSION:null;enterLobbyScreen();
 };
 async function resume(){
  const button=el('soloResumeBtn');if(button?.disabled)return;const existing=read();let x;try{x=validated(existing);}catch(_){x=null;}if(!x){if(el('soloResumeNote'))el('soloResumeNote').textContent='Sauvegarde solo invalide. Elle est conservée.';return;}
- localHost(x.name);revision=x.rev;sessionId=x.id;saveFailed=false;saveConflict=false;deals=x.deals;boardIndex=x.boardIndex;auctionHistory=deals[boardIndex].auctionHistory;seatAssignment={...x.seats};mySeats=SEATS.filter(s=>seatAssignment[s]==='host');autoPassSeats=SEATS.filter(s=>!seatAssignment[s]);robotBiddingMode=x.biddingMode;robotShortNtMode=!!x.shortNt;selectEngine(x.engine);savedProof=signature();
+ localHost(x.name);revision=x.rev;sessionId=x.id;saveFailed=false;saveConflict=false;deals=x.deals;boardIndex=x.boardIndex;auctionHistory=deals[boardIndex].auctionHistory;seatAssignment={...x.seats};mySeats=SEATS.filter(s=>seatAssignment[s]==='host');autoPassSeats=SEATS.filter(s=>!seatAssignment[s]);robotBiddingMode=x.biddingMode;robotShortNtMode=!!x.shortNt;selectEngine(x.engine);setRoomBrlSlKeycard(x);savedProof=signature();
  if(button)button.disabled=true;if(el('soloResumeNote'))el('soloResumeNote').textContent='Préparation du moteur local '+x.engine+'…';
  try{if(autoPassSeats.length&&robotBiddingMode!=='passOnly')await ensureConfiguredRobotEngineReady();contractChanceMarkSessionDeals(deals);kickOffBackgroundDD(deals.filter(d=>!d.ddTable));resetAuctionVisualModeForNewSession();enterGameScreen();updateSave();}
  catch(e){if(el('soloResumeNote'))el('soloResumeNote').textContent='Moteur local non disponible : '+String(e.message||e)+'. La partie reste sauvegardée.';deals=null;auctionHistory=[];}finally{if(button)button.disabled=false;}

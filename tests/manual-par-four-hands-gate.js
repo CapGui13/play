@@ -151,6 +151,8 @@ const networkContext = {
 vm.createContext(networkContext);
 vm.runInContext(
     remoteBoardHelper +
+    "\nconst BRL_SL_KEYCARD_VERSION='rkcb30-41-v1'; let roomBrlSlKeycardSystem=null;\n" +
+    extract('pinnedBrlSlKeycardValue')+'\n'+extract('setRoomBrlSlKeycard')+
     '\nfunction receiveBoardNetwork(msg) { switch (msg.type) {\n' +
     gotoCase + '\n' + resyncCase + '\n} }',
     networkContext

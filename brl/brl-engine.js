@@ -440,12 +440,8 @@
         return promise;
     }
 
-    async function decideRobotCallForApp(turnSeat, deal, history, options) {
-        const modelName = options?.model === 'sl' ? 'sl' : options?.model === 'rl' ? 'rl' : 'rl-fsp';
-        const model = await ensureReady(modelName);
-        if (!deal || !deal.hands || !deal.hands[turnSeat]) throw new Error(`BRL: main ${turnSeat} non disponible`);
-        const hand = deal.hands[turnSeat];
-        const obs = encodeObservation(hand, deal.dealer, deal.vulnerable, history, turnSeat);
+    function predictionForHand(model, modelName, hand, dealer, vulnerable, history, turnSeat) {
+        const obs = encodeObservation(hand, dealer, vulnerable, history, turnSeat);
         const legalMask = buildLegalMask(history, turnSeat);
         const probs = model.policy(obs, legalMask);
         const plausibleMask = buildPlausibilityMask(hand, history, turnSeat, legalMask);
@@ -469,6 +465,24 @@
             guardrailApplied: guarded,
             model: modelName
         };
+    }
+
+    async function decideRobotCallForApp(turnSeat, deal, history, options) {
+        const modelName = options?.model === 'sl' ? 'sl' : options?.model === 'rl' ? 'rl' : 'rl-fsp';
+        const model = await ensureReady(modelName);
+        if (!deal || !deal.hands || !deal.hands[turnSeat]) throw new Error(`BRL: main ${turnSeat} non disponible`);
+        const hand = deal.hands[turnSeat];
+        const native = predictionForHand(model,modelName,hand,deal.dealer,deal.vulnerable,history,turnSeat);
+        if(modelName==='sl' && options?.keycardSystem==='rkcb30-41-v1'){
+            const adapter=global.BrlSlKeycard;
+            if(adapter?.VERSION!==options.keycardSystem)throw new Error('BRL-SL : convention Blackwood indisponible');
+            const chosen=adapter.decide({dealer:deal.dealer,history,actor:turnSeat,hand,networkCall:native.call,
+                shadowNetwork:projection=>predictionForHand(model,modelName,hand,deal.dealer,deal.vulnerable,projection,turnSeat).call});
+            if(chosen)return {call:chosen.call,explanation:chosen.explanation,model:modelName,
+                rawCall:native.rawCall,guardrailApplied:chosen.call!==native.call||native.guardrailApplied,
+                system:adapter.VERSION};
+        }
+        return native;
     }
 
     function isReady(modelName) {
